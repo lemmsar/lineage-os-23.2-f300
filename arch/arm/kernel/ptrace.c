@@ -24,6 +24,7 @@
 #include <linux/hw_breakpoint.h>
 #include <linux/regset.h>
 #include <linux/audit.h>
+#include <linux/tracehook.h>
 #include <linux/unistd.h>
 
 #include <asm/pgtable.h>
@@ -921,8 +922,6 @@ asmlinkage int syscall_trace(int why, struct pt_regs *regs, int scno)
 	}
 	if (!test_thread_flag(TIF_SYSCALL_TRACE))
 		goto out;
-	if (!(current->ptrace & PT_PTRACED))
-		goto out;
 
 	/*
 	 * IP is used to denote syscall entry/exit:
@@ -931,19 +930,15 @@ asmlinkage int syscall_trace(int why, struct pt_regs *regs, int scno)
 	ip = regs->ARM_ip;
 	regs->ARM_ip = why;
 
-	/* the 0x80 provides a way for the tracing parent to distinguish
-	   between a syscall stop and SIGTRAP delivery */
-	ptrace_notify(SIGTRAP | ((current->ptrace & PT_TRACESYSGOOD)
-				 ? 0x80 : 0));
-	/*
-	 * this isn't the same as continuing with a signal, but it will do
-	 * for normal use.  strace only continues with a signal if the
-	 * stopping signal is not SIGTRAP.  -brl
-	 */
-	if (current->exit_code) {
-		send_sig(current->exit_code, current, 1);
-		current->exit_code = 0;
+	if (why)
+		tracehook_report_syscall_exit(regs, 0);
+	else if (tracehook_report_syscall_entry(regs)) {
+		/* A fatal signal is pending: skip the call. */
+		regs->ARM_ip = ip;
+		current_thread_info()->syscall = -1;
+		return -1;
 	}
+
 	regs->ARM_ip = ip;
 
 	/* Tracer may have changed syscall. */
