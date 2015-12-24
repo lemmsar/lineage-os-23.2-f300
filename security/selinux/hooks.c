@@ -85,6 +85,7 @@
 #include <linux/shm.h>
 #include <linux/pft.h>
 #include <linux/bpf.h>
+#include <linux/ratelimit.h>
 
 #include "avc.h"
 #include "objsec.h"
@@ -4786,10 +4787,12 @@ static int selinux_nlmsg_perm(struct sock *sk, struct sk_buff *skb)
 				return rc;
 		} else if (rc == -EINVAL) {
 			/* -EINVAL is a missing msg/perm mapping */
-			audit_log(current->audit_context, GFP_KERNEL, AUDIT_SELINUX_ERR,
-				  "SELinux:  unrecognized netlink message"
-				  " type=%hu for sclass=%hu\n",
-				  nlh->nlmsg_type, sclass);
+			pr_warn_ratelimited("SELinux: unrecognized netlink"
+			       " message: protocol=%hu nlmsg_type=%hu sclass=%s"
+			       " pid=%d comm=%s\n",
+			       sk->sk_protocol, nlh->nlmsg_type,
+			       secclass_map[sclass - 1].name,
+			       task_pid_nr(current), current->comm);
 			if (selinux_enforcing && !security_get_allow_unknown())
 				return rc;
 			rc = 0;
