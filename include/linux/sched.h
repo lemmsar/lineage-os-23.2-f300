@@ -134,10 +134,13 @@ extern void get_avenrun(unsigned long *loads, unsigned long offset, int shift);
 static inline unsigned long
 calc_load(unsigned long load, unsigned long exp, unsigned long active)
 {
-	load *= exp;
-	load += active * (FIXED_1 - exp);
-	load += 1UL << (FSHIFT - 1);
-	return load >> FSHIFT;
+	unsigned long newload;
+
+	newload = load * exp + active * (FIXED_1 - exp);
+	if (active >= load)
+		newload += FIXED_1-1;
+
+	return newload / FIXED_1;
 }
 
 extern unsigned long calc_load_n(unsigned long load, unsigned long exp,
