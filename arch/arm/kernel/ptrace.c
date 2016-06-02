@@ -914,19 +914,13 @@ asmlinkage int syscall_trace(int why, struct pt_regs *regs, int scno)
 
 	if (why)
 		audit_syscall_exit(regs);
-	else {
-		if (secure_computing(scno) == -1)
-			return -1;
-		audit_syscall_entry(AUDIT_ARCH_ARM, scno, regs->ARM_r0,
-				    regs->ARM_r1, regs->ARM_r2, regs->ARM_r3);
-	}
 
 	if (why == 0 && test_and_clear_thread_flag(TIF_SYSCALL_RESTARTSYS))
 		scno = __NR_restart_syscall - __NR_SYSCALL_BASE;
 	if (!test_thread_flag(TIF_SYSCALL_TRACE))
-		return scno;
+		goto out;
 	if (!(current->ptrace & PT_PTRACED))
-		return scno;
+		goto out;
 
 	/*
 	 * IP is used to denote syscall entry/exit:
@@ -957,5 +951,19 @@ asmlinkage int syscall_trace(int why, struct pt_regs *regs, int scno)
 	}
 	regs->ARM_ip = ip;
 
-	return current_thread_info()->syscall;
+	/* Tracer may have changed syscall. */
+	scno = current_thread_info()->syscall;
+
+out:
+	if (why == 0) {
+		/* Do seccomp after ptrace; syscall may have changed. */
+		if (secure_computing(current_thread_info()->syscall) == -1)
+			return -1;
+		audit_syscall_entry(AUDIT_ARCH_ARM,
+				    current_thread_info()->syscall,
+				    regs->ARM_r0, regs->ARM_r1,
+				    regs->ARM_r2, regs->ARM_r3);
+	}
+
+	return scno;
 }
