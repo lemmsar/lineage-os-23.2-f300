@@ -191,6 +191,7 @@ void adreno_drawctxt_dump(struct kgsl_device *device,
 {
 	unsigned int queue, start, retire;
 	struct adreno_context *drawctxt = ADRENO_CONTEXT(context);
+	unsigned long flags;
 
 	queue = kgsl_readtimestamp(device, context, KGSL_TIMESTAMP_QUEUED);
 	start = kgsl_readtimestamp(device, context, KGSL_TIMESTAMP_CONSUMED);
@@ -213,7 +214,7 @@ void adreno_drawctxt_dump(struct kgsl_device *device,
 			goto done;
 		}
 
-		spin_lock(&cmdbatch->lock);
+		spin_lock_irqsave(&cmdbatch->lock, flags);
 
 		if (!list_empty(&cmdbatch->synclist)) {
 			dev_err(device->dev,
@@ -222,7 +223,7 @@ void adreno_drawctxt_dump(struct kgsl_device *device,
 
 			kgsl_dump_syncpoints(device, cmdbatch);
 		}
-		spin_unlock(&cmdbatch->lock);
+		spin_unlock_irqrestore(&cmdbatch->lock, flags);
 	}
 done:
 	spin_unlock(&drawctxt->lock);
