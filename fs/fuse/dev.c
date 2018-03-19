@@ -1784,9 +1784,13 @@ static ssize_t fuse_dev_do_write(struct fuse_conn *fc,
 	spin_unlock(&fc->lock);
 
 	err = copy_out_args(cs, &req->out, nbytes);
-	if (req->in.h.opcode == FUSE_CANONICAL_PATH) {
-		req->out.h.error = kern_path((char *)req->out.args[0].value, 0,
-							req->canonical_path);
+	if (req->in.h.opcode == FUSE_CANONICAL_PATH && !err &&
+	    !req->out.h.error) {
+		char *path = (char *)req->out.args[0].value;
+		unsigned int size = req->out.args[0].size;
+
+		path[size ? size - 1 : 0] = 0;
+		req->out.h.error = kern_path(path, 0, req->canonical_path);
 	}
 	fuse_copy_finish(cs);
 
