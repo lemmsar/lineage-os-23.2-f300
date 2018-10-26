@@ -531,6 +531,21 @@ static inline struct rq *__task_rq_lock(struct task_struct *p)
 	}
 }
 
+/*
+ * this_rq_lock_irq - lock this runqueue and disable interrupts.
+ */
+static inline struct rq *this_rq_lock_irq(void)
+	__acquires(rq->lock)
+{
+	struct rq *rq;
+
+	local_irq_disable();
+	rq = this_rq();
+	raw_spin_lock(&rq->lock);
+
+	return rq;
+}
+
 static inline void __task_rq_unlock(struct rq *rq)
 	__releases(rq->lock)
 {
