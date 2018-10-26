@@ -43,6 +43,7 @@
 #include <linux/sysctl.h>
 #include <linux/oom.h>
 #include <linux/prefetch.h>
+#include <linux/psi.h>
 
 #include <asm/tlbflush.h>
 #include <asm/div64.h>
@@ -2539,6 +2540,9 @@ static unsigned long balance_pgdat(pg_data_t *pgdat, int order,
 	struct shrink_control shrink = {
 		.gfp_mask = sc.gfp_mask,
 	};
+	unsigned long pflags;
+
+	psi_memstall_enter(&pflags);
 loop_again:
 	total_scanned = 0;
 	sc.priority = DEF_PRIORITY;
@@ -2740,7 +2744,10 @@ out:
 	if (unbalanced_zone && (!order || !pgdat_balanced(pgdat, balanced, *classzone_idx))) {
 		cond_resched();
 
+		/* Do not count the time kswapd spends frozen as a stall. */
+		psi_memstall_leave(&pflags);
 		try_to_freeze();
+		psi_memstall_enter(&pflags);
 
 		/*
 		 * Fragmentation may mean that the system cannot be
@@ -2799,6 +2806,7 @@ out:
 	 * was awake, order will remain at the higher level
 	 */
 	*classzone_idx = end_zone;
+	psi_memstall_leave(&pflags);
 	return order;
 }
 
