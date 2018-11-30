@@ -135,8 +135,18 @@
 
 static int psi_bug __read_mostly;
 
-bool psi_disabled __read_mostly;
-core_param(psi_disabled, psi_disabled, bool, 0644);
+struct static_key psi_disabled = STATIC_KEY_INIT_FALSE;
+
+#ifdef CONFIG_PSI_DEFAULT_DISABLED
+bool psi_enable;
+#else
+bool psi_enable = true;
+#endif
+static int __init setup_psi(char *str)
+{
+	return strtobool(str, &psi_enable) == 0;
+}
+__setup("psi=", setup_psi);
 
 /* Running averages - we need to be higher-res than loadavg */
 #define PSI_FREQ	(2*HZ+1)	/* 2 sec intervals */
@@ -168,8 +178,10 @@ static void group_init(struct psi_group *group)
 
 void __init psi_init(void)
 {
-	if (psi_disabled)
+	if (!psi_enable) {
+		static_key_slow_inc(&psi_disabled);
 		return;
+	}
 
 	psi_period = jiffies_to_nsecs(PSI_FREQ);
 	group_init(&psi_system);
@@ -521,7 +533,7 @@ void psi_memstall_enter(unsigned long *flags)
 {
 	struct rq *rq;
 
-	if (psi_disabled)
+	if (static_key_false(&psi_disabled))
 		return;
 
 	*flags = current->flags & PF_MEMSTALL;
@@ -550,7 +562,7 @@ void psi_memstall_leave(unsigned long *flags)
 {
 	struct rq *rq;
 
-	if (psi_disabled)
+	if (static_key_false(&psi_disabled))
 		return;
 
 	if (*flags)
@@ -573,7 +585,7 @@ static int psi_show(struct seq_file *m, struct psi_group *group,
 {
 	int full;
 
-	if (psi_disabled)
+	if (static_key_false(&psi_disabled))
 		return -EOPNOTSUPP;
 
 	update_stats(group);
