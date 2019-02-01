@@ -131,6 +131,7 @@
 #include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/psi.h>
+#include "../workqueue_sched.h"
 #include "sched.h"
 
 static int psi_bug __read_mostly;
@@ -479,20 +480,12 @@ static void psi_group_change(struct psi_group *group, int cpu,
 			groupc->tasks[t]++;
 
 	write_seqcount_end(&groupc->seq);
-
-	/*
-	 * 3.4 has no workqueue_init_early(): the system workqueue appears in
-	 * an early_initcall, after the first tasks have been forked. Account
-	 * from the start, but queue the averaging work only once it exists.
-	 */
-	if (likely(system_wq) &&
-	    !delayed_work_pending(&group->clock_work))
-		schedule_delayed_work(&group->clock_work, PSI_FREQ);
 }
 
 void psi_task_change(struct task_struct *task, int clear, int set)
 {
 	int cpu = task_cpu(task);
+	bool wake_clock = true;
 
 	if (!task->pid)
 		return;
@@ -509,7 +502,26 @@ void psi_task_change(struct task_struct *task, int clear, int set)
 	task->psi_flags &= ~clear;
 	task->psi_flags |= set;
 
+	/*
+	 * Periodic aggregation shuts off if there is a period of no
+	 * task changes, so we wake it back up if necessary. However,
+	 * don't do this if the task change is the aggregation worker
+	 * itself going to sleep, or we'll ping-pong forever.
+	 */
+	if (unlikely((clear & TSK_RUNNING) &&
+		     (task->flags & PF_WQ_WORKER) &&
+		     wq_worker_last_func(task) == psi_update_work))
+		wake_clock = false;
+
 	psi_group_change(&psi_system, cpu, clear, set);
+	/*
+	 * 3.4 has no workqueue_init_early(): the system workqueue appears in
+	 * an early_initcall, after the first tasks have been forked. Account
+	 * from the start, but queue the averaging work only once it exists.
+	 */
+	if (wake_clock && likely(system_wq) &&
+	    !delayed_work_pending(&psi_system.clock_work))
+		schedule_delayed_work(&psi_system.clock_work, PSI_FREQ);
 }
 
 void psi_memstall_tick(struct task_struct *task, int cpu)
