@@ -139,9 +139,9 @@ static int psi_bug __read_mostly;
 struct static_key psi_disabled = STATIC_KEY_INIT_FALSE;
 
 #ifdef CONFIG_PSI_DEFAULT_DISABLED
-bool psi_enable;
+static bool psi_enable;
 #else
-bool psi_enable = true;
+static bool psi_enable = true;
 #endif
 static int __init setup_psi(char *str)
 {
