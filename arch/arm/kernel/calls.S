@@ -445,7 +445,7 @@
 		CALL(sys_ni_syscall)
 		CALL(sys_ni_syscall)
 		CALL(sys_ni_syscall)
-		CALL(sys_ni_syscall)
+		CALL(sys_pidfd_open)
 /* 435 */	CALL(sys_ni_syscall)
 		CALL(sys_close_range)
 		CALL(sys_ni_syscall)

@@ -2850,6 +2850,14 @@ SYSCALL_DEFINE2(kill, pid_t, pid, int, sig)
 }
 
 #ifdef CONFIG_PROC_FS
+static struct pid *pidfd_to_pid(const struct file *file)
+{
+	if (file->f_op == &pidfd_fops)
+		return file->private_data;
+
+	return tgid_pidfd_to_pid(file);
+}
+
 /*
  * Verify that the signaler and signalee either are in the same pid namespace
  * or that the signaler's pid namespace is an ancestor of the signalee's pid
@@ -2907,7 +2915,7 @@ SYSCALL_DEFINE4(pidfd_send_signal, int, pidfd, int, sig,
 		return -EBADF;
 
 	/* Is this a pidfd? */
-	pid = tgid_pidfd_to_pid(file);
+	pid = pidfd_to_pid(file);
 	if (IS_ERR(pid)) {
 		ret = PTR_ERR(pid);
 		goto err;
