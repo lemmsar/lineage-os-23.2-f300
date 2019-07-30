@@ -619,7 +619,7 @@ static int psi_poll_worker(void *data)
 		.sched_priority = 1,
 	};
 
-	sched_setscheduler(current, SCHED_FIFO, &param);
+	sched_setscheduler_nocheck(current, SCHED_FIFO, &param);
 
 	while (true) {
 		wait_event_interruptible(group->poll_wait,
