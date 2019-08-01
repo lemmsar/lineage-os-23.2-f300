@@ -616,7 +616,7 @@ static int psi_poll_worker(void *data)
 {
 	struct psi_group *group = (struct psi_group *)data;
 	struct sched_param param = {
-		.sched_priority = MAX_RT_PRIO - 1,
+		.sched_priority = 1,
 	};
 
 	sched_setscheduler(current, SCHED_FIFO, &param);
