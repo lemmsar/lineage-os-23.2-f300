@@ -355,17 +355,8 @@ static void nl80211_finish_netdev_dump(struct cfg80211_registered_device *rdev)
 }
 
 /* IE validation */
-static bool is_valid_ie_attr(const struct nlattr *attr)
+static bool is_valid_ies(const u8 *pos, int len)
 {
-	const u8 *pos;
-	int len;
-
-	if (!attr)
-		return true;
-
-	pos = nla_data(attr);
-	len = nla_len(attr);
-
 	while (len) {
 		u8 elemlen;
 
@@ -382,6 +373,36 @@ static bool is_valid_ie_attr(const struct nlattr *attr)
 	}
 
 	return true;
+}
+
+static bool is_valid_ie_attr(const struct nlattr *attr)
+{
+	if (!attr)
+		return true;
+
+	return is_valid_ies(nla_data(attr), nla_len(attr));
+}
+
+static bool is_valid_beacon_head(const struct nlattr *attr)
+{
+	const struct ieee80211_mgmt *mgmt;
+	int fixedlen = offsetof(struct ieee80211_mgmt, u.beacon.variable);
+	int len;
+
+	if (!attr)
+		return true;
+
+	mgmt = nla_data(attr);
+	len = nla_len(attr);
+
+	if (len < fixedlen)
+		return false;
+
+	if (ieee80211_hdrlen(mgmt->frame_control) !=
+	    offsetof(struct ieee80211_mgmt, u.beacon))
+		return false;
+
+	return is_valid_ies(mgmt->u.beacon.variable, len - fixedlen);
 }
 
 /* message building helper */
@@ -2270,7 +2291,8 @@ static int nl80211_parse_beacon(struct genl_info *info,
 {
 	bool haveinfo = false;
 
-	if (!is_valid_ie_attr(info->attrs[NL80211_ATTR_BEACON_TAIL]) ||
+	if (!is_valid_beacon_head(info->attrs[NL80211_ATTR_BEACON_HEAD]) ||
+	    !is_valid_ie_attr(info->attrs[NL80211_ATTR_BEACON_TAIL]) ||
 	    !is_valid_ie_attr(info->attrs[NL80211_ATTR_IE]) ||
 	    !is_valid_ie_attr(info->attrs[NL80211_ATTR_IE_PROBE_RESP]) ||
 	    !is_valid_ie_attr(info->attrs[NL80211_ATTR_IE_ASSOC_RESP]))
