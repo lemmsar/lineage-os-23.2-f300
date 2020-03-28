@@ -580,10 +580,11 @@ void usb_sg_cancel(struct usb_sg_request *io)
 	spin_lock_irqsave(&io->lock, flags);
 
 	/* shut everything down, if it didn't already */
-	if (!io->status) {
+	if (!io->status && io->count != 0) {
 		int i;
 
 		io->status = -ECONNRESET;
+		io->count++;		/* Keep the request alive until we're done */
 		spin_unlock(&io->lock);
 		for (i = 0; i < io->entries; i++) {
 			int retval;
@@ -599,6 +600,9 @@ void usb_sg_cancel(struct usb_sg_request *io)
 					__func__, retval);
 		}
 		spin_lock(&io->lock);
+		io->count--;
+		if (!io->count)
+			complete(&io->complete);
 	}
 	spin_unlock_irqrestore(&io->lock, flags);
 }
