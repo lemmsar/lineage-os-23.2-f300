@@ -275,7 +275,11 @@ static inline void *freelist_ptr(const struct kmem_cache *s, void *ptr,
 				 unsigned long ptr_addr)
 {
 #ifdef CONFIG_SLAB_FREELIST_HARDENED
-	return (void *)((unsigned long)ptr ^ s->random ^ ptr_addr);
+#if BITS_PER_LONG == 64
+	return (void *)((unsigned long)ptr ^ s->random ^ swab64(ptr_addr));
+#else
+	return (void *)((unsigned long)ptr ^ s->random ^ swab32(ptr_addr));
+#endif
 #else
 	return ptr;
 #endif
