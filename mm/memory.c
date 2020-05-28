@@ -1452,6 +1452,10 @@ int zap_vma_ptes(struct vm_area_struct *vma, unsigned long address,
 }
 EXPORT_SYMBOL_GPL(zap_vma_ptes);
 
+/*
+ * FOLL_FORCE or a forced COW break can write even to unwritable pte's,
+ * but only after we've gone through a COW cycle and they are dirty.
+ */
 static inline bool can_follow_write_pte(pte_t pte, struct page *page,
 					unsigned int flags)
 {
@@ -1464,10 +1468,21 @@ static inline bool can_follow_write_pte(pte_t pte, struct page *page,
 	 * to ensure that once COWed page hasn't disappeared in the meantime
 	 * or it hasn't been merged to a KSM page.
 	 */
-	if ((flags & FOLL_FORCE) && (flags & FOLL_COW))
+	if (flags & FOLL_COW)
 		return page && PageAnon(page) && !PageKsm(page);
 
 	return false;
+}
+
+/*
+ * A (separate) COW fault might break the page the other way and
+ * get_user_pages() would return the page from what is now the wrong
+ * VM. So we need to force a COW break at GUP time even for reads.
+ */
+static inline bool should_force_cow_break(struct vm_area_struct *vma,
+					  unsigned int flags)
+{
+	return is_cow_mapping(vma->vm_flags) && (flags & FOLL_GET);
 }
 
 /**
@@ -1772,14 +1787,21 @@ int __get_user_pages(struct task_struct *tsk, struct mm_struct *mm,
 			return i ? : -EFAULT;
 
 		if (is_vm_hugetlb_page(vma)) {
+			unsigned int foll_flags = gup_flags;
+
+			if (should_force_cow_break(vma, foll_flags))
+				foll_flags |= FOLL_WRITE;
 			i = follow_hugetlb_page(mm, vma, pages, vmas,
-					&start, &nr_pages, i, gup_flags);
+					&start, &nr_pages, i, foll_flags);
 			continue;
 		}
 
 		do {
 			struct page *page;
 			unsigned int foll_flags = gup_flags;
+
+			if (should_force_cow_break(vma, foll_flags))
+				foll_flags |= FOLL_WRITE;
 
 			/*
 			 * If we have a pending SIGKILL, don't keep faulting
