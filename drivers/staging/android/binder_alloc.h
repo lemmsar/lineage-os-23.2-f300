@@ -34,6 +34,7 @@ struct binder_transaction;
  * @free:               %true if buffer is free
  * @allow_user_free:    %true if user is allowed to free buffer
  * @async_transaction:  %true if buffer is in use for an async txn
+ * @clear_on_free:      %true if buffer must be zeroed after use
  * @oneway_spam_suspect: %true if total async allocate size just exceed
  * spamming detect threshold
  * @debug_id:           unique ID for debugging
@@ -55,7 +56,8 @@ struct binder_buffer {
 	unsigned allow_user_free:1;
 	unsigned async_transaction:1;
 	unsigned oneway_spam_suspect:1;
-	unsigned debug_id:28;
+	unsigned clear_on_free:1;
+	unsigned debug_id:27;
 
 	struct binder_transaction *transaction;
 
