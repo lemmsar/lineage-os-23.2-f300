@@ -276,7 +276,7 @@ struct tty_struct {
 	struct termiox *termiox;	/* May be NULL for unsupported */
 	char name[64];
 	struct pid *pgrp;		/* Protected by ctrl lock */
-	struct pid *session;
+	struct pid *session;		/* Writes protected by ctrl lock */
 	unsigned long flags;
 	int count;
 	struct winsize winsize;		/* termios mutex */
