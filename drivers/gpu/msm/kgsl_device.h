@@ -392,7 +392,7 @@ struct kgsl_context {
  */
 struct kgsl_process_private {
 	unsigned long priv;
-	pid_t pid;
+	struct pid *pid;
 	spinlock_t mem_lock;
 
 	/* General refcount for process private struct obj */
@@ -663,7 +663,7 @@ static inline struct kgsl_context *kgsl_context_get_owner(
 	context = kgsl_context_get(dev_priv->device, id);
 
 	/* Verify that the context belongs to current calling process. */
-	if (context != NULL && context->pid != dev_priv->process_priv->pid) {
+	if (context != NULL && context->pid != pid_nr(dev_priv->process_priv->pid)) {
 		kgsl_context_put(context);
 		return NULL;
 	}
