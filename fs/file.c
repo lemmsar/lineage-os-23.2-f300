@@ -719,6 +719,7 @@ struct file *fget(unsigned int fd)
 	struct file *file;
 	struct files_struct *files = current->files;
 
+loop:
 	rcu_read_lock();
 	file = fcheck_files(files, fd);
 	if (file) {
@@ -726,6 +727,11 @@ struct file *fget(unsigned int fd)
 		if (file->f_mode & FMODE_PATH ||
 		    !atomic_long_inc_not_zero(&file->f_count))
 			file = NULL;
+		else if (fcheck_files(files, fd) != file) {
+			rcu_read_unlock();
+			fput(file);
+			goto loop;
+		}
 	}
 	rcu_read_unlock();
 
@@ -739,12 +745,18 @@ struct file *fget_raw(unsigned int fd)
 	struct file *file;
 	struct files_struct *files = current->files;
 
+loop:
 	rcu_read_lock();
 	file = fcheck_files(files, fd);
 	if (file) {
 		/* File object ref couldn't be taken */
 		if (!atomic_long_inc_not_zero(&file->f_count))
 			file = NULL;
+		else if (fcheck_files(files, fd) != file) {
+			rcu_read_unlock();
+			fput(file);
+			goto loop;
+		}
 	}
 	rcu_read_unlock();
 
@@ -780,13 +792,19 @@ struct file *fget_light(unsigned int fd, int *fput_needed)
 		if (file && (file->f_mode & FMODE_PATH))
 			file = NULL;
 	} else {
+loop:
 		rcu_read_lock();
 		file = fcheck_files(files, fd);
 		if (file) {
 			if (!(file->f_mode & FMODE_PATH) &&
-			    atomic_long_inc_not_zero(&file->f_count))
+			    atomic_long_inc_not_zero(&file->f_count)) {
+				if (fcheck_files(files, fd) != file) {
+					rcu_read_unlock();
+					fput(file);
+					goto loop;
+				}
 				*fput_needed = 1;
-			else
+			} else
 				/* Didn't get the reference, someone's freed */
 				file = NULL;
 		}
@@ -805,12 +823,18 @@ struct file *fget_raw_light(unsigned int fd, int *fput_needed)
 	if (atomic_read(&files->count) == 1) {
 		file = fcheck_files(files, fd);
 	} else {
+loop:
 		rcu_read_lock();
 		file = fcheck_files(files, fd);
 		if (file) {
-			if (atomic_long_inc_not_zero(&file->f_count))
+			if (atomic_long_inc_not_zero(&file->f_count)) {
+				if (fcheck_files(files, fd) != file) {
+					rcu_read_unlock();
+					fput(file);
+					goto loop;
+				}
 				*fput_needed = 1;
-			else
+			} else
 				/* Didn't get the reference, someone's freed */
 				file = NULL;
 		}
