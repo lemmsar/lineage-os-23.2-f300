@@ -855,6 +855,10 @@ static int acc_ctrlrequest(struct usb_composite_dev *cdev,
 	u16	w_length = le16_to_cpu(ctrl->wLength);
 	unsigned long flags;
 
+	/* the data stage is received into cdev->req->buf (USB_BUFSIZ bytes) */
+	if (w_length > USB_BUFSIZ && !(b_requestType & USB_DIR_IN))
+		return -EINVAL;
+
 /*
 	printk(KERN_INFO "acc_ctrlrequest "
 			"%02x.%02x v%04x i%04x l%u\n",
