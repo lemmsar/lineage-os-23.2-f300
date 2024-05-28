@@ -114,7 +114,7 @@ static struct dst_entry *dn_dst_check(struct dst_entry *, __u32);
 static unsigned int dn_dst_default_advmss(const struct dst_entry *dst);
 static unsigned int dn_dst_mtu(const struct dst_entry *dst);
 static void dn_dst_destroy(struct dst_entry *);
-static struct dst_entry *dn_dst_negative_advice(struct dst_entry *);
+static void dn_dst_negative_advice(struct sock *sk, struct dst_entry *);
 static void dn_dst_link_failure(struct sk_buff *);
 static void dn_dst_update_pmtu(struct dst_entry *dst, u32 mtu);
 static struct neighbour *dn_dst_neigh_lookup(const struct dst_entry *dst, const void *daddr);
@@ -277,10 +277,9 @@ static struct dst_entry *dn_dst_check(struct dst_entry *dst, __u32 cookie)
 	return NULL;
 }
 
-static struct dst_entry *dn_dst_negative_advice(struct dst_entry *dst)
+static void dn_dst_negative_advice(struct sock *sk, struct dst_entry *dst)
 {
-	dst_release(dst);
-	return NULL;
+	__sk_dst_reset(sk);
 }
 
 static void dn_dst_link_failure(struct sk_buff *skb)

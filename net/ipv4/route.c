@@ -146,7 +146,8 @@ static struct dst_entry *ipv4_dst_check(struct dst_entry *dst, u32 cookie);
 static unsigned int	 ipv4_default_advmss(const struct dst_entry *dst);
 static unsigned int	 ipv4_mtu(const struct dst_entry *dst);
 static void		 ipv4_dst_destroy(struct dst_entry *dst);
-static struct dst_entry *ipv4_negative_advice(struct dst_entry *dst);
+static void		 ipv4_negative_advice(struct sock *sk,
+					      struct dst_entry *dst);
 static void		 ipv4_link_failure(struct sk_buff *skb);
 static void		 ip_rt_update_pmtu(struct dst_entry *dst, u32 mtu);
 static int rt_garbage_collect(struct dst_ops *ops);
@@ -1562,26 +1563,28 @@ static bool peer_pmtu_cleaned(struct inet_peer *peer)
 	       cmpxchg(&peer->pmtu_expires, orig, 0) == orig;
 }
 
-static struct dst_entry *ipv4_negative_advice(struct dst_entry *dst)
+static void ipv4_negative_advice(struct sock *sk,
+				 struct dst_entry *dst)
 {
 	struct rtable *rt = (struct rtable *)dst;
-	struct dst_entry *ret = dst;
 
-	if (rt) {
-		if (dst->obsolete > 0) {
-			ip_rt_put(rt);
-			ret = NULL;
-		} else if (rt->rt_flags & RTCF_REDIRECTED) {
-			unsigned int hash = rt_hash(rt->rt_key_dst, rt->rt_key_src,
-						rt->rt_oif,
-						rt_genid(dev_net(dst->dev)));
-			rt_del(hash, rt);
-			ret = NULL;
-		} else if (rt->peer && peer_pmtu_expired(rt->peer)) {
-			dst_metric_set(dst, RTAX_MTU, rt->peer->pmtu_orig);
-		}
+	if (dst->obsolete > 0) {
+		__sk_dst_reset(sk);
+	} else if (rt->rt_flags & RTCF_REDIRECTED) {
+		unsigned int hash = rt_hash(rt->rt_key_dst, rt->rt_key_src,
+					    rt->rt_oif,
+					    rt_genid(dev_net(dst->dev)));
+
+		/* counteract the dst_release() in __sk_dst_reset():
+		 * rt_del() drops the reference of the socket
+		 */
+		dst_hold(dst);
+		__sk_dst_reset(sk);
+
+		rt_del(hash, rt);
+	} else if (rt->peer && peer_pmtu_expired(rt->peer)) {
+		dst_metric_set(dst, RTAX_MTU, rt->peer->pmtu_orig);
 	}
-	return ret;
 }
 
 /*
