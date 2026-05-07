@@ -688,11 +688,17 @@ static void wakeup_next_waiter(struct rt_mutex *lock)
 static void remove_waiter(struct rt_mutex *lock,
 			  struct rt_mutex_waiter *waiter)
 {
-	int first = (waiter == rt_mutex_top_waiter(lock));
 	struct task_struct *owner = rt_mutex_owner(lock);
 	struct task_struct *waiter_task = waiter->task;
 	struct rt_mutex *next_lock = NULL;
 	unsigned long flags;
+	int first;
+
+	/* never enqueued, or already removed */
+	if (!waiter_task || plist_node_empty(&waiter->list_entry))
+		return;
+
+	first = (waiter == rt_mutex_top_waiter(lock));
 
 	raw_spin_lock_irqsave(&waiter_task->pi_lock, flags);
 	plist_del(&waiter->list_entry, &lock->wait_list);
@@ -846,6 +852,7 @@ rt_mutex_slowlock(struct rt_mutex *lock, int state,
 	int ret = 0;
 
 	debug_rt_mutex_init_waiter(&waiter);
+	waiter.task = NULL;
 
 	raw_spin_lock(&lock->wait_lock);
 
