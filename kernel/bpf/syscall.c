@@ -1298,7 +1298,7 @@ static int bpf_prog_attach(const union bpf_attr *attr)
 					attr->attach_flags);
 		if (ret)
 			bpf_prog_put(prog);
-		atomic_dec(&cgrp->count);
+		cgroup_put(cgrp);
 		break;
 	case BPF_CGROUP_INET_SOCK_CREATE:
 		prog = bpf_prog_get_type(attr->attach_bpf_fd,
@@ -1418,7 +1418,7 @@ static int bpf_prog_detach(const union bpf_attr *attr)
 	ret = cgroup_bpf_detach(cgrp, prog, attr->attach_type, 0);
 	if (prog)
 		bpf_prog_put(prog);
-	atomic_dec(&cgrp->count);
+	cgroup_put(cgrp);
 	return ret;
 }
 
