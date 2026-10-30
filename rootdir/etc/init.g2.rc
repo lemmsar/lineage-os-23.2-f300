@@ -29,6 +29,12 @@ import /vendor/etc/init/hw/init.g2.power.rc
 import /vendor/etc/init/hw/init.g2.usb.rc
 
 on early-init
+    # lmkd starts during init and uses the in-kernel low memory killer only if it can
+    # write these by then; init.rc makes them writable later, in boot.
+    chown root system /sys/module/lowmemorykiller/parameters/adj
+    chmod 0664 /sys/module/lowmemorykiller/parameters/adj
+    chown root system /sys/module/lowmemorykiller/parameters/minfree
+    chmod 0664 /sys/module/lowmemorykiller/parameters/minfree
     mount debugfs debugfs /sys/kernel/debug
     chmod 0755 /sys/kernel/debug
     chown system system /sys/kernel/debug/kgsl/proc

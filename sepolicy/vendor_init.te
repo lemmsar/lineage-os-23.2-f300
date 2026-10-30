@@ -11,3 +11,6 @@ domain_auto_trans(vendor_init, vendor_toolbox_exec, vendor_init)
 allow vendor_init unlabeled:{ dir file } { getattr relabelfrom };
 allow vendor_init unlabeled:dir search;
 allow vendor_init radio_core_data_file:dir { getattr setattr };
+
+# init.g2.rc sets /proc/sys/vm/swappiness
+allow vendor_init proc_swappiness:file w_file_perms;
