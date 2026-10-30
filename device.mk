@@ -120,6 +120,7 @@ PRODUCT_PACKAGES += \
 # Camera
 PRODUCT_PACKAGES += \
     android.hardware.camera.provider@2.4-impl \
+    android.hardware.camera.provider@2.4-service \
     camera.device@1.0-impl \
     camera.msm8974 \
     libshim_atomic \
@@ -269,7 +270,8 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/sensor_def_f300.conf:$(TARGET_COPY_OUT_VENDOR)/etc/sensor_def_variable.conf
 
 PRODUCT_PACKAGES += \
-    android.hardware.sensors@1.0-impl
+    android.hardware.sensors@1.0-impl \
+    android.hardware.sensors@1.0-service
 
 # Shipping API level (for CTS backward compatibility)
 PRODUCT_SHIPPING_API_LEVEL := 17
