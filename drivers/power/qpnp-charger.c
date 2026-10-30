@@ -6266,6 +6266,11 @@ qpnp_charger_probe(struct spmi_device *spmi)
 
 	qpnp_chg_charge_en(chip, !chip->charging_disabled);
 	qpnp_chg_force_run_on_batt(chip, chip->charging_disabled);
+	/*
+	 * The charge-pause bit can outlive a reboot. Clear it so a limiter that
+	 * paused charging (vendor.chglimit) never leaves this boot unable to charge.
+	 */
+	qpnp_chg_charge_pause(chip, false);
 	qpnp_chg_set_appropriate_vddmax(chip);
 
 	rc = qpnp_chg_request_irqs(chip);
