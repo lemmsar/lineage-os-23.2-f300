@@ -155,6 +155,10 @@ on early-boot
     write /sys/module/lowmemorykiller/parameters/lmk_fast_run 0
 
 on boot
+    # Charging control (vendor.lineage_health, user system) pauses charging with at_charge
+    chown system system /sys/devices/qpnp-charger-14/at_charge
+    chmod 0660 /sys/devices/qpnp-charger-14/at_charge
+
     mkdir /dev/socket/netmgr 0750 radio radio
 
     # Create QMUX deamon socket area
