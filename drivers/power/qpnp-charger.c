@@ -5010,6 +5010,51 @@ qpnp_set_thermal_chg_current(const char *val, struct kernel_param *kp)
 }
 module_param_call(qpnp_thermal_mitigation, qpnp_set_thermal_chg_current,
 	param_get_uint, &qpnp_thermal_mitigation, 0644);
+
+#ifdef CONFIG_LGE_THERMALE_CHG_CONTROL
+/*
+ * The bundled thermal-engine comes from the LG G2 (SMB349 charger) and writes its
+ * battery charging mitigation (in mA) to smb349_charger.smb349_thermal_mitigation,
+ * which does not exist on this qpnp-based device. Expose that parameter here as
+ * well so the limit reaches the qpnp charger. Out-of-range values (<= 0 or above
+ * the configured maximum) lift the limit instead of stalling charging.
+ */
+static int smb349_compat_thermal_mitigation;
+static int
+qpnp_set_smb349_compat_chg_current(const char *val, struct kernel_param *kp)
+{
+	int ret, ma;
+
+	ret = param_set_int(val, kp);
+	if (ret)
+		return ret;
+
+	if (!qpnp_chg) {
+		pr_err("called before init\n");
+		return 0;
+	}
+
+	ma = smb349_compat_thermal_mitigation;
+	if (ma <= 0 || ma > qpnp_chg->max_bat_chg_current)
+		ma = qpnp_chg->max_bat_chg_current;
+	else if (ma < QPNP_CHG_I_MIN_MA)
+		ma = QPNP_CHG_I_MIN_MA;
+
+	pr_info("thermal-engine (smb349 compat) set chg current to %d (requested %d)\n",
+			ma, smb349_compat_thermal_mitigation);
+	qpnp_chg->chg_current_te = ma;
+
+	cancel_delayed_work_sync(&qpnp_chg->battemp_work);
+	schedule_delayed_work(&qpnp_chg->battemp_work, HZ*1);
+	return 0;
+}
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX "smb349_charger."
+module_param_call(smb349_thermal_mitigation, qpnp_set_smb349_compat_chg_current,
+	param_get_int, &smb349_compat_thermal_mitigation, 0644);
+#undef MODULE_PARAM_PREFIX
+#define MODULE_PARAM_PREFIX KBUILD_MODNAME "."
+#endif
 #endif
 
 #ifdef CONFIG_LGE_PM
