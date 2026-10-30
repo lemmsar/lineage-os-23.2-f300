@@ -29,7 +29,8 @@ LOCAL_C_INCLUDES += \
 LOCAL_MODULE_RELATIVE_PATH := hw
 LOCAL_MODULE := camera.$(TARGET_BOARD_PLATFORM)
 LOCAL_MODULE_TAGS := optional
-LOCAL_PROPRIETARY_MODULE := true
+# A system module: it links libgui, libsensor and libcamera_client, which Android 14
+# keeps out of vendor. The device is not Treble, so the camera HAL still finds it in /system/lib/hw.
 
 include $(BUILD_SHARED_LIBRARY)
 #include $(BUILD_HEAPTRACKED_SHARED_LIBRARY)
