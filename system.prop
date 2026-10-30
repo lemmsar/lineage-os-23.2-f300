@@ -9,3 +9,6 @@ ro.telephony.default_network=9
 # Bluetooth audio HAL: no A2DP offload on this SoC, encode in software
 persist.bluetooth.a2dp_offload.disabled=true
 ro.bluetooth.a2dp_offload.supported=false
+
+# Adreno EGL: Android 14 only loads libEGL_<ro.hardware.egl or ro.board.platform>.so
+ro.hardware.egl=adreno
