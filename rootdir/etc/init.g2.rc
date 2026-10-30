@@ -83,6 +83,10 @@ on fs
     mount none /system/etc/gps.conf /system/etc/gps_debug.conf bind
 
 on post-fs-data
+    # Start the sensors daemon before the sensors HAL (class hal): the HAL lists only the
+    # sensors the daemon reports when it starts, and cannot be restarted later.
+    start sensors
+
     # Create directory used by bluetooth
     mkdir /data/misc/bluetooth 0770 bluetooth bluetooth
 
