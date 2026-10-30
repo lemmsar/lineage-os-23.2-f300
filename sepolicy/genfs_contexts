@@ -1,0 +1,1 @@
+genfscon sysfs /devices/qpnp-charger-14/at_charge u:object_r:sysfs_charging_control:s0

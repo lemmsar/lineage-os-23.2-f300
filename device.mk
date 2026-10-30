@@ -315,3 +315,11 @@ PRODUCT_COPY_FILES += \
 # Build the recovery image although BoardConfig sets no partition size for it: non-A/B OTA
 # packaging needs its fstab. It is never flashed; TWRP stays the recovery.
 PRODUCT_BUILD_RECOVERY_IMAGE := true
+
+# Charging control (LineageOS health HAL)
+PRODUCT_PACKAGES += \
+    vendor.lineage.health-service.default
+
+# Navigation: buttons only
+PRODUCT_PACKAGES += \
+    RemoveGestureNavigation

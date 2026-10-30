@@ -1,0 +1,2 @@
+# Charging control pauses and resumes charging through at_charge
+allow hal_lineage_health_default sysfs_charging_control:file rw_file_perms;

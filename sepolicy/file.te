@@ -1,0 +1,1 @@
+type sysfs_charging_control, fs_type, sysfs_type;
