@@ -307,3 +307,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/bcmdhd.cal:system/vendor/etc/wifi/bcmdhd.cal \
     $(COMMON_PATH)/configs/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf \
     $(COMMON_PATH)/configs/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf
+
+# Build the recovery image although BoardConfig sets no partition size for it: non-A/B OTA
+# packaging needs its fstab. It is never flashed; TWRP stays the recovery.
+PRODUCT_BUILD_RECOVERY_IMAGE := true
