@@ -12,3 +12,6 @@ ro.bluetooth.a2dp_offload.supported=false
 
 # Adreno EGL: Android 14 only loads libEGL_<ro.hardware.egl or ro.board.platform>.so
 ro.hardware.egl=adreno
+
+# Camera: the LG camera HAL is HALv1; let camera2 apps use it through the LEGACY shim
+ro.camera.legacy_camera2_shim=true

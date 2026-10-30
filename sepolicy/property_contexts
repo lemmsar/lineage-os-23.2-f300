@@ -1,0 +1,2 @@
+# Read by CameraManager in every app process
+ro.camera.legacy_camera2_shim u:object_r:config_prop:s0 exact bool
