@@ -159,7 +159,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.data.large_tcp_window_size=true \
     wifi.interface=wlan0
 
-# BPF
-PRODUCT_PROPERTY_OVERRIDES += \
-    ro.kernel.ebpf.supported=false
+# BPF: leave ro.kernel.ebpf.supported unset. This kernel has no eBPF, and netd skips
+# its BPF setup only while the property is unset; any value, even false, makes it
+# wait forever for bpf.progs_loaded.
 
