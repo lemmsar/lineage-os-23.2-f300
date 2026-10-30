@@ -168,7 +168,9 @@ PRODUCT_PACKAGES += \
     android.hardware.health-service.qti_recovery
 
 # HIDL
-PRODUCT_ENFORCE_VINTF_MANIFEST_OVERRIDE := true
+# No PRODUCT_ENFORCE_VINTF_MANIFEST_OVERRIDE: the 2013 HALs do not match any Android 14
+# compatibility matrix (the device manifest has no target-level), so neither the build-time check
+# nor hwservicemanager should enforce the manifest.
 
 # Init
 PRODUCT_PACKAGES += \
