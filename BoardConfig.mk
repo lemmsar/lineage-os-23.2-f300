@@ -37,7 +37,6 @@ TARGET_CPU_VARIANT_RUNTIME := krait
 TARGET_BOARD_INFO_FILE ?= device/lge/g2-common/board-info.txt
 
 # Binder API version
-TARGET_USES_64_BIT_BINDER := true
 
 # Bootloader
 TARGET_BOOTLOADER_BOARD_NAME := galbi
