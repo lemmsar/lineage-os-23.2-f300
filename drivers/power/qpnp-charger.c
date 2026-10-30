@@ -1209,6 +1209,19 @@ qpnp_chg_charge_pause(struct qpnp_chg_chip *chip, int enable)
 			CHGR_CHG_PAUSE,
 			enable ? CHGR_CHG_PAUSE : 0, 1);
 }
+
+/* Charging is held off with a charger present: paused (at_charge) or disabled (run on battery). */
+static bool
+qpnp_chg_charging_held(struct qpnp_chg_chip *chip)
+{
+	u8 chg_ctrl;
+
+	if (chip->charging_disabled)
+		return true;
+	if (qpnp_chg_read(chip, &chg_ctrl, chip->chgr_base + CHGR_CHG_CTRL, 1))
+		return false;
+	return chg_ctrl & CHGR_CHG_PAUSE;
+}
 #endif
 
 static int
@@ -2882,6 +2895,9 @@ get_prop_batt_status(struct qpnp_chg_chip *chip)
 		if(chip->pseudo_ui_chg)
 			return POWER_SUPPLY_STATUS_CHARGING;
 		else if(chip->not_chg == CHG_BATT_STPCHG_STATE)
+			return POWER_SUPPLY_STATUS_NOT_CHARGING;
+		/* e.g. the charge limiter holding or draining the battery */
+		if (qpnp_chg_charging_held(chip))
 			return POWER_SUPPLY_STATUS_NOT_CHARGING;
 
 		if(capacity >= 100 && batt_present)
@@ -5113,6 +5129,9 @@ static ssize_t at_chg_status_store(struct device *dev,
 
 	if (ret)
 		return -EINVAL;
+
+	/* The battery status depends on the pause bit; let userspace re-read it. */
+	power_supply_changed(&qpnp_chg->batt_psy);
 
 	return 1;
 }
