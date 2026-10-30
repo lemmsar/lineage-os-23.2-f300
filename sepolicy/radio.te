@@ -1,1 +1,4 @@
 set_prop(radio, baseband_prop)
+
+# com.qualcomm.qcrilmsgtunnel talks to qcril over its OEM socket.
+allow radio rild:unix_stream_socket connectto;
