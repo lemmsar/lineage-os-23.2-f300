@@ -56,9 +56,9 @@ def generate_signature(image_hash):
     image_hash = binascii.unhexlify(image_hash)  # insert your hash here
     # the structure of the signature in bump starts with a magic number, then seemingly random
     # bytes. 2 zeros follow, then the hash of the image, then 6 zeros, then 512 bytes of random data again
-    data = magic + os.urandom(16) + '\x00'*2 + image_hash + '\x00'*6 + os.urandom(512)
+    data = magic + os.urandom(16) + b'\x00'*2 + image_hash + b'\x00'*6 + os.urandom(512)
     # this is then padded to fill the needed 1024 bytes
-    padded_data = data + '\x00'*(1024-len(data))
+    padded_data = data + b'\x00'*(1024-len(data))
     # AES-256 is then used to encrypt the above data
     cipher = AES.new(key, AES.MODE_CBC, iv)
     return cipher.encrypt(padded_data)
@@ -66,11 +66,12 @@ def generate_signature(image_hash):
 
 def bumped(image_data):
     d = binascii.hexlify(image_data[-1024:])
-    return d.endswith(lg_magic) or d.startswith(lg_magic)
+    magic = lg_magic.encode('ascii')
+    return d.endswith(magic) or d.startswith(magic)
 
 
 def pair_reverse(s):
-    n = len(s) / 2
+    n = len(s) // 2
     fmt = '%dh' % n
     return struct.pack(fmt, *reversed(struct.unpack(fmt, s)))
 
@@ -83,13 +84,13 @@ def get_page_size(image_name):
 
 def get_size_from_kernel(f_image, page_size, seek_size):
     f_image.seek(seek_size, 0)
-    return (int(pair_reverse(binascii.hexlify(f_image.read(4))), 16) / page_size) * page_size
+    return (int(pair_reverse(binascii.hexlify(f_image.read(4))), 16) // page_size) * page_size
 
 
 def pad_image(image_name):
     page_size = get_page_size(image_name)
     image_size = os.path.getsize(image_name)
-    num_pages = image_size / page_size
+    num_pages = image_size // page_size
 
     f_image = open(image_name, 'a+b')
 
@@ -118,7 +119,7 @@ def pad_image(image_name):
                 while i >= 0:
                     f_image.seek(page_size * i, 0)
                     data = f_image.read(page_size)
-                    data = data.split('\x00')[0]
+                    data = data.split(b'\x00')[0]
                     if not data:
                         f_image.truncate(page_size * i)
                         i -= 1
