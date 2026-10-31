@@ -90,3 +90,6 @@
 
 # The qti AIDL health HAL runs in the default health domain
 /(vendor|system/vendor)/bin/hw/android\.hardware\.health-service\.qti    u:object_r:hal_health_default_exec:s0
+
+# The GNSS HAL reads its configuration from /system/etc; it may read vendor configuration only
+/system/etc/(flp|gps|izat|sap)\.conf    u:object_r:vendor_configs_file:s0
