@@ -23,14 +23,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
 
 # Bluetooth
 PRODUCT_PROPERTY_OVERRIDES += \
-    bluetooth.chip.vendor=brcm \
-    persist.service.bdroid.a2dp_con=0 \
-    persist.service.bdroid.scms_t=0 \
     ro.bt.bdaddr_path=/data/misc/bluetooth/bdaddr
-
-# Camera
-PRODUCT_PROPERTY_OVERRIDES += \
-    camera2.portability.force_api=1
 
 # Dalvik heap
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -79,14 +72,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
     audio.offload.video=true \
     av.streaming.offload.enable=true
 
-PRODUCT_PROPERTY_OVERRIDES += \
-    media.aac_51_output_enabled=true
-
-# Memory optimizations
-PRODUCT_PROPERTY_OVERRIDES += \
-    ro.vendor.qti.am.reschedule_service=true \
-    ro.vendor.qti.sys.fw.bservice_enable=true
-
 # NFC
 PRODUCT_PROPERTY_OVERRIDES += \
     nfc.app_log_level=2 \
@@ -101,15 +86,12 @@ PRODUCT_PROPERTY_OVERRIDES += \
     persist.data.netmgrd.qos.enable=false \
     persist.data.qmi.adb_logmask=0 \
     persist.qcril.disable_retry=true \
-    vendor.rild.libpath=/vendor/lib/libril-qc-qmi-1.so \
-    ro.use_data_netmgrd=true
+    vendor.rild.libpath=/vendor/lib/libril-qc-qmi-1.so
 
 # Radio
 PRODUCT_PROPERTY_OVERRIDES += \
     persist.radio.apm_sim_not_pwdn=1 \
-    persist.telephony.oosisdc=false \
-    ril.subscription.types=NV,RUIM \
-    ro.ril.telephony.mqanelements=5
+    ril.subscription.types=NV,RUIM
 
 # Sensors
 PRODUCT_PROPERTY_OVERRIDES += \
