@@ -202,9 +202,6 @@ on boot
     write /proc/sys/net/core/rmem_max  2097152
     write /proc/sys/net/core/wmem_max  2097152
 
-    # Remove SUID bit for iproute2 ip tool
-    chmod 0755 /system/bin/ip
-
     # Camera Recording
     mkdir /dev/video
     symlink /dev/video32 /dev/video/venus_dec
@@ -282,14 +279,6 @@ service adsprpcd /vendor/bin/adsprpcd
     class main
     user media
     group media
-
-service charger /system/bin/charger
-    class charger
-    user system
-    group system graphics input
-    capabilities SYS_BOOT
-    critical
-    seclabel u:r:charger:s0
 
 service conn_init /vendor/bin/hwaddrs
     class core
