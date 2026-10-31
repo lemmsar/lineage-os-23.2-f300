@@ -306,8 +306,8 @@ PRODUCT_COPY_FILES += \
     $(COMMON_PATH)/configs/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf \
     $(COMMON_PATH)/configs/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf
 
-# Build the recovery image although BoardConfig sets no partition size for it: non-A/B OTA
-# packaging needs its fstab. It is never flashed; TWRP stays the recovery.
+# Build the recovery image although BoardConfig.mk sets no size for it: non-A/B OTA packaging
+# needs its fstab.
 PRODUCT_BUILD_RECOVERY_IMAGE := true
 
 # Charging control (LineageOS health HAL)

@@ -99,9 +99,8 @@ BOARD_BOOTIMAGE_PARTITION_SIZE := 16777216 # 16.7M
 BOARD_CACHEIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_CACHEIMAGE_PARTITION_SIZE := 838860800 # 830M
 BOARD_PERSISTIMAGE_PARTITION_SIZE := 33554432 # 33.6M
-# No BOARD_RECOVERYIMAGE_PARTITION_SIZE: the Android 14 recovery is about 18.7 MB and does not fit the
-# 16 MB partition. device.mk still builds it (PRODUCT_BUILD_RECOVERY_IMAGE) for the OTA fstab, but it is never flashed;
-# the phone keeps TWRP as its recovery.
+# No BOARD_RECOVERYIMAGE_PARTITION_SIZE: the Android 14 recovery does not fit the 16 MB
+# partition. It is never flashed (TWRP stays the recovery); see PRODUCT_BUILD_RECOVERY_IMAGE.
 BOARD_SYSTEMIMAGE_PARTITION_SIZE := 2684354560 # 2.5G (actually 2.75, but leave room for model variation)
 BOARD_USERDATAIMAGE_PARTITION_SIZE := 13725837312 # 12.8G (its much larger, but this is enough for now)
 BOARD_ROOT_EXTRA_FOLDERS := firmware mpt persist persist-lg sns

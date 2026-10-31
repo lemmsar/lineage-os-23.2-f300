@@ -274,5 +274,4 @@
 
     <!-- 2 GB of RAM and no cgroup v2 freezer on kernel 3.4: keep fewer cached processes. -->
     <integer name="config_customizedMaxCachedProcesses">16</integer>
-
 </resources>
