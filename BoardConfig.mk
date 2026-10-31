@@ -36,8 +36,6 @@ TARGET_CPU_VARIANT_RUNTIME := krait
 # Assertions
 TARGET_BOARD_INFO_FILE ?= device/lge/g2-common/board-info.txt
 
-# Binder API version
-
 # Bootloader
 TARGET_BOOTLOADER_BOARD_NAME := galbi
 TARGET_NO_BOOTLOADER := true
@@ -67,8 +65,6 @@ AUDIO_FEATURE_ENABLED_HFP := true
 AUDIO_FEATURE_ENABLED_NEW_SAMPLE_RATE := true
 AUDIO_FEATURE_ENABLED_PROXY_DEVICE := true
 BOARD_USES_ALSA_AUDIO := true
-USE_CUSTOM_AUDIO_POLICY := 1
-USE_XML_AUDIO_POLICY_CONF := 1
 
 # Bluetooth
 BOARD_BLUETOOTH_BDROID_BUILDCFG_INCLUDE_DIR := device/lge/f300/bluetooth
@@ -77,20 +73,12 @@ BOARD_HAVE_BLUETOOTH := true
 BOARD_HAVE_BLUETOOTH_BCM := true
 
 # Camera
-USE_DEVICE_SPECIFIC_CAMERA := true
 TARGET_HAS_LEGACY_CAMERA_HAL1 := true
-TARGET_NEEDS_PLATFORM_TEXT_RELOCATIONS := true
 TARGET_PROCESS_SDK_VERSION_OVERRIDE += \
     /system/bin/mediaserver=21 \
     /system/vendor/bin/mm-qcamera-daemon=21
 
-# Charger
-BOARD_CHARGER_ENABLE_SUSPEND := true
-
 # Display
-HAVE_ADRENO_SOURCE := false
-MAX_EGL_CACHE_KEY_SIZE := 12*1024
-MAX_EGL_CACHE_SIZE := 2048*1024
 TARGET_USES_ION := true
 TARGET_ADDITIONAL_GRALLOC_10_USAGE_BITS := 0x02000000U
 TARGET_DISABLE_POSTRENDER_CLEANUP := true
@@ -102,14 +90,8 @@ TARGET_FS_CONFIG_GEN := device/lge/g2-common/config.fs
 # HIDL
 DEVICE_MANIFEST_FILE := device/lge/g2-common/configs/manifest.xml
 
-# Fonts
-EXTENDED_FONT_FOOTPRINT := true
-
 # Legacy memfd
 TARGET_HAS_MEMFD_BACKPORT := true
-
-# Offmode Charging
-BOARD_HEALTHD_CUSTOM_CHARGER_RES := device/lge/g2-common/charger/images
 
 # Partitions
 BOARD_FLASH_BLOCK_SIZE := 131072
@@ -130,11 +112,9 @@ TARGET_USES_INTERACTION_BOOST := true
 
 # Qualcomm support
 BOARD_USES_QCOM_HARDWARE := true
-BOARD_USES_QC_TIME_SERVICES := true
 
 # Recovery
 BOOTLOADER_MESSAGE_OFFSET := 128
-BOARD_NO_SECURE_DISCARD := true
 TARGET_RECOVERY_FSTAB := device/lge/g2-common/rootdir/etc/fstab.g2
 TARGET_RECOVERY_PIXEL_FORMAT := "RGBX_8888"
 TARGET_RECOVERY_UPDATER_LIBS := librecovery_updater_g2
@@ -143,9 +123,6 @@ TARGET_USERIMAGES_USE_F2FS := true
 
 # Releasetools
 TARGET_RELEASETOOLS_EXTENSIONS := device/lge/g2-common/releasetools
-
-# SDClang
-TARGET_USE_SDCLANG := true
 
 # SELinux policies
 
