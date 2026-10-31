@@ -134,7 +134,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
 # its BPF setup only while the property is unset; any value, even false, makes it
 # wait forever for bpf.progs_loaded.
 
-
 # Audio service: nothing here registers on vndbinder; staying on /dev/binder lets the
 # Bluetooth audio provider it loads register with servicemanager.
 PRODUCT_PROPERTY_OVERRIDES += \
