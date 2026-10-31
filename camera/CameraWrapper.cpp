@@ -33,6 +33,11 @@
 #include <camera/Camera.h>
 #include <camera/CameraParameters.h>
 
+#include <chrono>
+#include <list>
+#include <mutex>
+#include <thread>
+
 static android::Mutex gCameraWrapperLock;
 static camera_module_t *gVendorModule = 0;
 
@@ -81,8 +86,61 @@ typedef struct wrapper_camera_device {
     camera_device_t *vendor;
 } wrapper_camera_device_t;
 
+/*
+ * The vendor HAL waits for the camera daemon without a timeout (a flash capture waits for the
+ * pre-flash estimation). When the answer never comes, the call never returns: the provider,
+ * cameraserver and the app stay blocked on it, every later open fails and the flash LED can
+ * stay on until a reboot. A vendor call that exceeds its limit aborts the provider instead;
+ * init restarts it together with the camera daemon (init.g2.rc), which ends the session and
+ * releases the LED.
+ */
+struct PendingVendorCall {
+    const char *name;
+    std::chrono::steady_clock::time_point deadline;
+};
+
+static std::mutex gPendingVendorCallsLock;
+static std::list<PendingVendorCall> gPendingVendorCalls;
+
+static void vendor_call_watchdog()
+{
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        std::lock_guard<std::mutex> lock(gPendingVendorCallsLock);
+        const auto now = std::chrono::steady_clock::now();
+        for (const PendingVendorCall &call : gPendingVendorCalls) {
+            if (now > call.deadline) {
+                LOG_ALWAYS_FATAL("vendor %s did not return; aborting to restart the camera HAL",
+                        call.name);
+            }
+        }
+    }
+}
+
+class VendorCallScope {
+  public:
+    VendorCallScope(const char *name) {
+        static std::once_flag watchdogStarted;
+        std::call_once(watchdogStarted, [] { std::thread(vendor_call_watchdog).detach(); });
+        // A flash capture spends several seconds in take_picture (pre-flash, focus) in low
+        // light; the other calls return within a second or two.
+        const auto limit = std::chrono::seconds(strcmp(name, "take_picture") ? 10 : 20);
+        std::lock_guard<std::mutex> lock(gPendingVendorCallsLock);
+        mCall = gPendingVendorCalls.insert(gPendingVendorCalls.end(),
+                {name, std::chrono::steady_clock::now() + limit});
+    }
+    ~VendorCallScope() {
+        std::lock_guard<std::mutex> lock(gPendingVendorCallsLock);
+        gPendingVendorCalls.erase(mCall);
+    }
+
+  private:
+    std::list<PendingVendorCall>::iterator mCall;
+};
+
 #define VENDOR_CALL(device, func, ...) ({ \
     wrapper_camera_device_t *__wrapper_dev = (wrapper_camera_device_t*) device; \
+    VendorCallScope __scope(#func); \
     __wrapper_dev->vendor->ops->func(__wrapper_dev->vendor, ##__VA_ARGS__); \
 })
 
@@ -541,7 +599,10 @@ static int camera_device_close(hw_device_t *device)
 
     wrapper_dev = (wrapper_camera_device_t*) device;
 
-    wrapper_dev->vendor->common.close((hw_device_t*)wrapper_dev->vendor);
+    {
+        VendorCallScope scope("close");
+        wrapper_dev->vendor->common.close((hw_device_t*)wrapper_dev->vendor);
+    }
     if (wrapper_dev->base.ops)
         free(wrapper_dev->base.ops);
     free(wrapper_dev);
@@ -607,9 +668,12 @@ static int camera_device_open(const hw_module_t *module, const char *name,
         memset(camera_device, 0, sizeof(*camera_device));
         camera_device->id = cameraid;
 
-        rv = gVendorModule->common.methods->open(
-                (const hw_module_t*)gVendorModule, name,
-                (hw_device_t**)&(camera_device->vendor));
+        {
+            VendorCallScope scope("open");
+            rv = gVendorModule->common.methods->open(
+                    (const hw_module_t*)gVendorModule, name,
+                    (hw_device_t**)&(camera_device->vendor));
+        }
         if (rv) {
             ALOGE("vendor camera open fail");
             goto fail;

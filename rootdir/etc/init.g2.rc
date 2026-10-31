@@ -305,6 +305,11 @@ service netmgrd /vendor/bin/netmgrd
     user root
     group root wifi wakelock radio inet oem_2950
 
+# The daemon keeps the session and the flash LED of a provider that died; restart it with the
+# provider so that both are released.
+on property:init.svc.vendor.camera-provider-2-4=restarting
+    restart qcamerasvr
+
 service qcamerasvr /vendor/bin/mm-qcamera-daemon
     class main
     user camera
