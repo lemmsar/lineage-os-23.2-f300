@@ -1455,6 +1455,15 @@ qpnp_chg_usb_chg_gone_irq_handler(int irq, void *_chip)
 		pr_err("failed to read usb_chgpth_sts rc=%d\n", rc);
 
 	printk("chg_gone triggered\n");
+#ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
+	/*
+	 * Pausing charging (at_charge, used by charging control) makes the PMIC report
+	 * the charger as gone. Keep the charger powering the phone instead of forcing it
+	 * onto the battery; that also re-raised this interrupt every second.
+	 */
+	if (qpnp_chg_charging_held(chip))
+		return IRQ_HANDLED;
+#endif
 	if (qpnp_chg_is_usb_chg_plugged_in(chip) && (usb_sts & CHG_GONE_IRQ)) {
 		qpnp_chg_charge_en(chip, 0);
 		qpnp_chg_force_run_on_batt(chip, 1);
