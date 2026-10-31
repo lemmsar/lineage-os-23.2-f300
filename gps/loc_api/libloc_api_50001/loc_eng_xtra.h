@@ -39,9 +39,11 @@ typedef struct
    gps_xtra_download_request      download_request_cb;
    report_xtra_server             report_xtra_server_cb;
 
-   // XTRA data buffer
-   char                          *xtra_data_for_injection;  // NULL if no pending data
+   // XTRA data injected while the modem could refuse it; NULL if none
+   char                          *xtra_data_for_injection;
    int                            xtra_data_len;
+   // A satellite fix since the modem started, so it knows GPS time
+   bool                           gps_time_known;
 } loc_eng_xtra_data_s_type;
 
 #endif // LOC_ENG_XTRA_H

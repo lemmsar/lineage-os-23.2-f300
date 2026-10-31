@@ -55,13 +55,27 @@ struct LocEngRequestXtraServer : public LocMsg {
     }
 };
 
+// Replaces the kept XTRA data with a copy of data (none if data is NULL).
+static void loc_eng_xtra_keep_data(loc_eng_xtra_data_s_type* xtra, const char* data, int len)
+{
+    delete[] xtra->xtra_data_for_injection;
+    xtra->xtra_data_for_injection = NULL;
+    xtra->xtra_data_len = 0;
+    if (data != NULL) {
+        xtra->xtra_data_for_injection = new char[len];
+        memcpy(xtra->xtra_data_for_injection, data, len);
+        xtra->xtra_data_len = len;
+    }
+}
+
 struct LocEngInjectXtraData : public LocMsg {
     LocEngAdapter* mAdapter;
+    loc_eng_data_s_type* mLocEng;
     char* mData;
     const int mLen;
-    inline LocEngInjectXtraData(LocEngAdapter* adapter,
+    inline LocEngInjectXtraData(LocEngAdapter* adapter, loc_eng_data_s_type* locEng,
                                 char* data, int len):
-        LocMsg(), mAdapter(adapter),
+        LocMsg(), mAdapter(adapter), mLocEng(locEng),
         mData(new char[len]), mLen(len)
     {
         memcpy((void*)mData, (void*)data, len);
@@ -72,7 +86,16 @@ struct LocEngInjectXtraData : public LocMsg {
         delete[] mData;
     }
     inline virtual void proc() const {
+        // setXtraData() reports success even when the modem refuses the data, so the data
+        // is kept whenever the modem could refuse it.
         mAdapter->setXtraData(mData, mLen);
+        loc_eng_xtra_data_s_type* xtra = &mLocEng->xtra_module_data;
+        if (xtra->gps_time_known && !mAdapter->isInSession()) {
+            loc_eng_xtra_keep_data(xtra, NULL, 0);
+        } else {
+            LOC_LOGD("XTRA data kept until the session stops");
+            loc_eng_xtra_keep_data(xtra, mData, mLen);
+        }
     }
     inline  void locallog() const {
         LOC_LOGV("length: %d\n  data: %p", mLen, mData);
@@ -141,7 +164,11 @@ int loc_eng_xtra_init (loc_eng_data_s_type &loc_eng_data,
 FUNCTION    loc_eng_xtra_inject_data
 
 DESCRIPTION
-   Injects XTRA file into the engine but buffers the data if engine is busy.
+   Injects XTRA file into the engine. The modem takes XTRA data only while
+   its engine is idle and knows GPS time, i.e. after a satellite fix: it
+   refuses data injected before the first fix (INVALID_PARAMETER) or while
+   acquiring (ENGINE_BUSY), which is when it requests the data. Data injected
+   in those states is kept for loc_eng_xtra_inject_kept_data().
 
 DEPENDENCIES
    N/A
@@ -158,9 +185,36 @@ int loc_eng_xtra_inject_data(loc_eng_data_s_type &loc_eng_data,
 {
     ENTRY_LOG();
     LocEngAdapter* adapter = loc_eng_data.adapter;
-    adapter->sendMsg(new LocEngInjectXtraData(adapter, data, length));
+    adapter->sendMsg(new LocEngInjectXtraData(adapter, &loc_eng_data, data, length));
     EXIT_LOG(%d, 0);
     return 0;
+}
+
+/*===========================================================================
+FUNCTION    loc_eng_xtra_inject_kept_data
+
+DESCRIPTION
+   Injects the kept XTRA data once the modem can take it. Called on the
+   message thread when a session stops; the modem reports no engine off.
+
+DEPENDENCIES
+   N/A
+
+RETURN VALUE
+   None
+
+SIDE EFFECTS
+   N/A
+
+===========================================================================*/
+void loc_eng_xtra_inject_kept_data(loc_eng_data_s_type &loc_eng_data)
+{
+    loc_eng_xtra_data_s_type* xtra = &loc_eng_data.xtra_module_data;
+    if (xtra->xtra_data_for_injection != NULL && xtra->gps_time_known) {
+        LOC_LOGD("injecting kept XTRA data");
+        loc_eng_data.adapter->setXtraData(xtra->xtra_data_for_injection, xtra->xtra_data_len);
+        loc_eng_xtra_keep_data(xtra, NULL, 0);
+    }
 }
 /*===========================================================================
 FUNCTION    loc_eng_xtra_request_server

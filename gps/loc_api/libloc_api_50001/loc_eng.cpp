@@ -742,6 +742,10 @@ void LocEngReportPosition::proc() const {
     LocEngAdapter* adapter = (LocEngAdapter*)mAdapter;
     loc_eng_data_s_type* locEng = (loc_eng_data_s_type*)adapter->getOwner();
 
+    if (LOC_SESS_SUCCESS == mStatus && (LOC_POS_TECH_MASK_SATELLITE & mTechMask)) {
+        locEng->xtra_module_data.gps_time_known = true;
+    }
+
     if (locEng->mute_session_state != LOC_MUTE_SESS_IN_SESSION) {
         bool reported = false;
         if (locEng->location_cb != NULL) {
@@ -1298,6 +1302,9 @@ struct LocEngDelAidData : public LocMsg {
         locallog();
     }
     inline virtual void proc() const {
+        if (mType & GPS_DELETE_TIME) {
+            mLocEng->xtra_module_data.gps_time_known = false;
+        }
         mLocEng->aiding_data_for_deletion = mType;
         update_aiding_data_for_deletion(*mLocEng);
     }
@@ -1737,6 +1744,8 @@ int loc_eng_init(loc_eng_data_s_type &loc_eng_data, LocCallbacks* callbacks,
     STATE_CHECK((NULL == loc_eng_data.adapter),
                 "instance already initialized", return 0);
 
+    // The memset below would leak XTRA data kept by a previous instance.
+    delete[] loc_eng_data.xtra_module_data.xtra_data_for_injection;
     memset(&loc_eng_data, 0, sizeof (loc_eng_data));
 
     // Save callbacks
@@ -1979,6 +1988,7 @@ static int loc_eng_stop_handler(loc_eng_data_s_type &loc_eng_data)
 
        ret_val = loc_eng_data.adapter->stopFix();
        loc_eng_data.adapter->setInSession(FALSE);
+       loc_eng_xtra_inject_kept_data(loc_eng_data);
    }
 
     EXIT_LOG(%d, ret_val);
@@ -2834,6 +2844,8 @@ void loc_eng_handle_engine_down(loc_eng_data_s_type &loc_eng_data)
 {
     ENTRY_LOG();
     loc_eng_ni_reset_on_engine_restart(loc_eng_data);
+    // The restarted modem needs a satellite fix again to know GPS time.
+    loc_eng_data.xtra_module_data.gps_time_known = false;
     loc_eng_report_status(loc_eng_data, GPS_STATUS_ENGINE_OFF);
     EXIT_LOG(%s, VOID_RET);
 }
