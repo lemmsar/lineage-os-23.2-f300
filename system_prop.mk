@@ -6,7 +6,6 @@
 PRODUCT_PROPERTY_OVERRIDES += \
     af.fast_track_multiplier=1 \
     vendor.audio_hal.period_size=192 \
-    persist.audio.dualmic.config=endfire \
     vendor.voice.path.for.pcm.voip=true \
     ro.config.vc_call_vol_steps=12
 
@@ -40,9 +39,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.opengles.version=196608 \
     debug.hwui.use_buffer_age=false \
     debug.sf.disable_backpressure=1 \
-    debug.renderengine.backend=threaded \
-    vendor.display.disable_rotator_downscale=1 \
-    vendor.display.disable_scaler=0
+    debug.renderengine.backend=threaded
 
 # DRM
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -51,11 +48,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
 # Fastbootd
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.fastbootd.available=true
-
-# GPS
-PRODUCT_PROPERTY_OVERRIDES += \
-    persist.gps.qc_nlp_in_use=0 \
-    ro.gps.agps_provider=1
 
 # Media/offload
 # TODO: Re-enable when it works
@@ -67,10 +59,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
     debug.stagefright.omx_default_rank=0 \
     audio.offload.buffer.size.kb=32 \
     audio.offload.gapless.enabled=true \
-    audio.offload.pcm.16bit.enable=true \
-    audio.offload.pcm.24bit.enable=true \
-    audio.offload.video=true \
-    av.streaming.offload.enable=true
+    audio.offload.video=true
 
 # NFC
 PRODUCT_PROPERTY_OVERRIDES += \
