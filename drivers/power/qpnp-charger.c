@@ -1210,7 +1210,7 @@ qpnp_chg_charge_pause(struct qpnp_chg_chip *chip, int enable)
 			enable ? CHGR_CHG_PAUSE : 0, 1);
 }
 
-/* Charging is held off with a charger present: paused (at_charge) or disabled (run on battery). */
+/* Charging is paused through at_charge, or disabled (running on battery). */
 static bool
 qpnp_chg_charging_held(struct qpnp_chg_chip *chip)
 {
@@ -1457,9 +1457,9 @@ qpnp_chg_usb_chg_gone_irq_handler(int irq, void *_chip)
 	printk("chg_gone triggered\n");
 #ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
 	/*
-	 * Pausing charging (at_charge, used by charging control) makes the PMIC report
-	 * the charger as gone. Keep the charger powering the phone instead of forcing it
-	 * onto the battery; that also re-raised this interrupt every second.
+	 * A charge pause (at_charge) makes the PMIC raise chg-gone although the
+	 * charger is still there. Forcing the phone onto the battery here would
+	 * drain it while charging is held and re-raise this interrupt every second.
 	 */
 	if (qpnp_chg_charging_held(chip))
 		return IRQ_HANDLED;
@@ -2905,7 +2905,6 @@ get_prop_batt_status(struct qpnp_chg_chip *chip)
 			return POWER_SUPPLY_STATUS_CHARGING;
 		else if(chip->not_chg == CHG_BATT_STPCHG_STATE)
 			return POWER_SUPPLY_STATUS_NOT_CHARGING;
-		/* e.g. the charge limiter holding or draining the battery */
 		if (qpnp_chg_charging_held(chip))
 			return POWER_SUPPLY_STATUS_NOT_CHARGING;
 
@@ -6295,8 +6294,8 @@ qpnp_charger_probe(struct spmi_device *spmi)
 	qpnp_chg_charge_en(chip, !chip->charging_disabled);
 	qpnp_chg_force_run_on_batt(chip, chip->charging_disabled);
 	/*
-	 * The charge-pause bit can outlive a reboot. Clear it so a limiter that
-	 * paused charging (vendor.chglimit) never leaves this boot unable to charge.
+	 * The charge-pause bit (at_charge) can survive a reboot; clear it so a
+	 * pause from before the reboot cannot leave this boot unable to charge.
 	 */
 	qpnp_chg_charge_pause(chip, false);
 	qpnp_chg_set_appropriate_vddmax(chip);
