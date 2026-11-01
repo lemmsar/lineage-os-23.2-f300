@@ -66,11 +66,8 @@ AUDIO_FEATURE_ENABLED_NEW_SAMPLE_RATE := true
 AUDIO_FEATURE_ENABLED_PROXY_DEVICE := true
 BOARD_USES_ALSA_AUDIO := true
 
-# Bluetooth
-BOARD_BLUETOOTH_BDROID_BUILDCFG_INCLUDE_DIR := device/lge/f300/bluetooth
-BOARD_CUSTOM_BT_CONFIG := device/lge/f300/bluetooth/vnd_vu3.txt
+# Bluetooth (libbt-vendor configuration: brcm_libbt soong config in device.mk)
 BOARD_HAVE_BLUETOOTH := true
-BOARD_HAVE_BLUETOOTH_BCM := true
 
 # Camera
 TARGET_HAS_LEGACY_CAMERA_HAL1 := true

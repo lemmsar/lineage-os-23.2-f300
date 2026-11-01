@@ -108,6 +108,14 @@ PRODUCT_PACKAGES += \
     android.hardware.bluetooth@1.0-impl \
     android.hardware.bluetooth@1.0-service
 
+# libbt-vendor is a namespaced blueprint module; vnd_vu3.txt carries the UART, LPM and the
+# SCO PCM setup at firmware load (BTHW_FW_EXTENDED_CONFIGURATION)
+PRODUCT_SOONG_NAMESPACES += \
+    hardware/broadcom/libbt
+
+$(call soong_config_set,brcm_libbt,custom_bt_config,:f300_libbt_vnd_vu3)
+$(call soong_config_set,brcm_libbt,bdroid_buildcfg_include_dir,device/lge/f300/bluetooth)
+
 # Binder support symbols
 PRODUCT_PACKAGES += \
     libshim_binder
