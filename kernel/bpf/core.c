@@ -460,6 +460,32 @@ int bpf_get_kallsym(unsigned int symnum, unsigned long *value, char *type,
 	return ret;
 }
 
+/*
+ * JIT images are placed in the module area, the only range ARM's
+ * set_memory_ro()/set_memory_x() accept. Without CONFIG_MODULES there is
+ * no module_alloc()/module_free(), so ARM allocates and frees that range
+ * the way arch/arm/kernel/module.c and the generic module_free() do.
+ */
+static void *bpf_jit_alloc_exec(unsigned long size)
+{
+#ifdef CONFIG_MODULES
+	return module_alloc(size);
+#else
+	return __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END,
+				    GFP_KERNEL, PAGE_KERNEL_EXEC, -1,
+				    __builtin_return_address(0));
+#endif
+}
+
+static void bpf_jit_free_exec(void *addr)
+{
+#ifdef CONFIG_MODULES
+	module_free(NULL, addr);
+#else
+	vfree(addr);
+#endif
+}
+
 struct bpf_binary_header *
 bpf_jit_binary_alloc(unsigned int proglen, u8 **image_ptr,
 		     unsigned int alignment,
@@ -477,7 +503,7 @@ bpf_jit_binary_alloc(unsigned int proglen, u8 **image_ptr,
 
 	if (bpf_jit_charge_modmem(pages))
 		return NULL;
-	hdr = module_alloc(size);
+	hdr = bpf_jit_alloc_exec(size);
 	if (!hdr) {
 		bpf_jit_uncharge_modmem(pages);
 		return NULL;
@@ -502,7 +528,7 @@ void bpf_jit_binary_free(struct bpf_binary_header *hdr)
 {
 	u32 pages = hdr->pages;
 
-	module_free(NULL, hdr);
+	bpf_jit_free_exec(hdr);
 	bpf_jit_uncharge_modmem(pages);
 }
 
