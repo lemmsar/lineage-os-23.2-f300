@@ -180,7 +180,8 @@ PRODUCT_PACKAGES += \
 
 # IRDA
 PRODUCT_PACKAGES += \
-    android.hardware.ir@1.0-impl
+    android.hardware.ir@1.0-impl \
+    android.hardware.ir@1.0-service
 
 # IRSC
 PRODUCT_COPY_FILES += \
@@ -305,6 +306,10 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/bcmdhd.cal:system/vendor/etc/wifi/bcmdhd.cal \
     $(COMMON_PATH)/configs/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf \
     $(COMMON_PATH)/configs/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf
+
+# Tethering
+PRODUCT_PACKAGES += \
+    TetheringConfigOverlayF300
 
 # Build the recovery image although BoardConfig.mk sets no size for it: non-A/B OTA packaging
 # needs its fstab.
