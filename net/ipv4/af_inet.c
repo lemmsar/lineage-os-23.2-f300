@@ -515,7 +515,6 @@ int __inet_bind(struct sock *sk, struct sockaddr *uaddr, int addr_len,
 {
         struct sockaddr_in *addr = (struct sockaddr_in *)uaddr;
         struct inet_sock *inet = inet_sk(sk);
-        struct net *net = sock_net(sk);
         unsigned short snum;
         int chk_addr_ret;
         int err;
