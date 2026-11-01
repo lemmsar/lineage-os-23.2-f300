@@ -127,7 +127,8 @@ PRODUCT_PACKAGES += \
     libnetutils.vendor \
     libpower.vendor \
     libsqlite.vendor \
-    libstdc++_vendor
+    libstdc++_vendor \
+    libstdc++_vendor_link
 
 # BoringSSL compatability wrapper (EVP_Seal*/EVP_Open* for libmmqjpeg_codec via libqomx_jpegenc)
 PRODUCT_PACKAGES += \

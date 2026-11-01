@@ -1,0 +1,8 @@
+// The LG/Qualcomm blobs link libstdc++.so, but the vendor variant of bionic's libstdc++ is
+// installed as libstdc++_vendor.so, and the vendor linker namespace cannot reach the system one.
+install_symlink {
+    name: "libstdc++_vendor_link",
+    vendor: true,
+    installed_location: "lib/libstdc++.so",
+    symlink_target: "libstdc++_vendor.so",
+}
