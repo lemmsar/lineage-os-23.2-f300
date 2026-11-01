@@ -19,7 +19,8 @@ $(call inherit-product-if-exists, vendor/lge/f300/f300-vendor.mk)
 
 COMMON_PATH := device/lge/g2-common
 
-# Platform cgroup layout; only cpuset is optional (CPUSETS is off for mpdecision).
+# Platform cgroup layout; cpuset (CPUSETS is off for mpdecision) and memory (no memcg) are
+# optional v1 controllers, as on 21.0.
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/cgroups.json:$(TARGET_COPY_OUT_VENDOR)/etc/cgroups.json
 

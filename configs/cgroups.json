@@ -7,6 +7,14 @@
       "UID": "system",
       "GID": "system",
       "Optional": true
+    },
+    {
+      "Controller": "memory",
+      "Path": "/dev/memcg",
+      "Mode": "0700",
+      "UID": "root",
+      "GID": "system",
+      "Optional": true
     }
   ]
 }
