@@ -120,6 +120,15 @@ $(call soong_config_set,brcm_libbt,bdroid_buildcfg_include_dir,device/lge/f300/b
 PRODUCT_PACKAGES += \
     libshim_binder
 
+# Vendor variants of the platform libraries the blobs link: Android 16 always isolates the vendor
+# linker namespace (libstdc++ for most blobs, libsqlite for the RIL, libnetutils for netmgrd,
+# libpower for the sensors HAL)
+PRODUCT_PACKAGES += \
+    libnetutils.vendor \
+    libpower.vendor \
+    libsqlite.vendor \
+    libstdc++_vendor
+
 # BoringSSL compatability wrapper (EVP_Seal*/EVP_Open* for libmmqjpeg_codec via libqomx_jpegenc)
 PRODUCT_PACKAGES += \
     libboringssl-compat \

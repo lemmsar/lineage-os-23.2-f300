@@ -285,7 +285,7 @@ lib/libvss_resim_iface.so:vendor/lib/libvss_resim_iface.so
 lib/libvss_sar_qcci.so:vendor/lib/libvss_sar_qcci.so
 vendor/lib/libcneapiclient.so
 vendor/lib/libnetmgr.so|354994131a609339abbfc438a0c2cccb6a76f492
-vendor/lib/libril-qc-qmi-1.so|a54cac69bbb52fa964d651f09c0034298c8eb3ab|88979d8a76e69714641bf092ab2e23e92baf3183
+vendor/lib/libril-qc-qmi-1.so|a54cac69bbb52fa964d651f09c0034298c8eb3ab|4bcd085d7e72cdeb848f0469dd407f2a8448fa5a
 vendor/lib/libril-qcril-hook-oem.so|7ab5908e7a15f69cab5fc7b1c43e128acba119d5
 vendor/lib/libsystem_health_mon.so|25c0a0d1c1e72f2f49e20771877973b34ebe410a
 

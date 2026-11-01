@@ -56,6 +56,7 @@ function blob_fixup() {
         vendor/bin/thermal-engine)
             sed -i 's|/system/etc|/vendor/etc|g' "${2}"
             "${PATCHELF}" --add-needed libshims_thermal.so "${2}"
+            "${PATCHELF}" --remove-needed libpowermanager.so "${2}"
             ;;
         # Shims (23.2 has no TARGET_LD_SHIM_LIBS)
         vendor/lib/libqomx_jpegenc.so)
@@ -73,6 +74,7 @@ function blob_fixup() {
             ;;
         vendor/lib/libril-qc-qmi-1.so)
             "${PATCHELF}" --add-needed libshim_audiosystem.so "${2}"
+            "${PATCHELF}" --remove-needed libmedia.so "${2}"
             ;;
     esac
 }
