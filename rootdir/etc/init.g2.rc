@@ -271,11 +271,11 @@ on boot
 
     # LMK: no vmpressure-based adaptive LMK (false positives kill needlessly). Six levels kill
     # oom_score_adj >= 0, 200, 500, 700, 900, 950: visible and perceptible apps (navigation as a
-    # foreground service) survive longer than services and the previous app. Read-only, so lmkd
-    # keeps the framework's minfree levels but not its adj list.
+    # foreground service) survive longer than services and the previous app. lmkd writes the
+    # framework's levels when the framework sends them (it has DAC_OVERRIDE, so a read-only file
+    # does not stop it); boot_completed applies these adj values again on top of its minfree.
     write /sys/module/lowmemorykiller/parameters/enable_adaptive_lmk 0
     write /sys/module/lowmemorykiller/parameters/adj "0,200,500,700,900,950"
-    chmod 0400 /sys/module/lowmemorykiller/parameters/adj
     write /sys/module/lowmemorykiller/parameters/debug_level 0
 
     # Wifi firmware reload path
@@ -383,3 +383,8 @@ on property:ro.data.large_tcp_window_size=true
 
 on property:apexd.status=ready
     mount none /system/etc/swcodec/ld.config.txt /apex/com.android.media.swcodec/etc/ld.config.txt bind
+
+on property:sys.boot_completed=1
+    # LMK adj levels (see on boot): the framework's targets, sent through lmkd while booting,
+    # replaced them
+    write /sys/module/lowmemorykiller/parameters/adj "0,200,500,700,900,950"
