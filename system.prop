@@ -9,6 +9,11 @@ ro.telephony.default_network=9
 persist.bluetooth.a2dp_offload.disabled=true
 ro.bluetooth.a2dp_offload.supported=false
 
+# Bluetooth HFP: the stack's default features without codec negotiation (BTA_AG_FEAT_CODEC), so
+# calls stay on CVSD. The controller's PCM interface is set up for CVSD when its firmware is
+# loaded (vnd_vu3.txt), and nothing switches it to mSBC for a call.
+bluetooth.hfp.hf_features.config=134503
+
 # Adreno EGL: Android 14 only loads libEGL_<ro.hardware.egl or ro.board.platform>.so
 ro.hardware.egl=adreno
 

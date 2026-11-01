@@ -7,5 +7,9 @@ BT_WAKE_VIA_PROC = TRUE
 BT_WAKE_VIA_PROC_NOTIFY_DEASSERT=TRUE
 PROC_BTWRITE_TIMER_TIMEOUT_MS = 0
 SCO_I2SPCM_IF_ROLE = 0
+# Configure the SCO PCM interface when the firmware is loaded: the Bluetooth HAL never asks for it
+# (BT_VND_OP_SCO_CFG), and the controller's own settings garble call audio. The libbt defaults
+# match the secondary AUX PCM of the SoC: PCM, 2048 kHz, short frame sync, controller as slave.
+BTHW_FW_EXTENDED_CONFIGURATION = TRUE
 USE_AXI_BRIDGE_LOCK = TRUE
 UART_FORCE_TWO_STOPBITS = TRUE
