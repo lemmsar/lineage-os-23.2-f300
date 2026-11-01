@@ -248,7 +248,7 @@ PRODUCT_PACKAGES += \
 
 # Qualcomm
 PRODUCT_PACKAGES += \
-    libaudioclient_shim \
+    libshim_audiosystem \
     libcnefeatureconfig \
     librmnetctl \
     libxml2
