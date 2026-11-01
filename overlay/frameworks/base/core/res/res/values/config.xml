@@ -274,4 +274,10 @@
 
     <!-- 2 GB of RAM and no cgroup v2 freezer on kernel 3.4: keep fewer cached processes. -->
     <integer name="config_customizedMaxCachedProcesses">16</integer>
+
+    <!-- Wake kswapd earlier (kernel 3.4 has extra_free_kbytes, not watermark_scale_factor):
+         about 3% of RAM between the min and low watermarks, so background reclaim to zram starts
+         before allocations have to reclaim directly. The framework default for this screen would
+         be about 14 MB. -->
+    <integer name="config_extraFreeKbytesAbsolute">57344</integer>
 </resources>
