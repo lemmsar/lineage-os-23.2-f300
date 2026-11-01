@@ -1,4 +1,7 @@
-#!/system/bin/sh
+#!/vendor/bin/sh
+
+# A vendor domain: use the vendor toybox/toolbox (strings, grep, head, setprop)
+export PATH=/vendor/bin
 
 # grep the modem partition for baseband version and set it
 if strings /firmware/image/modem.b21 | grep "^M8974A-" >> /dev/null; then
