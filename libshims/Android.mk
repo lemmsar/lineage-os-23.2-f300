@@ -48,11 +48,12 @@ include $(BUILD_SHARED_LIBRARY)
 
 include $(CLEAR_VARS)
 
-LOCAL_SRC_FILES := libaudioclient_shim.cpp
+LOCAL_SRC_FILES := libshim_audiosystem.cpp
 LOCAL_MODULE := libshim_audiosystem
 LOCAL_MODULE_CLASS := SHARED_LIBRARIES
-LOCAL_SHARED_LIBRARIES := libaudioclient
-# A system module, since libaudioclient is platform-only; TARGET_LD_SHIM_LIBS loads it by name.
+LOCAL_SHARED_LIBRARIES := liblog libutils
+# The RIL that links it runs in the vendor namespace (rild)
+LOCAL_VENDOR_MODULE := true
 
 include $(BUILD_SHARED_LIBRARY)
 
