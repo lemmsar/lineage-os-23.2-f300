@@ -683,6 +683,14 @@ public:
     // High-dynamic range mode
     static const char LIGHTFX_HDR[];
 
+    // LG HAL keys and values (camera.vendor.msm8974.so links them)
+    static const char BURST_SHOT_OFF[];
+    static const char BURST_SHOT_ON[];
+    static const char FOCUS_MODE_MANUAL_POSITION[];
+    static const char KEY_BURST_SHOT[];
+    static const char KEY_FOCUS_MODE_OBJECT_TRACKING[];
+    static const char WHITE_BALANCE_MANUAL_CCT[];
+
     /**
      * Returns the the supported preview formats as an enum given in graphics.h
      * corrsponding to the format given in the input string or -1 if no such

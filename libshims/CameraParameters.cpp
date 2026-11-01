@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "CameraParameters.h"
+#include <camera/CameraParameters.h>
 
 namespace android {
 const char CameraParameters::BURST_SHOT_OFF[] = "burst-shot";

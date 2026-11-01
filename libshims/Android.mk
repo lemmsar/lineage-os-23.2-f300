@@ -26,7 +26,15 @@ include $(BUILD_SHARED_LIBRARY)
 
 include $(CLEAR_VARS)
 
-LOCAL_SRC_FILES := CameraParameters.cpp
+# CameraParameters for the vendor camera HAL and the camera wrapper: the vendor linker namespace
+# cannot load libcamera_client. AOSP's implementation plus the LG keys.
+LOCAL_SRC_FILES := \
+    camera_parameters/CameraParameters.cpp \
+    CameraParameters.cpp
+LOCAL_C_INCLUDES := $(LOCAL_PATH)/camera_parameters/include
+LOCAL_EXPORT_C_INCLUDE_DIRS := $(LOCAL_PATH)/camera_parameters/include
+LOCAL_HEADER_LIBRARIES := libsystem_headers
+LOCAL_SHARED_LIBRARIES := liblog libutils
 
 LOCAL_MODULE := libshim_camera_parameters
 LOCAL_MODULE_CLASS := SHARED_LIBRARIES

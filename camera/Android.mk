@@ -12,16 +12,14 @@ LOCAL_HEADER_LIBRARIES += \
     libnativebase_headers
 
 LOCAL_STATIC_LIBRARIES := libbase libarect
+# Vendor libraries only: the camera provider loads the wrapper from /vendor/lib/hw in the vendor
+# linker namespace. CameraParameters comes from libshim_camera_parameters (no libcamera_client).
 LOCAL_SHARED_LIBRARIES := \
+    libcutils \
     libhardware \
     liblog \
-    libcamera_client \
-    libgui \
-    libhidltransport \
-    libsensor \
-    libutils \
-    android.hidl.token@1.0-utils \
-    android.hardware.graphics.bufferqueue@1.0
+    libshim_camera_parameters \
+    libutils
 
 LOCAL_C_INCLUDES += \
     system/media/camera/include
@@ -29,14 +27,7 @@ LOCAL_C_INCLUDES += \
 LOCAL_MODULE_RELATIVE_PATH := hw
 LOCAL_MODULE := camera.$(TARGET_BOARD_PLATFORM)
 LOCAL_MODULE_TAGS := optional
-# A system module: it links libgui, libsensor and libcamera_client, which Android 14
-# keeps out of vendor. The camera provider is a vendor process and looks for HALs only in
-# /vendor/lib/hw, so a copy goes there; the device is not Treble, so it can still load the
-# system libraries.
-LOCAL_POST_INSTALL_CMD := \
-    mkdir -p $(TARGET_OUT_VENDOR_SHARED_LIBRARIES)/hw && \
-    cp $(TARGET_OUT_SHARED_LIBRARIES)/hw/camera.$(TARGET_BOARD_PLATFORM).so \
-        $(TARGET_OUT_VENDOR_SHARED_LIBRARIES)/hw/
+LOCAL_VENDOR_MODULE := true
 
 include $(BUILD_SHARED_LIBRARY)
 #include $(BUILD_HEAPTRACKED_SHARED_LIBRARY)
