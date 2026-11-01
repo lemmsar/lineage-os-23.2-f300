@@ -66,8 +66,8 @@ PRODUCT_PROPERTY_OVERRIDES += \
     audio.offload.gapless.enabled=true \
     audio.offload.video=true
 
-# NFC
-PRODUCT_PROPERTY_OVERRIDES += \
+# NFC (system properties: vendor_init may not set nfc_prop)
+PRODUCT_SYSTEM_PROPERTIES += \
     nfc.app_log_level=2 \
     nfc.enable_protocol_log=0
 
@@ -82,8 +82,8 @@ PRODUCT_PROPERTY_OVERRIDES += \
     persist.qcril.disable_retry=true \
     vendor.rild.libpath=/vendor/lib/libril-qc-qmi-1.so
 
-# Radio
-PRODUCT_PROPERTY_OVERRIDES += \
+# Radio (system properties: vendor_init may not set radio_prop; rild still reads them)
+PRODUCT_SYSTEM_PROPERTIES += \
     persist.radio.apm_sim_not_pwdn=1 \
     ril.subscription.types=NV,RUIM
 
@@ -122,9 +122,12 @@ PRODUCT_PROPERTY_OVERRIDES += \
     debug.qualcomm.sns.hal=e \
     debug.qualcomm.sns.daemon=e \
     debug.qualcomm.sns.libsensor1=e \
-    persist.debug.sensors.hal=e \
-    persist.debug.ar.hal=e \
     persist.sys.ssr.enable_debug=0
+
+# (system properties: vendor_init may not set persist_debug_prop; the HALs can read it)
+PRODUCT_SYSTEM_PROPERTIES += \
+    persist.debug.sensors.hal=e \
+    persist.debug.ar.hal=e
 
 # Vendor security patch level
 PRODUCT_PROPERTY_OVERRIDES += \

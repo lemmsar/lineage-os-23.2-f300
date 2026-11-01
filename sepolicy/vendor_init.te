@@ -4,6 +4,9 @@ get_prop(vendor_init, system_prop)
 set_prop(vendor_init, system_prop)
 get_prop(vendor_init, init_service_status_prop)
 get_prop(vendor_init, baseband_prop)
+# vendor.rild.libpath in /vendor/build.prop (sepolicy-legacy types it without the vendor
+# property attributes, so vendor_init has no access by default)
+set_prop(vendor_init, vendor_rild_libpath_prop)
 
 allow vendor_init bluetooth_data_file:file { setattr };
 
