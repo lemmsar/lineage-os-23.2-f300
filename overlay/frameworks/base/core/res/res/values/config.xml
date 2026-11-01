@@ -280,4 +280,7 @@
          before allocations have to reclaim directly. The framework default for this screen would
          be about 14 MB. -->
     <integer name="config_extraFreeKbytesAbsolute">57344</integer>
+
+    <!-- Store task snapshots (Recents, starting windows) in RGB565 to save memory -->
+    <bool name="config_use16BitTaskSnapshotPixelFormat">true</bool>
 </resources>
