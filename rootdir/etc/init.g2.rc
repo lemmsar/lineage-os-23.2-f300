@@ -265,9 +265,13 @@ on boot
     write /sys/bus/msm_subsys/devices/subsys1/restart_level "related"
     write /sys/bus/msm_subsys/devices/subsys2/restart_level "related"
 
-    # Adaptive LMK
-    write /sys/module/lowmemorykiller/parameters/enable_adaptive_lmk 1
-    write /sys/module/lowmemorykiller/parameters/vmpressure_file_min 53059
+    # LMK: no vmpressure-based adaptive LMK (false positives kill needlessly). Six levels kill
+    # oom_score_adj >= 0, 200, 500, 700, 900, 950: visible and perceptible apps (navigation as a
+    # foreground service) survive longer than services and the previous app. Read-only, so lmkd
+    # keeps the framework's minfree levels but not its adj list.
+    write /sys/module/lowmemorykiller/parameters/enable_adaptive_lmk 0
+    write /sys/module/lowmemorykiller/parameters/adj "0,200,500,700,900,950"
+    chmod 0400 /sys/module/lowmemorykiller/parameters/adj
     write /sys/module/lowmemorykiller/parameters/debug_level 0
 
     # Wifi firmware reload path
