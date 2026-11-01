@@ -134,15 +134,8 @@ BOARD_SEPOLICY_DIRS += \
 
 SELINUX_IGNORE_NEVERALLOWS := true
 
-# Shims
-TARGET_LD_SHIM_LIBS := /system/vendor/lib/libqomx_jpegenc.so|libboringssl-compat.so \
-    /system/vendor/lib/libmmcamera2_stats_algorithm.so|libshim_atomic.so \
-    /system/vendor/lib/hw/camera.vendor.msm8974.so|libshim_atomic.so \
-    /system/vendor/lib/hw/camera.vendor.msm8974.so|libshim_camera_parameters.so \
-    /system/vendor/bin/mpdecision|libshim_atomic.so \
-    /system/vendor/lib/libperipheral_client.so|libshim_binder.so \
-    /system/vendor/lib/libril-qc-qmi-1.so|libaudioclient_shim.so \
-    /system/vendor/bin/thermal-engine|libshims_thermal.so
+# Shims: 23.2 bionic has no TARGET_LD_SHIM_LIBS; the blobs in vendor/lge/f300 carry the shims as
+# DT_NEEDED entries (see blob_fixup in extract-files.sh)
 
 # Wi-Fi
 BOARD_WPA_SUPPLICANT_DRIVER := NL80211

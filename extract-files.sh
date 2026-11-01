@@ -55,6 +55,24 @@ function blob_fixup() {
             ;;
         vendor/bin/thermal-engine)
             sed -i 's|/system/etc|/vendor/etc|g' "${2}"
+            "${PATCHELF}" --add-needed libshims_thermal.so "${2}"
+            ;;
+        # Shims (23.2 has no TARGET_LD_SHIM_LIBS)
+        vendor/lib/libqomx_jpegenc.so)
+            "${PATCHELF}" --add-needed libboringssl-compat.so "${2}"
+            ;;
+        vendor/lib/libmmcamera2_stats_algorithm.so|vendor/bin/mpdecision)
+            "${PATCHELF}" --add-needed libshim_atomic.so "${2}"
+            ;;
+        vendor/lib/hw/camera.vendor.msm8974.so)
+            "${PATCHELF}" --add-needed libshim_camera_parameters.so "${2}"
+            "${PATCHELF}" --add-needed libshim_atomic.so "${2}"
+            ;;
+        vendor/lib/libperipheral_client.so)
+            "${PATCHELF}" --add-needed libshim_binder.so "${2}"
+            ;;
+        vendor/lib/libril-qc-qmi-1.so)
+            "${PATCHELF}" --add-needed libshim_audiosystem.so "${2}"
             ;;
     esac
 }
