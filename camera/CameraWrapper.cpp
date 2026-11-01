@@ -33,6 +33,9 @@
 #include <camera/Camera.h>
 #include <camera/CameraParameters.h>
 
+#include <fcntl.h>
+#include <unistd.h>
+
 #include <chrono>
 #include <list>
 #include <mutex>
@@ -53,6 +56,9 @@ static int camera_device_open(const hw_module_t *module, const char *name,
         hw_device_t **device);
 static int camera_get_number_of_cameras(void);
 static int camera_get_camera_info(int camera_id, struct camera_info *info);
+static int camera_set_module_callbacks(const camera_module_callbacks_t *callbacks);
+static int camera_set_torch_mode(const char *camera_id, bool enabled);
+static int camera_device_close(hw_device_t *device);
 
 static struct hw_module_methods_t camera_module_methods = {
     .open = camera_device_open
@@ -61,7 +67,7 @@ static struct hw_module_methods_t camera_module_methods = {
 camera_module_t HAL_MODULE_INFO_SYM = {
     .common = {
          .tag = HARDWARE_MODULE_TAG,
-         .module_api_version = CAMERA_MODULE_API_VERSION_1_0,
+         .module_api_version = CAMERA_MODULE_API_VERSION_2_4,
          .hal_api_version = HARDWARE_HAL_API_VERSION,
          .id = CAMERA_HARDWARE_MODULE_ID,
          .name = "G2 Camera Wrapper",
@@ -72,10 +78,10 @@ camera_module_t HAL_MODULE_INFO_SYM = {
     },
     .get_number_of_cameras = camera_get_number_of_cameras,
     .get_camera_info = camera_get_camera_info,
-    .set_callbacks = NULL, /* remove compilation warnings */
+    .set_callbacks = camera_set_module_callbacks,
     .get_vendor_tag_ops = NULL, /* remove compilation warnings */
     .open_legacy = NULL, /* remove compilation warnings */
-    .set_torch_mode = NULL, /* remove compilation warnings */
+    .set_torch_mode = camera_set_torch_mode,
     .init = NULL, /* remove compilation warnings */
     .reserved = {0}, /* remove compilation warnings */
 };
@@ -266,6 +272,103 @@ static char *camera_fixup_setparams(int id, const char *settings)
     char *ret = fixed_set_params[id];
 
     return ret;
+}
+
+/*
+ * The flash LED of the rear camera is also the torch, driven through the torch-light device
+ * of the camera flash driver. While a camera is open the HAL owns the LED, so the torch is off
+ * and reported unavailable.
+ */
+static const char kTorchCameraId[] = "0";
+static const char kTorchBrightnessPath[] = "/sys/class/leds/torch-light/brightness";
+
+static std::mutex gTorchLock;
+static const camera_module_callbacks_t *gModuleCallbacks = NULL;  // guarded by gTorchLock
+static bool gTorchOn = false;                                     // guarded by gTorchLock
+static int gOpenCameras = 0;                                      // guarded by gTorchLock
+
+static int write_torch_brightness(bool on)
+{
+    int fd = open(kTorchBrightnessPath, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) {
+        int err = errno;
+        ALOGE("%s: cannot open %s: %s", __FUNCTION__, kTorchBrightnessPath, strerror(err));
+        return -err;
+    }
+    // The LED limits the value to its maximum torch current.
+    const char *value = on ? "255" : "0";
+    ssize_t len = write(fd, value, strlen(value));
+    int err = errno;
+    close(fd);
+    if (len < 0) {
+        ALOGE("%s: cannot write %s: %s", __FUNCTION__, kTorchBrightnessPath, strerror(err));
+        return -err;
+    }
+    return 0;
+}
+
+// Called without gTorchLock held: the provider forwards the status to cameraserver.
+static void report_torch_status(int status)
+{
+    const camera_module_callbacks_t *callbacks;
+    {
+        std::lock_guard<std::mutex> lock(gTorchLock);
+        callbacks = gModuleCallbacks;
+    }
+    if (callbacks && callbacks->torch_mode_status_change)
+        callbacks->torch_mode_status_change(callbacks, kTorchCameraId, status);
+}
+
+static int camera_set_module_callbacks(const camera_module_callbacks_t *callbacks)
+{
+    std::lock_guard<std::mutex> lock(gTorchLock);
+    gModuleCallbacks = callbacks;
+    // A torch left on by a provider that died has no owner any more.
+    write_torch_brightness(false);
+    gTorchOn = false;
+    return 0;
+}
+
+static int camera_set_torch_mode(const char *camera_id, bool enabled)
+{
+    if (!camera_id || strcmp(camera_id, kTorchCameraId))
+        return -ENOSYS;
+    {
+        std::lock_guard<std::mutex> lock(gTorchLock);
+        if (gOpenCameras > 0)
+            return -EBUSY;
+        int rv = write_torch_brightness(enabled);
+        if (rv)
+            return rv;
+        gTorchOn = enabled;
+    }
+    report_torch_status(enabled ? TORCH_MODE_STATUS_AVAILABLE_ON
+                                : TORCH_MODE_STATUS_AVAILABLE_OFF);
+    return 0;
+}
+
+static void torch_camera_opening()
+{
+    {
+        std::lock_guard<std::mutex> lock(gTorchLock);
+        gOpenCameras++;
+        if (gTorchOn) {
+            write_torch_brightness(false);
+            gTorchOn = false;
+        }
+    }
+    report_torch_status(TORCH_MODE_STATUS_NOT_AVAILABLE);
+}
+
+static void torch_camera_closed()
+{
+    bool available;
+    {
+        std::lock_guard<std::mutex> lock(gTorchLock);
+        available = --gOpenCameras == 0;
+    }
+    if (available)
+        report_torch_status(TORCH_MODE_STATUS_AVAILABLE_OFF);
 }
 
 /*******************************************************************
@@ -578,7 +681,7 @@ static int camera_dump(struct camera_device *device, int fd)
 
 extern "C" void heaptracker_free_leaked_memory(void);
 
-static int camera_device_close(hw_device_t *device)
+static int close_wrapped_device(hw_device_t *device)
 {
     int ret = 0;
     wrapper_camera_device_t *wrapper_dev = NULL;
@@ -613,6 +716,15 @@ done:
     return ret;
 }
 
+static int camera_device_close(hw_device_t *device)
+{
+    if (!device)
+        return -EINVAL;
+    int ret = close_wrapped_device(device);
+    torch_camera_closed();
+    return ret;
+}
+
 /*******************************************************************
  * implementation of camera_module functions
  *******************************************************************/
@@ -623,7 +735,7 @@ done:
  * so this function will always only be called once per camera instance
  */
 
-static int camera_device_open(const hw_module_t *module, const char *name,
+static int open_wrapped_device(const hw_module_t *module, const char *name,
         hw_device_t **device)
 {
     int rv = 0;
@@ -738,6 +850,16 @@ fail:
     return rv;
 }
 
+static int camera_device_open(const hw_module_t *module, const char *name,
+        hw_device_t **device)
+{
+    torch_camera_opening();
+    int rv = open_wrapped_device(module, name, device);
+    if (rv || *device == NULL)
+        torch_camera_closed();
+    return rv;
+}
+
 static int camera_get_number_of_cameras(void)
 {
     ALOGV("%s", __FUNCTION__);
@@ -751,5 +873,13 @@ static int camera_get_camera_info(int camera_id, struct camera_info *info)
     ALOGV("%s", __FUNCTION__);
     if (check_vendor_module())
         return 0;
-    return gVendorModule->get_camera_info(camera_id, info);
+    int rv = gVendorModule->get_camera_info(camera_id, info);
+    // As a module API 2.4 HAL this wrapper reports what the vendor (API 1.0) module does not.
+    // The vendor HAL opens one camera at a time, hence the full resource cost.
+    info->device_version = CAMERA_DEVICE_API_VERSION_1_0;
+    info->static_camera_characteristics = NULL;
+    info->resource_cost = 100;
+    info->conflicting_devices = NULL;
+    info->conflicting_devices_length = 0;
+    return rv;
 }

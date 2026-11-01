@@ -158,6 +158,10 @@ on boot
     chown system system /sys/devices/qpnp-charger-14/at_charge
     chmod 0660 /sys/devices/qpnp-charger-14/at_charge
 
+    # The camera provider (user cameraserver) drives the torch through torch-light
+    chown cameraserver camera /sys/devices/qcom,camera-led-flash.1/leds/torch-light/brightness
+    chmod 0660 /sys/devices/qcom,camera-led-flash.1/leds/torch-light/brightness
+
     mkdir /dev/socket/netmgr 0750 radio radio
 
     # Create QMUX deamon socket area
