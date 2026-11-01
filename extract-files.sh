@@ -68,6 +68,10 @@ function blob_fixup() {
         vendor/lib/hw/camera.vendor.msm8974.so)
             "${PATCHELF}" --add-needed libshim_camera_parameters.so "${2}"
             "${PATCHELF}" --add-needed libshim_atomic.so "${2}"
+            # vendor namespace: CameraParameters comes from libshim_camera_parameters
+            "${PATCHELF}" --remove-needed libcamera_client.so "${2}"
+            "${PATCHELF}" --remove-needed libgui.so "${2}"
+            "${PATCHELF}" --remove-needed libandroid.so "${2}"
             ;;
         vendor/lib/libperipheral_client.so)
             "${PATCHELF}" --add-needed libshim_binder.so "${2}"
