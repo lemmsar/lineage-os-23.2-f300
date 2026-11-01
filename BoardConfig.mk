@@ -69,11 +69,8 @@ BOARD_USES_ALSA_AUDIO := true
 # Bluetooth (libbt-vendor configuration: brcm_libbt soong config in device.mk)
 BOARD_HAVE_BLUETOOTH := true
 
-# Camera
-TARGET_HAS_LEGACY_CAMERA_HAL1 := true
-TARGET_PROCESS_SDK_VERSION_OVERRIDE += \
-    /system/bin/mediaserver=21 \
-    /system/vendor/bin/mm-qcamera-daemon=21
+# Camera: the LG HAL is HALv1; cameraserver builds its HALv1 client with this
+$(call soong_config_set,camera,legacy_hal1,true)
 
 # Display
 TARGET_USES_ION := true
