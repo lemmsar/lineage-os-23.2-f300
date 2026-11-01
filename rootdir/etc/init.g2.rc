@@ -41,8 +41,6 @@ on early-init
     chmod 0755 /sys/kernel/debug
     chown system system /sys/kernel/debug/kgsl/proc
 
-    symlink /data/tombstones /tombstones
-
     write /sys/class/leds/lcd-backlight/brightness 130
 
 on init
