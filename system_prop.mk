@@ -20,6 +20,11 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.surface_flinger.supports_background_blur=0
 
+# Graphics memory: free buffer slots as soon as a layer gets a new buffer
+# (https://source.android.com/docs/core/graphics/reduce-consumption)
+PRODUCT_PROPERTY_OVERRIDES += \
+    ro.surface_flinger.clear_slots_with_set_layer_buffer=true
+
 # Bluetooth
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.bt.bdaddr_path=/data/misc/bluetooth/bdaddr
