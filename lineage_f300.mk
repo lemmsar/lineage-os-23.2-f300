@@ -4,6 +4,11 @@ $(call inherit-product, vendor/lineage/config/common_full_phone.mk)
 # Inherit device configuration
 $(call inherit-product, device/lge/f300/f300.mk)
 
+# userdebug stays debuggable (ro.debuggable=1, as on 21.0); vendor/lineage common.mk turns it off.
+# Empty, not "false": the build passes it on as a bool that is true for any non-empty value.
+# ADB authentication stays on (ro.adb.secure=1 from common.mk).
+PRODUCT_NOT_DEBUGGABLE_IN_USERDEBUG :=
+
 ## Device identifier. This must come after all inclusions
 PRODUCT_DEVICE := f300
 PRODUCT_NAME := lineage_f300

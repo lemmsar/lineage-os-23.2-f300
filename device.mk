@@ -293,6 +293,13 @@ PRODUCT_PACKAGES += \
 # tethering, so NetBpfLoad was missing and init rebooted).
 PRODUCT_COMPRESSED_APEX := false
 
+# ADB on USB from the first boot of userdebug/eng builds (keys are still required: ro.adb.secure=1).
+# The build adds persist.sys.usb.config=adb only when ro.adb.secure=0.
+ifneq ($(TARGET_BUILD_VARIANT),user)
+PRODUCT_SYSTEM_PROPERTIES += \
+    persist.sys.usb.config=adb
+endif
+
 # Partitions: non-A/B
 $(call inherit-product, $(SRC_TARGET_DIR)/product/non_ab_device.mk)
 
