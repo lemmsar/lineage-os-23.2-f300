@@ -75,7 +75,6 @@ $(call soong_config_set,camera,legacy_hal1,true)
 # Display
 TARGET_USES_ION := true
 TARGET_ADDITIONAL_GRALLOC_10_USAGE_BITS := 0x02000000U
-TARGET_DISABLE_POSTRENDER_CLEANUP := true
 TARGET_SCREEN_DENSITY := 320
 
 # Filesystem
@@ -83,9 +82,6 @@ TARGET_FS_CONFIG_GEN := device/lge/g2-common/config.fs
 
 # HIDL
 DEVICE_MANIFEST_FILE := device/lge/g2-common/configs/manifest.xml
-
-# Legacy memfd
-TARGET_HAS_MEMFD_BACKPORT := true
 
 # Partitions
 BOARD_FLASH_BLOCK_SIZE := 131072
