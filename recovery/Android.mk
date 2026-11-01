@@ -2,8 +2,8 @@ LOCAL_PATH := $(call my-dir)
 
 include $(CLEAR_VARS)
 LOCAL_C_INCLUDES := \
-    bootable/recovery/updater/include \
-    bootable/recovery/edify/include \
+    bootable/deprecated-ota/updater/include \
+    bootable/deprecated-ota/edify/include \
     bootable/recovery/otautil/include \
     system/libbase/include
 
