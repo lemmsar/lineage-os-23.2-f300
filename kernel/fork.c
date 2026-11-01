@@ -451,8 +451,14 @@ static int dup_mmap(struct mm_struct *mm, struct mm_struct *oldmm)
 		rb_parent = &tmp->vm_rb;
 
 		mm->map_count++;
+		/*
+		 * retval still holds PTR_ERR() of the duplicated mempolicy here,
+		 * so a wiped vma, which copies no page tables, clears it.
+		 */
 		if (!(tmp->vm_flags & VM_WIPEONFORK))
 			retval = copy_page_range(mm, oldmm, mpnt);
+		else
+			retval = 0;
 
 		if (tmp->vm_ops && tmp->vm_ops->open)
 			tmp->vm_ops->open(tmp);
