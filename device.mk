@@ -286,6 +286,12 @@ PRODUCT_PACKAGES += \
     android.hardware.sensors@1.0-impl \
     android.hardware.sensors@1.0-service
 
+# APEX: pre-installed APEXes must be uncompressed. apexd mounts .apex files on /system straight
+# from a loop device; compressed ones are decompressed to /data and then need dm-verity, which
+# kernel 3.4 does not have (every .capex failed with "verity: unknown target type", among them
+# tethering, so NetBpfLoad was missing and init rebooted).
+PRODUCT_COMPRESSED_APEX := false
+
 # Partitions: non-A/B
 $(call inherit-product, $(SRC_TARGET_DIR)/product/non_ab_device.mk)
 
