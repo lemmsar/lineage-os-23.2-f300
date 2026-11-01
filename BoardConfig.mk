@@ -112,6 +112,10 @@ TARGET_USES_INTERACTION_BOOST := true
 # Qualcomm support
 BOARD_USES_QCOM_HARDWARE := true
 
+# OTA: non-A/B. Android 16 defaults AB_OTA_UPDATER to true and then rejects
+# TARGET_RECOVERY_UPDATER_LIBS.
+AB_OTA_UPDATER := false
+
 # Recovery
 BOOTLOADER_MESSAGE_OFFSET := 128
 TARGET_RECOVERY_FSTAB := device/lge/g2-common/rootdir/etc/fstab.g2
