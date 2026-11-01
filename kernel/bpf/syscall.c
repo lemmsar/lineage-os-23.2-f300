@@ -1315,6 +1315,7 @@ static int bpf_prog_attach(const union bpf_attr *attr)
 					attr->attach_flags);
 		if (ret)
 			bpf_prog_put(prog);
+		cgroup_put(cgrp);
 		break;
 	case BPF_CGROUP_INET4_BIND:
 	case BPF_CGROUP_INET6_BIND:
@@ -1339,6 +1340,7 @@ static int bpf_prog_attach(const union bpf_attr *attr)
 					attr->attach_flags);
 		if (ret)
 			bpf_prog_put(prog);
+		cgroup_put(cgrp);
 		break;
 	case BPF_CGROUP_GETSOCKOPT:
 	case BPF_CGROUP_SETSOCKOPT:
@@ -1357,6 +1359,7 @@ static int bpf_prog_attach(const union bpf_attr *attr)
 					attr->attach_flags);
 		if (ret)
 			bpf_prog_put(prog);
+		cgroup_put(cgrp);
 		break;
 	default:
 		return -EINVAL;
@@ -1458,6 +1461,7 @@ static int bpf_prog_query(const union bpf_attr *attr,
 	if (IS_ERR(cgrp))
 		return PTR_ERR(cgrp);
 	ret = cgroup_bpf_query(cgrp, attr, uattr);
+	cgroup_put(cgrp);
 	return ret;
 }
 #endif /* CONFIG_CGROUP_BPF */
