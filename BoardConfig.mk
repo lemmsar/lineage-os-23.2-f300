@@ -82,6 +82,7 @@ TARGET_FS_CONFIG_GEN := device/lge/g2-common/config.fs
 
 # HIDL
 DEVICE_MANIFEST_FILE := device/lge/g2-common/configs/manifest.xml
+DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE := device/lge/g2-common/configs/framework_compatibility_matrix.xml
 
 # Partitions
 BOARD_FLASH_BLOCK_SIZE := 131072

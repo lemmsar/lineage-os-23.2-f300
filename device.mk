@@ -76,8 +76,8 @@ PRODUCT_COPY_FILES += \
 # Audio
 PRODUCT_PACKAGES += \
     android.hardware.audio.service \
-    android.hardware.audio@5.0-impl:32 \
-    android.hardware.audio.effect@5.0-impl:32 \
+    android.hardware.audio@6.0-impl:32 \
+    android.hardware.audio.effect@6.0-impl:32 \
     android.hardware.bluetooth.audio-impl \
     audio.bluetooth.default \
     audio.primary.msm8974 \
@@ -173,10 +173,8 @@ PRODUCT_PACKAGES += \
     android.hardware.health-service.qti \
     android.hardware.health-service.qti_recovery
 
-# HIDL
-# No PRODUCT_ENFORCE_VINTF_MANIFEST_OVERRIDE: the 2013 HALs do not match any Android 14
-# compatibility matrix (the device manifest has no target-level), so neither the build-time check
-# nor hwservicemanager should enforce the manifest.
+# HIDL: Android 16 always enforces the VINTF manifest (g2-common configs/manifest.xml, target-level
+# 5); HALs the platform matrices no longer list are in DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE.
 
 # Init
 PRODUCT_PACKAGES += \
