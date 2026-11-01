@@ -255,6 +255,10 @@ PRODUCT_PACKAGES += \
     librmnetctl \
     libxml2
 
+# RIL: Android 16 needs IRadio 1.4; the g2-common wrapper serves it on top of rild (IRadio 1.1)
+PRODUCT_PACKAGES += \
+    android.hardware.radio@1.4-service.g2
+
 # Recovery
 PRODUCT_PACKAGES += \
     librecovery_updater_g2 \
