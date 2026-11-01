@@ -157,7 +157,9 @@ WIFI_DRIVER_FW_PATH_AP      := "/system/vendor/firmware/fw_bcmdhd_apsta.bin"
 
 # Charging control: pause charging with at_charge, so the charger keeps powering the phone
 # (bypass); charging_enabled=0 would run it on battery.
-TARGET_HEALTH_CHARGING_CONTROL_CHARGING_PATH := /sys/devices/qpnp-charger-14/at_charge
-TARGET_HEALTH_CHARGING_CONTROL_CHARGING_ENABLED := 1
-TARGET_HEALTH_CHARGING_CONTROL_CHARGING_DISABLED := 0
-TARGET_HEALTH_CHARGING_CONTROL_SUPPORTS_BYPASS := true
+# vendor.lineage.health-service.default reads these soong config variables (23.2 no longer maps
+# the TARGET_HEALTH_CHARGING_CONTROL_* variables).
+$(call soong_config_set,lineage_health,charging_control_charging_path,/sys/devices/qpnp-charger-14/at_charge)
+$(call soong_config_set,lineage_health,charging_control_charging_enabled,1)
+$(call soong_config_set,lineage_health,charging_control_charging_disabled,0)
+$(call soong_config_set_bool,lineage_health,charging_control_supports_bypass,true)
