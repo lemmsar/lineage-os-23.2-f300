@@ -99,9 +99,9 @@ BOARD_SYSTEMIMAGE_PARTITION_SIZE := 2684354560 # 2.5G (actually 2.75, but leave 
 BOARD_USERDATAIMAGE_PARTITION_SIZE := 13725837312 # 12.8G (its much larger, but this is enough for now)
 BOARD_ROOT_EXTRA_FOLDERS := firmware mpt persist persist-lg sns
 
-# Power
-TARGET_TAP_TO_WAKE_NODE := "/sys/devices/virtual/input/lge_touch/touch_gesture"
-TARGET_USES_INTERACTION_BOOST := true
+# Power (android.hardware.power-service-qti)
+$(call soong_config_set,qtipower,tap_to_wake_node,/sys/devices/virtual/input/lge_touch/touch_gesture)
+$(call soong_config_set_bool,qtipower,interaction_boost,true)
 
 # Qualcomm support
 BOARD_USES_QCOM_HARDWARE := true
