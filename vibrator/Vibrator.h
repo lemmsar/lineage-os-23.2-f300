@@ -1,56 +1,67 @@
 /*
  * Copyright (C) 2018 The LineageOS Project
+ * Copyright (C) 2024 The LineageOS Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *      http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
  */
-#ifndef ANDROID_HARDWARE_VIBRATOR_V1_1_VIBRATOR_H
-#define ANDROID_HARDWARE_VIBRATOR_V1_1_VIBRATOR_H
 
-#include <android/hardware/vibrator/1.1/IVibrator.h>
-#include <hidl/Status.h>
+#pragma once
+
+#include <aidl/android/hardware/vibrator/BnVibrator.h>
 
 #include <fstream>
+#include <mutex>
 
+namespace aidl {
 namespace android {
 namespace hardware {
 namespace vibrator {
-namespace V1_1 {
-namespace implementation {
 
-class Vibrator : public IVibrator {
-public:
-  Vibrator(std::ofstream&& enable, std::ofstream&& amplitude);
+class Vibrator : public BnVibrator {
+  public:
+    Vibrator(std::ofstream&& enable, std::ofstream&& amplitude);
 
-  // Methods from ::android::hardware::vibrator::V1_0::IVibrator follow.
-  using Status = ::android::hardware::vibrator::V1_0::Status;
-  Return<Status> on(uint32_t timeoutMs)  override;
-  Return<Status> off()  override;
-  Return<bool> supportsAmplitudeControl() override;
-  Return<Status> setAmplitude(uint8_t amplitude) override;
+    ndk::ScopedAStatus getCapabilities(int32_t* _aidl_return) override;
+    ndk::ScopedAStatus off() override;
+    ndk::ScopedAStatus on(int32_t timeoutMs,
+                          const std::shared_ptr<IVibratorCallback>& callback) override;
+    ndk::ScopedAStatus perform(Effect effect, EffectStrength strength,
+                               const std::shared_ptr<IVibratorCallback>& callback,
+                               int32_t* _aidl_return) override;
+    ndk::ScopedAStatus getSupportedEffects(std::vector<Effect>* _aidl_return) override;
+    ndk::ScopedAStatus setAmplitude(float amplitude) override;
+    ndk::ScopedAStatus setExternalControl(bool enabled) override;
+    ndk::ScopedAStatus getCompositionDelayMax(int32_t* _aidl_return) override;
+    ndk::ScopedAStatus getCompositionSizeMax(int32_t* _aidl_return) override;
+    ndk::ScopedAStatus getSupportedPrimitives(std::vector<CompositePrimitive>* _aidl_return) override;
+    ndk::ScopedAStatus getPrimitiveDuration(CompositePrimitive primitive,
+                                            int32_t* _aidl_return) override;
+    ndk::ScopedAStatus compose(const std::vector<CompositeEffect>& composite,
+                               const std::shared_ptr<IVibratorCallback>& callback) override;
+    ndk::ScopedAStatus getSupportedAlwaysOnEffects(std::vector<Effect>* _aidl_return) override;
+    ndk::ScopedAStatus alwaysOnEnable(int32_t id, Effect effect, EffectStrength strength) override;
+    ndk::ScopedAStatus alwaysOnDisable(int32_t id) override;
+    ndk::ScopedAStatus getResonantFrequency(float* _aidl_return) override;
+    ndk::ScopedAStatus getQFactor(float* _aidl_return) override;
+    ndk::ScopedAStatus getFrequencyResolution(float* _aidl_return) override;
+    ndk::ScopedAStatus getFrequencyMinimum(float* _aidl_return) override;
+    ndk::ScopedAStatus getBandwidthAmplitudeMap(std::vector<float>* _aidl_return) override;
+    ndk::ScopedAStatus getPwlePrimitiveDurationMax(int32_t* _aidl_return) override;
+    ndk::ScopedAStatus getPwleCompositionSizeMax(int32_t* _aidl_return) override;
+    ndk::ScopedAStatus getSupportedBraking(std::vector<Braking>* _aidl_return) override;
+    ndk::ScopedAStatus composePwle(const std::vector<PrimitivePwle>& composite,
+                                   const std::shared_ptr<IVibratorCallback>& callback) override;
 
-  using EffectStrength = ::android::hardware::vibrator::V1_0::EffectStrength;
-  using Effect = ::android::hardware::vibrator::V1_0::Effect;
-  Return<void> perform(Effect effect, EffectStrength strength, perform_cb _hidl_cb) override;
-  Return<void> perform_1_1(Effect_1_1 effect, EffectStrength strength, perform_cb _hidl_cb) override;
+  private:
+    ndk::ScopedAStatus writeEnable(int32_t timeoutMs);
+    ndk::ScopedAStatus writeAmplitude(long intensity);
 
-private:
-  std::ofstream mEnable;
-  std::ofstream mAmplitude;
+    std::mutex mLock;
+    std::ofstream mEnable;
+    std::ofstream mAmplitude;
 };
-}  // namespace implementation
-}  // namespace V1_1
+
 }  // namespace vibrator
 }  // namespace hardware
 }  // namespace android
-
-#endif  // ANDROID_HARDWARE_VIBRATOR_V1_1_VIBRATOR_H
+}  // namespace aidl

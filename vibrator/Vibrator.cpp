@@ -1,140 +1,223 @@
 /*
  * Copyright (C) 2018 The LineageOS Project
+ * Copyright (C) 2024 The LineageOS Project
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *      http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * SPDX-License-Identifier: Apache-2.0
  */
 
-#define LOG_TAG "VibratorService"
-
-#include <log/log.h>
-
-#include <hardware/hardware.h>
-#include <hardware/vibrator.h>
+#define LOG_TAG "android.hardware.vibrator-service.g2"
 
 #include "Vibrator.h"
 
-#include <cinttypes>
+#include <android-base/logging.h>
+
+#include <cerrno>
 #include <cmath>
-#include <iostream>
-#include <fstream>
+#include <cstring>
+#include <thread>
 
-
+namespace aidl {
 namespace android {
 namespace hardware {
 namespace vibrator {
-namespace V1_1 {
-namespace implementation {
 
+// tspdrv nforce_timed takes 1..127.
 static constexpr int MAX_INTENSITY = 127;
 static constexpr int MIN_INTENSITY = 1;
 
-static constexpr uint32_t CLICK_TIMING_MS = 40;
-static constexpr uint32_t TICK_TIMING_MS = 20;
+static constexpr int32_t CLICK_TIMING_MS = 40;
+static constexpr int32_t TICK_TIMING_MS = 20;
 
-using Status = ::android::hardware::vibrator::V1_0::Status;
-using EffectStrength = ::android::hardware::vibrator::V1_0::EffectStrength;
+Vibrator::Vibrator(std::ofstream&& enable, std::ofstream&& amplitude)
+    : mEnable(std::move(enable)), mAmplitude(std::move(amplitude)) {}
 
-Vibrator::Vibrator(std::ofstream&& enable, std::ofstream&& amplitude) :
-        mEnable(std::move(enable)),
-        mAmplitude(std::move(amplitude)) {}
-
-// Methods from ::android::hardware::vibrator::V1_1::IVibrator follow.
-Return<Status> Vibrator::on(uint32_t timeout_ms) {
-    mEnable << timeout_ms << std::endl;
+ndk::ScopedAStatus Vibrator::writeEnable(int32_t timeoutMs) {
+    std::lock_guard<std::mutex> lock(mLock);
+    mEnable << timeoutMs << std::endl;
     if (!mEnable) {
-        ALOGE("Failed to turn vibrator on (%d): %s", errno, strerror(errno));
-        return Status::UNKNOWN_ERROR;
+        LOG(ERROR) << "Failed to write " << timeoutMs << " to enable: " << strerror(errno);
+        mEnable.clear();
+        return ndk::ScopedAStatus::fromExceptionCode(EX_SERVICE_SPECIFIC);
     }
-    return Status::OK;
+    return ndk::ScopedAStatus::ok();
 }
 
-Return<Status> Vibrator::off()  {
-    mEnable << 0 << std::endl;
-    if (!mEnable) {
-        ALOGE("Failed to turn vibrator off (%d): %s", errno, strerror(errno));
-        return Status::UNKNOWN_ERROR;
-    }
-    return Status::OK;
-}
-
-Return<bool> Vibrator::supportsAmplitudeControl()  {
-    return (mAmplitude ? true : false);
-}
-
-Return<Status> Vibrator::setAmplitude(uint8_t amplitude) {
-    if (amplitude == 0) {
-        return Status::BAD_VALUE;
-    }
-    // Scale the intensity such that an amplitude of 1 is MIN_INTENSITY, an amplitude of 255 is
-    // MAX_INTENSITY, and there are equal steps for every value in between.
-    long intensity =
-            std::lround((amplitude - 1) / 254.0 * (MAX_INTENSITY - MIN_INTENSITY) + MIN_INTENSITY);
-    ALOGI("Setting amplitude  to: %ld", intensity);
+ndk::ScopedAStatus Vibrator::writeAmplitude(long intensity) {
+    std::lock_guard<std::mutex> lock(mLock);
     mAmplitude << intensity << std::endl;
     if (!mAmplitude) {
-        ALOGE("Failed to set amplitude (%d): %s", errno, strerror(errno));
-        return Status::UNKNOWN_ERROR;
+        LOG(ERROR) << "Failed to set amplitude " << intensity << ": " << strerror(errno);
+        mAmplitude.clear();
+        return ndk::ScopedAStatus::fromExceptionCode(EX_SERVICE_SPECIFIC);
     }
-    return Status::OK;
+    return ndk::ScopedAStatus::ok();
 }
 
-static uint8_t convertEffectStrength(EffectStrength strength) {
-    uint8_t amplitude;
+ndk::ScopedAStatus Vibrator::getCapabilities(int32_t* _aidl_return) {
+    *_aidl_return = IVibrator::CAP_ON_CALLBACK | IVibrator::CAP_PERFORM_CALLBACK |
+                    IVibrator::CAP_AMPLITUDE_CONTROL;
+    return ndk::ScopedAStatus::ok();
+}
 
+ndk::ScopedAStatus Vibrator::off() {
+    return writeEnable(0);
+}
+
+ndk::ScopedAStatus Vibrator::on(int32_t timeoutMs,
+                                const std::shared_ptr<IVibratorCallback>& callback) {
+    ndk::ScopedAStatus status = writeEnable(timeoutMs);
+    if (!status.isOk()) {
+        return status;
+    }
+
+    // timed_output switches the motor off by itself; tell the caller when that happens.
+    if (callback != nullptr) {
+        std::thread([=] {
+            usleep(timeoutMs * 1000);
+            if (!callback->onComplete().isOk()) {
+                LOG(ERROR) << "Failed to call onComplete";
+            }
+        }).detach();
+    }
+
+    return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
+                                     const std::shared_ptr<IVibratorCallback>& callback,
+                                     int32_t* _aidl_return) {
+    int32_t timeMs;
+    switch (effect) {
+        case Effect::CLICK:
+            timeMs = CLICK_TIMING_MS;
+            break;
+        case Effect::TICK:
+            timeMs = TICK_TIMING_MS;
+            break;
+        default:
+            return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    }
+
+    // Same strengths as the HIDL HAL had (65, 131, 255 of 255).
+    float amplitude;
     switch (strength) {
-    case EffectStrength::LIGHT:
-        amplitude = 65;
-        break;
-    case EffectStrength::MEDIUM:
-        amplitude = 131;
-        break;
-    default:
-    case EffectStrength::STRONG:
-        amplitude = 255;
-        break;
+        case EffectStrength::LIGHT:
+            amplitude = 65 / 255.0f;
+            break;
+        case EffectStrength::MEDIUM:
+            amplitude = 131 / 255.0f;
+            break;
+        case EffectStrength::STRONG:
+        default:
+            amplitude = 1.0f;
+            break;
     }
 
-    return amplitude;
-}
-
-Return<void> Vibrator::perform(Effect effect, EffectStrength strength, perform_cb _hidl_cb) {
-    if (effect == Effect::CLICK) {
-        on(CLICK_TIMING_MS);
-        setAmplitude(convertEffectStrength(strength));
-        _hidl_cb(Status::OK, CLICK_TIMING_MS);
-    } else {
-        _hidl_cb(Status::UNSUPPORTED_OPERATION, 0);
+    ndk::ScopedAStatus status = on(timeMs, callback);
+    if (!status.isOk()) {
+        return status;
     }
-    return Void();
+    setAmplitude(amplitude);
+
+    *_aidl_return = timeMs;
+    return ndk::ScopedAStatus::ok();
 }
 
-Return<void> Vibrator::perform_1_1(Effect_1_1 effect, EffectStrength strength,
-        perform_cb _hidl_cb) {
-    if (effect == Effect_1_1::TICK) {
-        on(TICK_TIMING_MS);
-        setAmplitude(convertEffectStrength(strength));
-        _hidl_cb(Status::OK, TICK_TIMING_MS);
-        return Void();
-    } else if (effect < Effect_1_1::TICK) {
-        return perform(static_cast<Effect>(effect), strength, _hidl_cb);
-    } else {
-        _hidl_cb(Status::UNSUPPORTED_OPERATION, 0);
-        return Void();
+ndk::ScopedAStatus Vibrator::getSupportedEffects(std::vector<Effect>* _aidl_return) {
+    *_aidl_return = {Effect::CLICK, Effect::TICK};
+    return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus Vibrator::setAmplitude(float amplitude) {
+    if (amplitude <= 0.0f || amplitude > 1.0f) {
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
     }
+
+    // 1/255 (the smallest HIDL amplitude) maps to MIN_INTENSITY, 1.0 to MAX_INTENSITY.
+    float scaled = (amplitude * 255.0f - 1.0f) / 254.0f;
+    if (scaled < 0.0f) scaled = 0.0f;
+    long intensity = std::lround(scaled * (MAX_INTENSITY - MIN_INTENSITY) + MIN_INTENSITY);
+    return writeAmplitude(intensity);
 }
 
-} // namespace implementation
-}  // namespace V1_1
+ndk::ScopedAStatus Vibrator::setExternalControl(bool /*enabled*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getCompositionDelayMax(int32_t* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getCompositionSizeMax(int32_t* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getSupportedPrimitives(
+        std::vector<CompositePrimitive>* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getPrimitiveDuration(CompositePrimitive /*primitive*/,
+                                                  int32_t* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::compose(const std::vector<CompositeEffect>& /*composite*/,
+                                     const std::shared_ptr<IVibratorCallback>& /*callback*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getSupportedAlwaysOnEffects(std::vector<Effect>* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::alwaysOnEnable(int32_t /*id*/, Effect /*effect*/,
+                                            EffectStrength /*strength*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::alwaysOnDisable(int32_t /*id*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getResonantFrequency(float* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getQFactor(float* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getFrequencyResolution(float* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getFrequencyMinimum(float* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getBandwidthAmplitudeMap(std::vector<float>* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getPwlePrimitiveDurationMax(int32_t* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getPwleCompositionSizeMax(int32_t* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::getSupportedBraking(std::vector<Braking>* /*_aidl_return*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
+ndk::ScopedAStatus Vibrator::composePwle(const std::vector<PrimitivePwle>& /*composite*/,
+                                         const std::shared_ptr<IVibratorCallback>& /*callback*/) {
+    return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+}
+
 }  // namespace vibrator
 }  // namespace hardware
 }  // namespace android
+}  // namespace aidl
