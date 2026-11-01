@@ -43,8 +43,12 @@ on init
     # fs_mgr opens max_comp_streams read-only, so the fstab max_comp_streams flag has no effect.
     write /sys/block/zram0/max_comp_streams 4
     # 2 GB of RAM: swap app memory to zram rather than dropping and re-reading code pages
+    # (swappiness is at most 100 on kernel 3.4); keep the dentry and inode caches longer
     write /proc/sys/vm/swappiness 100
     write /proc/sys/vm/page-cluster 0
+    write /proc/sys/vm/vfs_cache_pressure 50
+    # Longer CFS slices: fewer preemptions of busy tasks
+    write /proc/sys/kernel/sched_min_granularity_ns 3000000
 on fs
     mount_all /vendor/etc/fstab.g2
     swapon_all /vendor/etc/fstab.g2
