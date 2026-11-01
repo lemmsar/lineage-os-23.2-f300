@@ -12,6 +12,8 @@ allow vendor_init unlabeled:{ dir file } { getattr relabelfrom };
 allow vendor_init unlabeled:dir search;
 allow vendor_init radio_core_data_file:dir { getattr setattr };
 
-# init.g2.rc sets /proc/sys/vm/swappiness
+# init.g2.rc sets /proc/sys/vm/swappiness and vfs_cache_pressure (proc_swappiness) and
+# /proc/sys/kernel/sched_min_granularity_ns (proc_sched)
 allow vendor_init proc_swappiness:file w_file_perms;
+allow vendor_init proc_sched:file w_file_perms;
 allow vendor_init sysfs_camera_torch:file setattr;
