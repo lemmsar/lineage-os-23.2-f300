@@ -196,9 +196,11 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     android.hardware.light@2.0-service.vu3
 
-# LiveDisplay
+# LiveDisplay: color calibration through /sys/class/graphics/fb0/rgb (kcal)
 PRODUCT_PACKAGES += \
-    vendor.lineage.livedisplay@2.0-service-sysfs
+    vendor.lineage.livedisplay-service.sysfs
+
+$(call soong_config_set_bool,livedisplay_sysfs,enable_dcc,true)
 
 # Offmode Charging
 PRODUCT_PACKAGES += \
