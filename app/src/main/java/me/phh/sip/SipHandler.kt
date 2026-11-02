@@ -2124,7 +2124,7 @@ fun onWfcDisabled(reason: String) {
         imsRegisteringCallback?.invoke(imsRegistrationTech)
         simPcscfAddrs = resolveSimPcscfs(network)
         val preferredPcscf = selectPcscfForRegistration(lp, "connect")
-        when (val endpoint = ImsNetworkState.resolveEndpoint(
+        val endpoint = ImsNetworkState.resolveEndpoint(
             tag = TAG,
             lp = lp,
             mnc = mnc,
@@ -2133,7 +2133,24 @@ fun onWfcDisabled(reason: String) {
             ipVersionPolicy = carrierSettings.ipVersionPolicy,
             network = network,
             simPcscfs = simPcscfAddrs,
-        )) {
+        )
+        if (SipDryRun.enabled()) {
+            SipDryRun.report(
+                tag = TAG,
+                telephonyManager = subTelephonyManager,
+                network = network,
+                lp = lp,
+                identity = imsIdentity,
+                pcscfCandidates = getPcscfServers(lp),
+                endpoint = endpoint,
+                mcc = mcc,
+                mnc = mnc,
+            )
+            // Undo the registering state reported above.
+            imsFailureCallback?.invoke()
+            return false
+        }
+        when (endpoint) {
             is ImsNetworkEndpointResolution.Success -> {
                 localAddr = endpoint.localAddr
                 pcscfAddr = endpoint.pcscfAddr
