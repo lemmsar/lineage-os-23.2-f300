@@ -62,7 +62,7 @@ function blob_fixup() {
         vendor/lib/libqomx_jpegenc.so)
             "${PATCHELF}" --add-needed libboringssl-compat.so "${2}"
             ;;
-        vendor/lib/libmmcamera2_stats_algorithm.so|vendor/bin/mpdecision)
+        vendor/lib/libmmcamera2_stats_algorithm.so|vendor/bin/mpdecision|vendor/bin/mm-qcamera-daemon)
             "${PATCHELF}" --add-needed libshim_atomic.so "${2}"
             ;;
         vendor/lib/hw/camera.vendor.msm8974.so)
