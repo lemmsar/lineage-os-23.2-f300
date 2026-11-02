@@ -2299,7 +2299,12 @@ fun onWfcDisabled(reason: String) {
         return if (socket is SipConnectionTcp) {
             socket.gReader().parseMessage()
         } else if (socket is SipConnectionUdp) {
-            serverSocketUdp.gReader().parseMessage()
+            // The P-CSCF answers to the Via port (port-s) or, with rport or as TS 33.203 has
+            // it for UDP, to the source port (port-c): wait on both.
+            if (select(listOf(serverSocketUdp.getChannel(), socket.getChannel())) == 0)
+                serverSocketUdp.gReader().parseMessage()
+            else
+                socket.gReader().parseMessage()
         } else {
             socket.gReader().parseMessage()
         }
