@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2017 The LineageOS Project
+ * Copyright (C) 2010 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,8 +14,80 @@
  * limitations under the License.
  */
 
-#include <string>
-#define ANDROID_ATOMIC_INLINE
-extern "C" {
-#include <cutils/atomic.h>
+/*
+ * The android_atomic_* functions that KitKat's libcutils exported and the LG/Qualcomm blobs
+ * still import. Today's cutils/atomic.h only has static inline versions, so they are defined
+ * here with the same memory ordering as the header.
+ */
+
+#include <stdint.h>
+
+#define SHIM_EXPORT extern "C" __attribute__((visibility("default")))
+
+SHIM_EXPORT int32_t android_atomic_inc(volatile int32_t* addr) {
+    return __atomic_fetch_add(addr, 1, __ATOMIC_RELEASE);
+}
+
+SHIM_EXPORT int32_t android_atomic_dec(volatile int32_t* addr) {
+    return __atomic_fetch_sub(addr, 1, __ATOMIC_RELEASE);
+}
+
+SHIM_EXPORT int32_t android_atomic_add(int32_t value, volatile int32_t* addr) {
+    return __atomic_fetch_add(addr, value, __ATOMIC_RELEASE);
+}
+
+SHIM_EXPORT int32_t android_atomic_and(int32_t value, volatile int32_t* addr) {
+    return __atomic_fetch_and(addr, value, __ATOMIC_RELEASE);
+}
+
+SHIM_EXPORT int32_t android_atomic_or(int32_t value, volatile int32_t* addr) {
+    return __atomic_fetch_or(addr, value, __ATOMIC_RELEASE);
+}
+
+SHIM_EXPORT int32_t android_atomic_acquire_load(volatile const int32_t* addr) {
+    return __atomic_load_n(addr, __ATOMIC_ACQUIRE);
+}
+
+SHIM_EXPORT int32_t android_atomic_release_load(volatile const int32_t* addr) {
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    return __atomic_load_n(addr, __ATOMIC_RELAXED);
+}
+
+SHIM_EXPORT void android_atomic_acquire_store(int32_t value, volatile int32_t* addr) {
+    __atomic_store_n(addr, value, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+}
+
+SHIM_EXPORT void android_atomic_release_store(int32_t value, volatile int32_t* addr) {
+    __atomic_store_n(addr, value, __ATOMIC_RELEASE);
+}
+
+SHIM_EXPORT int android_atomic_acquire_cas(int32_t oldvalue, int32_t newvalue,
+                                           volatile int32_t* addr) {
+    return !__atomic_compare_exchange_n(addr, &oldvalue, newvalue, false, __ATOMIC_ACQUIRE,
+                                        __ATOMIC_ACQUIRE);
+}
+
+SHIM_EXPORT int android_atomic_release_cas(int32_t oldvalue, int32_t newvalue,
+                                           volatile int32_t* addr) {
+    return !__atomic_compare_exchange_n(addr, &oldvalue, newvalue, false, __ATOMIC_RELEASE,
+                                        __ATOMIC_RELAXED);
+}
+
+// Macros in later headers, functions in KitKat's libcutils
+SHIM_EXPORT void android_atomic_write(int32_t value, volatile int32_t* addr) {
+    android_atomic_release_store(value, addr);
+}
+
+SHIM_EXPORT int android_atomic_cmpxchg(int32_t oldvalue, int32_t newvalue,
+                                       volatile int32_t* addr) {
+    return android_atomic_release_cas(oldvalue, newvalue, addr);
+}
+
+SHIM_EXPORT void android_compiler_barrier(void) {
+    __asm__ __volatile__("" : : : "memory");
+}
+
+SHIM_EXPORT void android_memory_barrier(void) {
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
 }
