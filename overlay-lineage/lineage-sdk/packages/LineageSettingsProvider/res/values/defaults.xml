@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: The LineageOS Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- Hardware keys without an app switch key: menu opens recent apps, a long press the menu.
+         Values of DeviceKeysConstants.Action: 1 menu, 2 recent apps. -->
+    <integer name="def_key_menu_action">2</integer>
+    <integer name="def_key_menu_long_press_action">1</integer>
+</resources>
