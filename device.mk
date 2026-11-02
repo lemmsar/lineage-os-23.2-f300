@@ -215,8 +215,10 @@ PRODUCT_PACKAGES += \
     ueventd.g2.rc
 
 # IMS: PhhIms, an open-source IMS service (SIP, IPsec and RTP in the app) for VoLTE. It does
-# nothing until persist.sys.phhims.enabled=1.
+# nothing until persist.sys.phhims.enabled=1; the CarrierConfig overlay sets the SK Telecom
+# values (User-Agent, CS emergency calls, VoLTE switch off by default).
 PRODUCT_PACKAGES += \
+    CarrierConfigOverlayF300 \
     PhhIms
 
 PRODUCT_COPY_FILES += \
