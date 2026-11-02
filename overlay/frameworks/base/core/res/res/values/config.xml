@@ -283,4 +283,12 @@
 
     <!-- Store task snapshots (Recents, starting windows) in RGB565 to save memory -->
     <bool name="config_use16BitTaskSnapshotPixelFormat">true</bool>
+
+    <!-- IMS: PhhIms provides voice (and SMS) over LTE; no video calling, no Wi-Fi calling.
+         The app plays and records the call audio itself, so IMS calls use the VoIP audio
+         mode (MODE_IN_COMMUNICATION); MODE_IN_CALL would route the audio to the modem. -->
+    <bool name="config_device_volte_available">true</bool>
+    <bool name="config_device_vt_available">false</bool>
+    <bool name="config_device_wfc_ims_available">false</bool>
+    <bool name="config_use_voip_mode_for_ims">true</bool>
 </resources>
