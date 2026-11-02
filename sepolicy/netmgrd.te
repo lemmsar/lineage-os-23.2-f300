@@ -2,3 +2,6 @@ get_prop(netmgrd, default_prop)
 
 # netmgrd sets up rmnet data calls by running iptables and ndc from /system.
 allow netmgrd system_file:file rx_file_perms;
+
+# ndc, run by netmgrd, reads sys.boot_completed
+get_prop(netmgrd, boot_status_prop)

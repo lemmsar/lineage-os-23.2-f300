@@ -116,3 +116,5 @@
 
 # The GNSS HAL reads its configuration from /system/etc; it may read vendor configuration only
 /system/etc/(flp|gps|izat|sap)\.conf    u:object_r:vendor_configs_file:s0
+# The audio HAL's libacdbloader reads its calibration from /etc/acdbdata (/system/etc)
+/system/etc/acdbdata(/.*)?    u:object_r:vendor_configs_file:s0
