@@ -147,8 +147,11 @@ class SipHandler(
 
     // Home domain, private and public identity: from the ISIM when its records
     // are readable, else derived from the IMSI. Resolved again before every
-    // connect, as the ISIM records can be loaded later than the USIM ones.
-    @Volatile private var imsIdentity = SipImsIdentity.resolve(TAG, subTelephonyManager, imsi, mcc, mnc)
+    // connect, as the ISIM records can be loaded later than the USIM ones; the
+    // direct card read only happens there, on the connect thread.
+    @Volatile private var imsIdentity = SipImsIdentity.resolve(
+        TAG, ctxt, subTelephonyManager, imsi, mcc, mnc, readCard = false,
+    )
     @Volatile private var realm = imsIdentity.homeDomain
     @Volatile private var user = imsIdentity.privateIdentity
     @Volatile private var registerPublicIdentity = imsIdentity.publicIdentity
@@ -998,7 +1001,9 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
     }
 
     private fun refreshImsIdentity() {
-        val identity = SipImsIdentity.resolve(TAG, subTelephonyManager, imsi, mcc, mnc)
+        val identity = SipImsIdentity.resolve(
+            TAG, ctxt, subTelephonyManager, imsi, mcc, mnc, readCard = true,
+        )
         Rlog.i(TAG, "IMS identity ${identity.logSummary()}")
         imsIdentity = identity
         realm = identity.homeDomain

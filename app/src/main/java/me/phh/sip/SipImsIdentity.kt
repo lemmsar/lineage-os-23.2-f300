@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0
 package me.phh.sip
 
+import android.content.Context
 import android.net.InetAddresses
 import android.os.SystemProperties
 import android.telephony.Rlog
 import android.telephony.TelephonyManager
 import java.net.InetAddress
+
+internal enum class SipImsIdentitySource {
+    // ISIM records loaded by telephony.
+    ISIM,
+    // ISIM files read by this app through a logical channel.
+    ISIM_CARD,
+    // Derived from the IMSI.
+    IMSI,
+}
 
 /**
  * IMS identities used to register.
@@ -16,17 +26,21 @@ import java.net.InetAddress
  * derived from the IMSI as in TS 23.003 13.3/13.4B: IMSI@ims.mncMNC.mccMCC.
  * 3gppnetwork.org, and the temporary public identity sip:<private identity>.
  *
- * persist.sys.phhims.use_isim=false ignores the ISIM records.
+ * Sources, in order: the ISIM records of telephony; the ISIM files read
+ * directly (SipIsimCardReader), when telephony has not loaded them; the IMSI.
+ * persist.sys.phhims.use_isim=false skips the ISIM sources.
  */
 internal data class SipImsIdentity(
     val privateIdentity: String,
     val publicIdentity: String,
     val homeDomain: String,
     val pcscfs: List<String>,
-    val fromIsim: Boolean,
+    val source: SipImsIdentitySource,
 ) {
+    val fromIsim: Boolean get() = source != SipImsIdentitySource.IMSI
+
     fun logSummary(): String =
-        "source=${if (fromIsim) "ISIM" else "IMSI"} domain=$homeDomain " +
+        "source=$source domain=$homeDomain " +
             "publicScheme=${publicIdentity.substringBefore(':')} isimPcscfs=$pcscfs"
 
     companion object {
@@ -40,16 +54,22 @@ internal data class SipImsIdentity(
                 publicIdentity = "sip:$privateIdentity",
                 homeDomain = domain,
                 pcscfs = emptyList(),
-                fromIsim = false,
+                source = SipImsIdentitySource.IMSI,
             )
         }
 
+        /*
+         * readCard: allow the logical channel read, a few dozen APDUs; only from a
+         * worker thread (connect), not from the main thread.
+         */
         fun resolve(
             tag: String,
+            context: Context,
             telephonyManager: TelephonyManager,
             imsi: String?,
             mcc: String,
             mnc: String,
+            readCard: Boolean,
         ): SipImsIdentity {
             val derived = derivedFromImsi(imsi, mcc, mnc)
             if (!SystemProperties.getBoolean(PROP_USE_ISIM, true)) {
@@ -57,35 +77,51 @@ internal data class SipImsIdentity(
             }
 
             val impi = readIsim(tag, "IMPI") { telephonyManager.isimImpi }
-                ?.trim()
-                ?.takeIf { it.isValidIdentity() && it.contains('@') }
             val domain = readIsim(tag, "DOMAIN") { telephonyManager.isimDomain }
-                ?.trim()
-                ?.takeIf { it.isValidIdentity() && !it.contains('@') }
-            val impus = readIsim(tag, "IMPU") { telephonyManager.isimImpu?.toList() }
-                .orEmpty()
-                .mapNotNull { it?.trim() }
-                .filter { it.isValidIdentity() }
-            val pcscfs = readIsim(tag, "PCSCF") { telephonyManager.isimPcscf?.toList() }
-                .orEmpty()
-                .mapNotNull { raw ->
-                    raw?.let { decodeIsimPcscf(it) }.also { decoded ->
-                        if (raw != null && decoded == null) {
-                            Rlog.w(tag, "Ignoring undecodable ISIM P-CSCF record ${raw.dumpCodes()}")
-                        }
-                    }
-                }
-                .filter { it.isValidIdentity() }
+            val impus = readIsim(tag, "IMPU") { telephonyManager.isimImpu?.toList() }.orEmpty()
+            val rawPcscfs = readIsim(tag, "PCSCF") { telephonyManager.isimPcscf?.toList() }.orEmpty()
+            fromRecords(tag, impi, domain, impus, rawPcscfs, SipImsIdentitySource.ISIM)?.let {
+                return it
+            }
+            Rlog.i(
+                tag,
+                "ISIM records not loaded by telephony (impi=${impi != null} " +
+                    "domain=${domain != null} impus=${impus.size})",
+            )
 
-            if (impi == null || domain == null) {
-                Rlog.i(
-                    tag,
-                    "ISIM identity not available (impi=${impi != null} domain=${domain != null} " +
-                        "impus=${impus.size}); using IMSI-derived identities",
-                )
-                return derived.copy(pcscfs = pcscfs)
+            if (readCard) {
+                SipIsimCardReader.read(tag, telephonyManager)?.let { records ->
+                    fromRecords(
+                        tag,
+                        records.impi,
+                        records.domain,
+                        records.impus,
+                        records.pcscfs,
+                        SipImsIdentitySource.ISIM_CARD,
+                    )
+                }?.let {
+                    return it
+                }
             }
 
+            val telephonyPcscfs = decodePcscfs(tag, rawPcscfs)
+            Rlog.i(tag, "No ISIM identity available; using IMSI-derived identities")
+            return derived.copy(pcscfs = telephonyPcscfs)
+        }
+
+        private fun fromRecords(
+            tag: String,
+            rawImpi: String?,
+            rawDomain: String?,
+            rawImpus: List<String?>,
+            rawPcscfs: List<String?>,
+            source: SipImsIdentitySource,
+        ): SipImsIdentity? {
+            val impi = rawImpi?.trim()?.takeIf { it.isValidIdentity() && it.contains('@') }
+            val domain = rawDomain?.trim()?.takeIf { it.isValidIdentity() && !it.contains('@') }
+            if (impi == null || domain == null) return null
+
+            val impus = rawImpus.mapNotNull { it?.trim() }.filter { it.isValidIdentity() }
             val impu = impus.firstOrNull { it.startsWith("sip:", ignoreCase = true) }
                 ?: impus.firstOrNull { it.startsWith("tel:", ignoreCase = true) }
                 ?: "sip:$impi"
@@ -93,17 +129,27 @@ internal data class SipImsIdentity(
                 privateIdentity = impi,
                 publicIdentity = impu,
                 homeDomain = domain,
-                pcscfs = pcscfs,
-                fromIsim = true,
+                pcscfs = decodePcscfs(tag, rawPcscfs),
+                source = source,
             )
         }
+
+        private fun decodePcscfs(tag: String, rawPcscfs: List<String?>): List<String> =
+            rawPcscfs.mapNotNull { raw ->
+                raw?.let { decodeIsimPcscf(it) }.also { decoded ->
+                    if (raw != null && decoded == null) {
+                        Rlog.w(tag, "Ignoring undecodable ISIM P-CSCF record ${raw.dumpCodes()}")
+                    }
+                }
+            }.filter { it.isValidIdentity() }
 
         /*
          * An EF_PCSCF record value (TS 31.103 4.2.8) starts with the address type: 0x00 FQDN,
          * 0x01 IPv4, 0x02 IPv6. Telephony hands the value over as a UTF-8 string with that
-         * octet still in front, e.g. "\u0000pcscf.example.com". IP addresses may be stored as
-         * text or in binary; binary octets of 0x80 and above do not survive the UTF-8
-         * decoding, and such a record is dropped.
+         * octet still in front, e.g. "\u0000pcscf.example.com"; SipIsimCardReader keeps one
+         * character per octet. IP addresses may be stored as text or in binary; binary
+         * octets that the UTF-8 decoding of telephony replaced are lost, and such a record is
+         * dropped.
          */
         internal fun decodeIsimPcscf(raw: String): String? {
             if (raw.isEmpty()) return null
@@ -123,7 +169,7 @@ internal data class SipImsIdentity(
                 return text
             }
             val binaryLength = if (type == 0x01) 4 else 16
-            if (value.length == binaryLength && value.all { it.code < 0x80 }) {
+            if (value.length == binaryLength && value.all { it.code <= 0xff }) {
                 return InetAddress.getByAddress(
                     ByteArray(binaryLength) { value[it].code.toByte() },
                 ).hostAddress
