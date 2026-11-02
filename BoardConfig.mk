@@ -94,7 +94,8 @@ BOARD_PERSISTIMAGE_PARTITION_SIZE := 33554432 # 33.6M
 # partition. It is never flashed (TWRP stays the recovery); see PRODUCT_BUILD_RECOVERY_IMAGE.
 BOARD_SYSTEMIMAGE_PARTITION_SIZE := 2684354560 # 2.5G (actually 2.75, but leave room for model variation)
 BOARD_USERDATAIMAGE_PARTITION_SIZE := 13725837312 # 12.8G (its much larger, but this is enough for now)
-BOARD_ROOT_EXTRA_FOLDERS := firmware mpt persist persist-lg sns
+# metadata: mount point for the tmpfs that holds the aconfig storage (no metadata partition)
+BOARD_ROOT_EXTRA_FOLDERS := firmware metadata mpt persist persist-lg sns
 
 # Power (android.hardware.power-service-qti)
 $(call soong_config_set,qtipower,tap_to_wake_node,/sys/devices/virtual/input/lge_touch/touch_gesture)
