@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0
 package me.phh.sip
 
+import android.net.InetAddresses
 import android.os.SystemProperties
 import android.telephony.Rlog
 import android.telephony.TelephonyManager
+import java.net.InetAddress
 
 /**
  * IMS identities used to register.
@@ -66,7 +68,13 @@ internal data class SipImsIdentity(
                 .filter { it.isValidIdentity() }
             val pcscfs = readIsim(tag, "PCSCF") { telephonyManager.isimPcscf?.toList() }
                 .orEmpty()
-                .mapNotNull { it?.trim() }
+                .mapNotNull { raw ->
+                    raw?.let { decodeIsimPcscf(it) }.also { decoded ->
+                        if (raw != null && decoded == null) {
+                            Rlog.w(tag, "Ignoring undecodable ISIM P-CSCF record ${raw.dumpCodes()}")
+                        }
+                    }
+                }
                 .filter { it.isValidIdentity() }
 
             if (impi == null || domain == null) {
@@ -89,6 +97,42 @@ internal data class SipImsIdentity(
                 fromIsim = true,
             )
         }
+
+        /*
+         * An EF_PCSCF record value (TS 31.103 4.2.8) starts with the address type: 0x00 FQDN,
+         * 0x01 IPv4, 0x02 IPv6. Telephony hands the value over as a UTF-8 string with that
+         * octet still in front, e.g. "\u0000pcscf.example.com". IP addresses may be stored as
+         * text or in binary; binary octets of 0x80 and above do not survive the UTF-8
+         * decoding, and such a record is dropped.
+         */
+        internal fun decodeIsimPcscf(raw: String): String? {
+            if (raw.isEmpty()) return null
+            val type = raw[0].code
+            if (type > 0x02) {
+                // No address type octet: take the value as it is.
+                return raw.trim().trimEnd('\u0000').ifEmpty { null }
+            }
+
+            val value = raw.substring(1).trimEnd('\u0000')
+            if (type == 0x00) {
+                return value.trim().ifEmpty { null }
+            }
+
+            val text = value.trim()
+            if (text.isNotEmpty() && InetAddresses.isNumericAddress(text)) {
+                return text
+            }
+            val binaryLength = if (type == 0x01) 4 else 16
+            if (value.length == binaryLength && value.all { it.code < 0x80 }) {
+                return InetAddress.getByAddress(
+                    ByteArray(binaryLength) { value[it].code.toByte() },
+                ).hostAddress
+            }
+            return null
+        }
+
+        private fun String.dumpCodes(): String =
+            map { "%02x".format(it.code) }.joinToString(" ")
 
         private fun <T> readIsim(tag: String, label: String, read: () -> T?): T? =
             try {

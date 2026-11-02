@@ -1012,13 +1012,15 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
 
         val addresses = names.flatMap { name ->
             try {
-                imsNetwork.getAllByName(name).toList()
+                imsNetwork.getAllByName(name).toList().also {
+                    Rlog.i(TAG, "ISIM P-CSCF $name on IMS network $imsNetwork -> $it")
+                }
             } catch (t: Throwable) {
                 Rlog.w(TAG, "Could not resolve ISIM P-CSCF $name on IMS network $imsNetwork", t)
                 emptyList()
             }
         }.distinct()
-        Rlog.i(TAG, "ISIM P-CSCFs $names resolved on $imsNetwork: $addresses")
+        Rlog.i(TAG, "ISIM P-CSCF candidates on $imsNetwork: $addresses")
         return addresses
     }
 
