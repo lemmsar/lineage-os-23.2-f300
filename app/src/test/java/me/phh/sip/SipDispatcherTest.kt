@@ -57,6 +57,15 @@ class SipDispatcherTest {
     }
 
     @Test
+    fun `response hook sees responses without a callback`() {
+        val seen = mutableListOf<Int>()
+        val dispatcher = SipDispatcher("test", onResponse = { seen += it.statusCode })
+
+        require(dispatcher.handleResponse(response("gone", "2 INVITE")))
+        require(seen == listOf(200))
+    }
+
+    @Test
     fun `closed transport drops only its request writers`() {
         val dispatcher = SipDispatcher("test")
         val firstWriter = ByteArrayOutputStream()

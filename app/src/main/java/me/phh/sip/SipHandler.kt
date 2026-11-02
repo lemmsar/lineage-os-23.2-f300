@@ -310,7 +310,8 @@ class SipHandler(
         return terminatedIncomingCallIds.contains(callId)
     }
 
-    private val dispatcher = SipDispatcher(TAG)
+    private val dispatcher = SipDispatcher(TAG, onResponse = ::ackInviteNonSuccessResponse)
+    private val inviteNonSuccessAcks = SipOutgoingInviteNonSuccessAcks()
     private val callSignalingKeepAlive = SipCallSignalingKeepAlive(
         tag = TAG,
         context = ctxt,
@@ -4310,6 +4311,7 @@ fun onWfcDisabled(reason: String) {
                 dualSimDebugContext = imsDualSimDebugContext(),
             ),
         )
+        inviteNonSuccessAcks.remember(retryInvite)
         if (!writeSipBytesWithFlush(
                 socket.gWriter(),
                 SipOutgoingInviteRetryPolicy.illegalSdpRetryWriteLabel(),
@@ -4371,6 +4373,7 @@ fun onWfcDisabled(reason: String) {
                 cseqNumber = retry.cseqNumber,
             ),
         )
+        inviteNonSuccessAcks.remember(retryInvite)
         if (!writeSipBytesWithFlush(
                 socket.gWriter(),
                 "session-timer INVITE retry callId=${pending.callId}",
@@ -5038,6 +5041,22 @@ fun onWfcDisabled(reason: String) {
         // Do not mark SIP confirmed here. For incoming calls, the dialog is only confirmed
         // when the remote side ACKs our 200 OK. handleAck() will set callStarted.
         return true
+    }
+
+    // RFC 3261 17.1.1.3: ACK a 300-699 final response to one of our INVITEs, also
+    // after CANCEL cleared the pending INVITE, and again for each retransmission.
+    private fun ackInviteNonSuccessResponse(response: SipResponse) {
+        val ack = inviteNonSuccessAcks.ackFor(response) ?: return
+        Rlog.d(TAG, "Sending ${ack.safeLogSummary()} for INVITE final response ${response.statusCode}")
+        try {
+            writeSipBytesWithFlush(
+                socket.gWriter(),
+                "INVITE ${response.statusCode} ACK callId=${response.callIdOrEmpty()}",
+                ack.toByteArray(),
+            )
+        } catch (t: Throwable) {
+            Rlog.w(TAG, "Cannot send ACK for INVITE final response ${response.statusCode}", t)
+        }
     }
 
     fun prack(resp: SipResponse, cseq: Int) {
@@ -6738,6 +6757,7 @@ fun onWfcDisabled(reason: String) {
             sendState = initialOutgoingInviteSendState,
             rtpSocket = rtpSocket,
         )
+        inviteNonSuccessAcks.remember(msg)
         return writeInitialOutgoingInvite(
             msg = msg,
             phoneNumber = phoneNumber,
@@ -7901,6 +7921,7 @@ fun onWfcDisabled(reason: String) {
                 "localRtp=${call.rtpSocket.localAddress}:${call.rtpSocket.localPort} " +
                 "remote=${call.remoteContact}",
         )
+        inviteNonSuccessAcks.remember(holdInvite)
         if (!writeSipBytesWithFlush(
                 socket.gWriter(),
                 "call-waiting hold re-INVITE callId=$callId",
@@ -8141,6 +8162,7 @@ fun onWfcDisabled(reason: String) {
                 "localRtp=${call.rtpSocket.localAddress}:${call.rtpSocket.localPort} " +
                 "remote=${call.remoteContact}",
         )
+        inviteNonSuccessAcks.remember(resumeInvite)
         if (!writeSipBytesWithFlush(
                 socket.gWriter(),
                 "current foreground resume re-INVITE callId=$callId",
@@ -8233,6 +8255,7 @@ fun onWfcDisabled(reason: String) {
                 "localRtp=${call.rtpSocket.localAddress}:${call.rtpSocket.localPort} " +
                 "remote=${call.remoteContact}",
         )
+        inviteNonSuccessAcks.remember(resumeInvite)
         if (!writeSipBytesWithFlush(
                 socket.gWriter(),
                 "call-waiting resume re-INVITE callId=$callId",
