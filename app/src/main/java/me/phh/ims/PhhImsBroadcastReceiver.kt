@@ -30,6 +30,11 @@ class PhhImsBroadcastReceiver : BroadcastReceiver() {
             return
         }
 
+        if (!PhhImsMasterSwitch.isEnabled()) {
+            Rlog.w(TAG, "Periodic REGISTER alarm fired while ${PhhImsMasterSwitch.PROP_ENABLED} is off")
+            return
+        }
+
         // Re-arm alarm.
         imsService.armPeriodicRegisterAlarm()
 

@@ -29,6 +29,10 @@ class PhhImsService : ImsService() {
     private val stateLock = Any()
 
     private val mmTelFeaturesBySlot = mutableMapOf<Int, PhhMmTelFeature>()
+    // Last enableIms/disableIms decision of the framework per slot. Telephony
+    // sends it after the carrier config of the subscription is loaded, and
+    // again whenever the user toggles VoLTE.
+    private val frameworkImsEnabledBySlot = mutableMapOf<Int, Boolean>()
     private val configsBySlot = mutableMapOf<Int, PhhImsConfig>()
     private val imsRegistrationsBySlot = mutableMapOf<Int, ImsRegistrationImplBase>()
 
@@ -41,7 +45,15 @@ class PhhImsService : ImsService() {
 
         registerReceiver(receiver, intentFilter, Context.RECEIVER_NOT_EXPORTED)
         receiverRegistered = true
-        armPeriodicRegisterAlarm()
+        if (PhhImsMasterSwitch.isEnabled()) {
+            armPeriodicRegisterAlarm()
+        } else {
+            Rlog.i(
+                TAG,
+                "${PhhImsMasterSwitch.PROP_ENABLED} is off; IMS stays unavailable, " +
+                    "not arming the periodic REGISTER alarm",
+            )
+        }
     }
 
     private fun periodicRegisterPendingIntent(): PendingIntent {
@@ -128,9 +140,31 @@ class PhhImsService : ImsService() {
 
         return synchronized(stateLock) {
             mmTelFeaturesBySlot.getOrPut(slotId) {
-                PhhMmTelFeature(slotId, subscriptionId)
+                PhhMmTelFeature(slotId, subscriptionId).also { feature ->
+                    frameworkImsEnabledBySlot[slotId]?.let { enabled ->
+                        feature.onFrameworkImsEnabledChanged(enabled, subscriptionId)
+                    }
+                }
             }
         }
+    }
+
+    private fun setFrameworkImsEnabled(slotId: Int, subscriptionId: Int, enabled: Boolean) {
+        val feature = synchronized(stateLock) {
+            frameworkImsEnabledBySlot[slotId] = enabled
+            mmTelFeaturesBySlot[slotId]
+        }
+        feature?.onFrameworkImsEnabledChanged(enabled, subscriptionId)
+    }
+
+    override fun enableImsForSubscription(slotId: Int, subscriptionId: Int) {
+        Rlog.d(TAG, "enableImsForSubscription slotId=$slotId subscriptionId=$subscriptionId")
+        setFrameworkImsEnabled(slotId, subscriptionId, true)
+    }
+
+    override fun disableImsForSubscription(slotId: Int, subscriptionId: Int) {
+        Rlog.d(TAG, "disableImsForSubscription slotId=$slotId subscriptionId=$subscriptionId")
+        setFrameworkImsEnabled(slotId, subscriptionId, false)
     }
 
     override fun createRcsFeatureForSubscription(
@@ -189,6 +223,7 @@ class PhhImsService : ImsService() {
         val features = synchronized(stateLock) {
             val snapshot = mmTelFeaturesBySlot.values.toList()
             mmTelFeaturesBySlot.clear()
+            frameworkImsEnabledBySlot.clear()
             configsBySlot.clear()
             imsRegistrationsBySlot.clear()
             snapshot

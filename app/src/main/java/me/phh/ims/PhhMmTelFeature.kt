@@ -151,12 +151,17 @@ class PhhMmTelFeature(
                 recomputeEnabledMmTelCapabilitiesLocked()
             }
         }
-        val finalCapabilities = configuredCapabilities or
-            if (sipRegistrationReadyForCapabilities) {
-                MmTelCapabilities.CAPABILITY_TYPE_SMS
-            } else {
-                0
-            }
+        val finalCapabilities = if (!frameworkImsEnabled) {
+            // disableIms: the ImsService reports every capability as unavailable.
+            0
+        } else {
+            configuredCapabilities or
+                if (sipRegistrationReadyForCapabilities) {
+                    MmTelCapabilities.CAPABILITY_TYPE_SMS
+                } else {
+                    0
+                }
+        }
         Rlog.i(
             TAG,
             "Final MMTEL capabilities=$finalCapabilities registrationTech=$registrationTech " +
@@ -232,6 +237,13 @@ class PhhMmTelFeature(
     private var frameworkSubId = initialSubId
     private var invalidSubscriptionGraceGeneration = 0
     private var featureInitialized = false
+
+    // SIP only runs while telephony has the MMTEL listener (onFeatureReady)
+    // and has enabled IMS for the subscription (enableImsForSubscription).
+    // Telephony disables IMS when the user turns VoLTE off.
+    private val sipHandlerLifecycleLock = Any()
+    @Volatile private var frameworkListenerReady = false
+    @Volatile private var frameworkImsEnabled = false
 
     val imsSms = PhhImsSms(slotId)
     lateinit var sipHandler: SipHandler
@@ -553,6 +565,11 @@ class PhhMmTelFeature(
             return
         }
 
+        if (!PhhImsMasterSwitch.isEnabled()) {
+            Rlog.d(TAG, "$slotId ignoring service subscription update: IMS is switched off")
+            return
+        }
+
         if (!SubscriptionManager.isValidSubscriptionId(subscriptionId)) {
             if (
                 this::sipHandler.isInitialized &&
@@ -595,8 +612,53 @@ class PhhMmTelFeature(
         super.initialize(context, slotId)
 
         featureInitialized = true
+        if (!PhhImsMasterSwitch.isEnabled()) {
+            Rlog.i(
+                TAG,
+                "$slotId ${PhhImsMasterSwitch.PROP_ENABLED} is off; MMTEL stays " +
+                    "unavailable and telephony keeps calls and SMS on CS",
+            )
+            featureState = STATE_UNAVAILABLE
+            return
+        }
         featureState = STATE_INITIALIZING
         bindReadyCheckTelephonyManager("initialize")
+    }
+
+    fun onFrameworkImsEnabledChanged(enabled: Boolean, subscriptionId: Int) {
+        Rlog.i(
+            TAG,
+            "$slotId framework ${if (enabled) "enabled" else "disabled"} IMS " +
+                "for subId=$subscriptionId",
+        )
+        frameworkImsEnabled = enabled
+        readyCheckHandler.post {
+            synchronized(sipHandlerLifecycleLock) {
+                if (enabled) {
+                    if (frameworkListenerReady) {
+                        startSipHandlerIfAllowed("framework enabled IMS")
+                    }
+                } else {
+                    stopSipHandlerForFrameworkDisable()
+                }
+            }
+            notifyEnabledMmTelCapabilitiesChanged(
+                "framework ${if (enabled) "enabled" else "disabled"} IMS",
+            )
+        }
+    }
+
+    private fun stopSipHandlerForFrameworkDisable() {
+        if (
+            this::sipHandler.isInitialized &&
+            SubscriptionManager.isValidSubscriptionId(sipHandlerSubId)
+        ) {
+            Rlog.w(TAG, "$slotId deregistering: framework disabled IMS for subId=$sipHandlerSubId")
+            // notifyFramework: report the deregistration to telephony.
+            sipHandler.shutdown("framework disabled IMS", notifyFramework = true)
+        }
+        sipHandlerSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        sipRegistrationReadyForCapabilities = false
     }
 
     override fun createCallProfile(callSessionType: Int, callType: Int): ImsCallProfile {
@@ -1029,6 +1091,22 @@ class PhhMmTelFeature(
 
     override fun onFeatureReady() {
         Rlog.d(TAG, "$slotId onFeatureReady")
+        frameworkListenerReady = true
+
+        synchronized(sipHandlerLifecycleLock) {
+            startSipHandlerIfAllowed("onFeatureReady")
+        }
+    }
+
+    private fun startSipHandlerIfAllowed(reason: String) {
+        if (!PhhImsMasterSwitch.isEnabled()) {
+            Rlog.w(TAG, "$slotId not starting SIP after $reason: IMS is switched off")
+            return
+        }
+        if (!frameworkImsEnabled) {
+            Rlog.i(TAG, "$slotId not starting SIP after $reason: IMS not enabled by the framework")
+            return
+        }
 
         val subId = resolveSubIdForSlot()
         if (!SubscriptionManager.isValidSubscriptionId(subId)) {
@@ -1447,6 +1525,7 @@ sipHandler.imsFailureCallback = {
     override fun onFeatureRemoved() {
         Rlog.d(TAG, "$slotId onFeatureRemoved")
 
+        frameworkListenerReady = false
         invalidSubscriptionGraceGeneration++
         readyCheckHandler.removeCallbacksAndMessages(null)
         unregisterReadyCheckCallback("feature removed")
@@ -1485,6 +1564,11 @@ sipHandler.imsFailureCallback = {
 
     override fun shouldProcessCall(numbers: Array<out String>): Int {
         Rlog.d(TAG, "Should process call count=${numbers.size}")
+
+        if (getSipHandlerOrNull() == null) {
+            Rlog.w(TAG, "No running SIP stack (switched off or IMS disabled); placing call over CS")
+            return 1 /* PROCESS_CALL_CSFB */
+        }
 
         val csfbNumber = numbers.firstOrNull { number ->
             this::sipHandler.isInitialized &&
