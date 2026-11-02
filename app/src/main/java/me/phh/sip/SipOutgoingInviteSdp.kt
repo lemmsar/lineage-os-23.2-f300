@@ -29,6 +29,7 @@ internal object SipOutgoingInviteSdp {
         amrWbMediaCodecAvailable: Boolean,
         singtelStockOutgoingCarrier: Boolean,
         preconditionEnabled: Boolean = true,
+        maxptimeMs: Int = SipCarrierPolicy.DEFAULT_SDP_MAXPTIME_MS,
     ): OutgoingInviteSdpOffer {
         val mediaOffer = buildMediaOffer(
             logTag = logTag,
@@ -41,6 +42,7 @@ internal object SipOutgoingInviteSdp {
             localHost = localHost,
             singtelStockOutgoingCarrier = singtelStockOutgoingCarrier,
             preconditionEnabled = preconditionEnabled,
+            maxptimeMs = maxptimeMs,
         )
         val singtelCompactSdp = buildSingTelCompactBody(
             rtpSocket = rtpSocket,
@@ -105,6 +107,7 @@ internal object SipOutgoingInviteSdp {
         localHost: String,
         singtelStockOutgoingCarrier: Boolean,
         preconditionEnabled: Boolean,
+        maxptimeMs: Int,
     ): ByteArray {
         val amrNbTrack = mediaOffer.amrNbTrack
         val amrWbTrack = mediaOffer.amrWbTrack
@@ -128,7 +131,7 @@ internal object SipOutgoingInviteSdp {
             "b=RS:0",
             "b=RR:0",
             "a=ptime:20",
-            "a=maxptime:240",
+            "a=maxptime:$maxptimeMs",
         )
         if (offerAmrWb) {
             sdpLines += listOf(
@@ -202,7 +205,7 @@ internal object SipOutgoingInviteSdp {
             "a=fmtp:${match.groupValues[1]} max-red=0; mode-change-capability=2; octet-align=0"
         } ?: wbRtpmap
 
-        return if (normalizedFmtp.equals("a=maxptime:240", ignoreCase = true)) {
+        return if (normalizedFmtp.startsWith("a=maxptime:", ignoreCase = true)) {
             "a=maxptime:40"
         } else {
             normalizedFmtp

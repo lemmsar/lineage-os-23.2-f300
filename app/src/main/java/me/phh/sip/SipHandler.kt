@@ -5456,6 +5456,7 @@ fun onWfcDisabled(reason: String) {
             preconditionEnabled = carrierSettings.preconditionEnabled(
                 imsRegistrationTech,
             ),
+            maxptimeMs = carrierSettings.sdpMaxptimeMs,
         )
     }
 
@@ -7609,6 +7610,7 @@ fun onWfcDisabled(reason: String) {
             mySip = mySip,
             myTel = myTel,
             holdDirection = holdDirection,
+            maxptimeMs = carrierSettings.sdpMaxptimeMs,
         )
 
     private fun pauseCurrentCallMediaForLocalHold(call: Call, reason: String) {

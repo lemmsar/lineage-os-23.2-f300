@@ -23,6 +23,11 @@ IMS stack. Verified exceptions can therefore select
 registered packet-service cell identity at call time and is inactive on IWLAN;
 it never stores a subscriber's TAC or cell ID in the carrier database.
 
+`sdp_maxptime_ms` (long, 20 to 1000) sets the `a=maxptime` of the audio offers
+PhhIms sends: the initial INVITE and the hold re-INVITE; the AMR-NB retry
+after an SDP rejection keeps the value of the offer it replaces. Without it
+the offers keep 240 ms. Answers still echo the remote offer.
+
 ## Public reference data
 
 Useful upstream inputs are:

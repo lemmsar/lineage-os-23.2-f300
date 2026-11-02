@@ -279,6 +279,7 @@ data class SipCarrierPolicy(
     val supportedGeolocationPhase: Int = 0,
     val audioCodecs: Set<String> = emptySet(),
     val evsEnabled: Boolean = false,
+    val sdpMaxptimeMs: Int = DEFAULT_SDP_MAXPTIME_MS,
     val emergencyDomain: String? = null,
     val emergencyCsfbStatusRules: Set<String> = emptySet(),
     val noSimEmergencyDomain: String? = null,
@@ -494,6 +495,9 @@ data class SipCarrierPolicy(
         val DEFAULT_SECURITY_CLIENT_ALGS = listOf("hmac-sha-1-96", "hmac-md5-96")
         val DEFAULT_SECURITY_CLIENT_EALGS = listOf("null", "aes-cbc")
 
+        // a=maxptime of the audio offers this stack sends.
+        const val DEFAULT_SDP_MAXPTIME_MS = 240
+
         private const val SINGTEL_HOME_REALM = "ims.mnc001.mcc525.3gppnetwork.org"
         private const val SINGTEL_STOCK_REALM = "ims.singtel.com"
         private const val SINGTEL_STOCK_SMSC = "+6596197777"
@@ -546,6 +550,7 @@ data class SipCarrierSettings(
         get() = policy.outgoingTargetDomainPolicy
     val minSeSeconds: Int get() = policy.minSeSeconds
     val sessionExpiresSeconds: Int get() = policy.sessionExpiresSeconds
+    val sdpMaxptimeMs: Int get() = policy.sdpMaxptimeMs
 
     fun useUdpControlSocket(): Boolean = policy.useUdpControlSocket()
 
@@ -584,6 +589,7 @@ data class SipCarrierSettings(
             "regExpires=${policy.registrationExpiresSeconds} " +
             "sessionExpires=${policy.sessionExpiresSeconds} minSe=${policy.minSeSeconds} " +
             "mss=${policy.mssSize} codecs=${policy.audioCodecs} evs=${policy.evsEnabled} " +
+            "maxptime=${policy.sdpMaxptimeMs} " +
             "csfb=${policy.inviteFailurePolicy.csfbStatusRules}"
     }
 

@@ -207,6 +207,10 @@ internal data class SipCarrierPolicyOverlay(
                 ?.toSet()
                 ?: base.audioCodecs,
             evsEnabled = booleans["evs_enabled"] ?: base.evsEnabled,
+            sdpMaxptimeMs = longs["sdp_maxptime_ms"]
+                ?.takeIf { it in 20L..1000L }
+                ?.toInt()
+                ?: base.sdpMaxptimeMs,
             fallbackEmergencyDialStrings = stringArrays["fallback_emergency_dial_strings"]
                 ?.toSet() ?: base.fallbackEmergencyDialStrings,
             publicNumberNormalizationPolicy = publicNumberPolicy,

@@ -11,6 +11,7 @@ internal object SipCallWaitingHoldSdp {
         mySip: String,
         myTel: String,
         holdDirection: String = "sendonly",
+        maxptimeMs: Int = SipCarrierPolicy.DEFAULT_SDP_MAXPTIME_MS,
     ): ByteArray {
         val ipType = if (localAddress is Inet6Address) "IP6" else "IP4"
         val sessionVersion = call.localSdpVersion.incrementAndGet().coerceAtLeast(3)
@@ -36,7 +37,7 @@ internal object SipCallWaitingHoldSdp {
             "b=RR:0",
             "a=${call.amrTrackDesc}",
             "a=ptime:20",
-            "a=maxptime:240",
+            "a=maxptime:$maxptimeMs",
             "a=${call.dtmfTrackDesc}",
             "a=$speechFmtp",
             "a=fmtp:${call.dtmfTrack} 0-15",

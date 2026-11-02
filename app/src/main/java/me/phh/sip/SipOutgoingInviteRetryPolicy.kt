@@ -156,7 +156,7 @@ internal object SipOutgoingInviteRetryPolicy {
             "b=RS:0",
             "b=RR:0",
             "a=ptime:20",
-            "a=maxptime:240",
+            line("a=maxptime:") ?: "a=maxptime:${SipCarrierPolicy.DEFAULT_SDP_MAXPTIME_MS}",
             "a=rtpmap:97 AMR/8000/1",
             "a=fmtp:97 mode-change-capability=2;octet-align=0;max-red=0",
             "a=rtpmap:100 telephone-event/8000",
