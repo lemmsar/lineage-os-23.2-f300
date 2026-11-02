@@ -3,9 +3,11 @@ package me.phh.sip
 
 import android.content.Context
 import android.net.InetAddresses
+import android.os.SystemClock
 import android.os.SystemProperties
 import android.telephony.Rlog
 import android.telephony.TelephonyManager
+import android.util.Base64
 import java.net.InetAddress
 import java.security.MessageDigest
 
@@ -29,7 +31,8 @@ internal enum class SipImsIdentitySource {
  * derived from the IMSI as in TS 23.003 13.3/13.4B: IMSI@ims.mncMNC.mccMCC.
  * 3gppnetwork.org, and the temporary public identity sip:<private identity>.
  *
- * Sources, in order: the ISIM records of telephony; the ISIM files read
+ * Sources, in order: the ISIM records of telephony (after waking the ISIM
+ * application if telephony left it DETECTED, see wakeIsim); the ISIM files read
  * directly (SipIsimCardReader), when telephony has not loaded them; the last
  * ISIM identity seen for this subscriber (device-protected app storage, keyed
  * by a hash of the IMSI); the IMSI. persist.sys.phhims.use_isim=false skips the
@@ -51,6 +54,11 @@ internal data class SipImsIdentity(
     companion object {
         const val PROP_USE_ISIM = "persist.sys.phhims.use_isim"
         private const val CACHE_NAME = "isim_identity"
+        private const val ISIM_WAKE_INTERVAL_MS = 5 * 60_000L
+        private const val ISIM_RECORDS_WAIT_MS = 15_000L
+        private const val ISIM_RECORDS_POLL_MS = 500L
+
+        @Volatile private var lastIsimWakeElapsedMs = 0L
 
         fun derivedFromImsi(imsi: String?, mcc: String, mnc: String): SipImsIdentity {
             val domain = "ims.mnc$mnc.mcc$mcc.3gppnetwork.org"
@@ -65,8 +73,9 @@ internal data class SipImsIdentity(
         }
 
         /*
-         * readCard: allow the logical channel read, a few dozen APDUs; only from a
-         * worker thread (connect), not from the main thread.
+         * readCard: allow the blocking steps (waking the ISIM and waiting up to 15 s for
+         * its records, the logical channel read); only from a worker thread (connect), not
+         * from the main thread.
          */
         fun resolve(
             tag: String,
@@ -96,6 +105,13 @@ internal data class SipImsIdentity(
                     "domain=${domain != null} impus=${impus.size})",
             )
 
+            if (readCard && wakeIsim(tag, telephonyManager)) {
+                waitForIsimRecords(tag, telephonyManager)?.let {
+                    saveToCache(tag, context, imsi, it)
+                    return it
+                }
+            }
+
             if (readCard) {
                 SipIsimCardReader.read(tag, telephonyManager)?.let { records ->
                     fromRecords(
@@ -117,6 +133,76 @@ internal data class SipImsIdentity(
             val telephonyPcscfs = decodePcscfs(tag, rawPcscfs)
             Rlog.i(tag, "No ISIM identity available; using IMSI-derived identities")
             return derived.copy(pcscfs = telephonyPcscfs)
+        }
+
+        /*
+         * Telephony loads the ISIM records only once the ISIM application is READY in the card
+         * status. The F300 qcril leaves the ISIM in DETECTED until something opens a session on
+         * it; an ISIM AUTHENTICATE does (the qcril opens a non-provisioning session for it), the
+         * application turns READY and telephony loads IsimUiccRecords. Send one, with an all-zero
+         * RAND/AUTN that the card rejects (MAC failure, its sequence number does not change), at
+         * most every five minutes. Returns whether one was sent now (then wait for the records).
+         */
+        private fun wakeIsim(tag: String, telephonyManager: TelephonyManager): Boolean {
+            val hasIsim = try {
+                telephonyManager.isApplicationOnUicc(TelephonyManager.APPTYPE_ISIM)
+            } catch (t: Throwable) {
+                Rlog.w(tag, "Could not check for an ISIM application", t)
+                false
+            }
+            if (!hasIsim) {
+                Rlog.i(tag, "No ISIM application on the UICC")
+                return false
+            }
+
+            val now = SystemClock.elapsedRealtime()
+            val last = lastIsimWakeElapsedMs
+            if (last != 0L && now - last < ISIM_WAKE_INTERVAL_MS) {
+                Rlog.i(tag, "ISIM wake-up sent ${(now - last) / 1000} s ago; not sending another")
+                return false
+            }
+            lastIsimWakeElapsedMs = now
+
+            val challenge = byteArrayOf(16) + ByteArray(16) + byteArrayOf(16) + ByteArray(16)
+            val result = try {
+                telephonyManager.getIccAuthentication(
+                    TelephonyManager.APPTYPE_ISIM,
+                    TelephonyManager.AUTHTYPE_EAP_AKA,
+                    Base64.encodeToString(challenge, Base64.NO_WRAP),
+                )
+            } catch (t: Throwable) {
+                Rlog.w(tag, "ISIM wake-up AUTHENTICATE failed", t)
+                null
+            }
+            Rlog.i(
+                tag,
+                "Sent an ISIM AUTHENTICATE to wake the ISIM application " +
+                    "(result=${if (result == null) "error, as expected" else "data"})",
+            )
+            return true
+        }
+
+        private fun waitForIsimRecords(tag: String, telephonyManager: TelephonyManager): SipImsIdentity? {
+            val deadline = SystemClock.elapsedRealtime() + ISIM_RECORDS_WAIT_MS
+            while (true) {
+                val impi = readIsim(tag, "IMPI") { telephonyManager.isimImpi }
+                val domain = readIsim(tag, "DOMAIN") { telephonyManager.isimDomain }
+                if (impi != null && domain != null) {
+                    val impus = readIsim(tag, "IMPU") { telephonyManager.isimImpu?.toList() }.orEmpty()
+                    val rawPcscfs = readIsim(tag, "PCSCF") { telephonyManager.isimPcscf?.toList() }
+                        .orEmpty()
+                    fromRecords(tag, impi, domain, impus, rawPcscfs, SipImsIdentitySource.ISIM)?.let {
+                        Rlog.i(tag, "ISIM records loaded by telephony after the wake-up")
+                        return it
+                    }
+                }
+                val remaining = deadline - SystemClock.elapsedRealtime()
+                if (remaining <= 0) {
+                    Rlog.w(tag, "ISIM records still not loaded ${ISIM_RECORDS_WAIT_MS / 1000} s after the wake-up")
+                    return null
+                }
+                SystemClock.sleep(minOf(ISIM_RECORDS_POLL_MS, remaining))
+            }
         }
 
         private fun fromRecords(
