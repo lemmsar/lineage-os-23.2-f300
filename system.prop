@@ -22,3 +22,7 @@ ro.hardware.egl=adreno
 
 # Camera: the LG camera HAL is HALv1; let camera2 apps use it through the LEGACY shim
 ro.camera.legacy_camera2_shim=true
+
+# BPF: the 3.4 kernel carries the eBPF backport; netd and the BPF loaders check the kernel
+# version (U+ needs 4.14, 25Q2 needs 5.4), so report 5.4.300 to them as hammerhead does.
+ro.bpf.kver_override=5.4.300
