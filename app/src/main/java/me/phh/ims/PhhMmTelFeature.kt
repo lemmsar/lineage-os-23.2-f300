@@ -357,6 +357,21 @@ class PhhMmTelFeature(
         }
     }
 
+    /*
+     * The audio of our calls is played and recorded by this app, so Telecom
+     * must put the audio HAL in MODE_IN_COMMUNICATION (VoIP), not MODE_IN_CALL,
+     * which routes to the modem voice path. Telephony applies this to the
+     * foreground call, else the background, else the ringing call.
+     */
+    private fun useAndroidCallAudioHandler(reason: String) {
+        try {
+            setCallAudioHandler(AUDIO_HANDLER_ANDROID)
+            Rlog.d(TAG, "$slotId call audio handled by Android (VoIP audio mode): $reason")
+        } catch (t: Throwable) {
+            Rlog.w(TAG, "$slotId setCallAudioHandler failed: $reason", t)
+        }
+    }
+
     private fun refreshMmTelCapabilities(reason: String) {
         syncSipHandlerVoiceCapability(reason)
         notifyEnabledMmTelCapabilitiesChanged(reason)
@@ -730,6 +745,7 @@ class PhhMmTelFeature(
 
             outgoingCallActive = true
             outgoingCallSipCallId = null
+            useAndroidCallAudioHandler("outgoing call start")
             sipHandler.call(callee)
         }
 
@@ -1242,6 +1258,7 @@ sipHandler.imsFailureCallback = {
                     } else {
                         Rlog.d(TAG, "Accepting incoming call")
                     }
+                    useAndroidCallAudioHandler("incoming call accept")
                     sipHandler.acceptCall(incomingCallId) { accepted ->
                         if (!accepted) {
                             readyCheckHandler.post { reportAcceptFailure() }
@@ -1368,6 +1385,7 @@ sipHandler.imsFailureCallback = {
             val frameworkCallListener = notifyIncomingCall(incomingSession, incomingSession.getCallId(), Bundle())
             if (frameworkCallListener != null) {
                 incomingSession.setListener(frameworkCallListener)
+                useAndroidCallAudioHandler("incoming call")
             } else {
                 Rlog.w(TAG, "Framework rejected incoming IMS call ${incomingSession.getCallId()}")
                 forgetIncomingCallListener(incomingCallId)
