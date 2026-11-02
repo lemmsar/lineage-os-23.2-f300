@@ -121,6 +121,11 @@ $(call soong_config_set,brcm_libbt,bdroid_buildcfg_include_dir,device/lge/f300/b
 PRODUCT_PACKAGES += \
     libshim_binder
 
+# ConfigStore: base_vendor.mk installs the HIDL configstore service, which Android 16
+# surfaceflinger no longer uses and which aborts because the manifest does not declare it
+PRODUCT_PACKAGES += \
+    disable_configstore
+
 # Vendor variants of the platform libraries the blobs link: Android 16 always isolates the vendor
 # linker namespace (libstdc++ for most blobs, libsqlite for the RIL, libnetutils for netmgrd,
 # libpower for the sensors HAL)
