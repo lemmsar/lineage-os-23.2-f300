@@ -22,6 +22,9 @@ ro.hardware.egl=adreno
 
 # Camera: the LG camera HAL is HALv1; let camera2 apps use it through the LEGACY shim
 ro.camera.legacy_camera2_shim=true
+# The HAL takes fixed preview fps ranges inside its listed (10000,30000): offer [15,15], [24,24]
+# and [30,30] to camera2 video apps
+ro.camera.legacy.fixed_fps_ranges=true
 
 # BPF: the 3.4 kernel carries the eBPF backport; netd and the BPF loaders check the kernel
 # version (U+ needs 4.14, 25Q2 needs 5.4), so report 5.4.300 to them as hammerhead does.
