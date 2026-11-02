@@ -4238,7 +4238,9 @@ fun onWfcDisabled(reason: String) {
         val remoteContact: String,
         val incomingResponseWriter: OutputStream? = null,
         val localCseq: AtomicInteger = AtomicInteger(2),
-        val localSdpVersion: AtomicInteger = AtomicInteger(2), val outgoingRtpReceived: AtomicBoolean = AtomicBoolean(false), val outgoingConnectedNotified: AtomicBoolean = AtomicBoolean(false), )
+        val localSdpVersion: AtomicInteger = AtomicInteger(2), val outgoingRtpReceived: AtomicBoolean = AtomicBoolean(false), val outgoingConnectedNotified: AtomicBoolean = AtomicBoolean(false),
+        val amrFraming: SipAmrRtpFraming = SipAmrRtpFraming(),
+    )
 
     private data class PendingWaitingInvite(
         val callId: String,
@@ -6880,13 +6882,20 @@ fun onWfcDisabled(reason: String) {
             }
         }
 
-        // Check RTP payload type and convert AMR-NB bandwidth-efficient RTP
-        // payloads into generic AMR storage frames for MediaCodec.  The old code
-        // only decoded FT=7, which made calls silent whenever the network switched
-        // to a lower AMR mode such as FT=2.
+        // Check RTP payload type and convert RFC 4867 AMR/AMR-WB RTP payloads
+        // (bandwidth-efficient or octet-aligned, one or more frames) into
+        // generic AMR storage frames for MediaCodec.  The old code only decoded
+        // FT=7, which made calls silent whenever the network switched to a
+        // lower AMR mode such as FT=2.
         val pt = SipRtpPacketParser.payloadType(dgramBuf)
-        val amrFrame = SipAmrRtpPayload.storageFrameFromBandwidthEfficientRtp(audioCodec, dgramBuf, dgram.length)
-        val ftForLog = amrFrame?.ft ?: 15
+        val amrFrames = receiveCall.amrFraming.storageFramesFromRtp(
+            logTag = TAG,
+            audioCodec = audioCodec,
+            packet = dgramBuf,
+            packetLength = dgram.length,
+        )
+        val storageFrames = amrFrames?.storageFrames.orEmpty()
+        val ftForLog = storageFrames.firstOrNull()?.ft ?: 15
 
         SipRtpPacketLogger.logReceivedPacket(
             logTag = TAG,
@@ -6894,12 +6903,14 @@ fun onWfcDisabled(reason: String) {
             packet = dgram,
             payloadType = pt,
             frameType = ftForLog,
-            codecFrameSize = amrFrame?.codecFrame?.size ?: 0,
+            codecFrameSize = storageFrames.sumOf { it.codecFrame.size },
+            frameCount = storageFrames.size,
+            octetAligned = amrFrames?.octetAligned,
         )
 
-        if (amrFrame == null) return
-
-        decoderWorker.offer(amrFrame.codecFrame)
+        for (storageFrame in storageFrames) {
+            decoderWorker.offer(storageFrame.codecFrame)
+        }
     }
 
 

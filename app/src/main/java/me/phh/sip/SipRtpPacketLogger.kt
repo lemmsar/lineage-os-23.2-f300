@@ -15,6 +15,8 @@ object SipRtpPacketLogger {
         payloadType: Int,
         frameType: Int,
         codecFrameSize: Int,
+        frameCount: Int = 1,
+        octetAligned: Boolean? = null,
     ) {
         if (!shouldLogReceivedPacket(receivedCount)) return
 
@@ -23,6 +25,8 @@ object SipRtpPacketLogger {
             "Received RTP packet #$receivedCount: " +
                 "from=${packet.address}:${packet.port} " +
                 "length=${packet.length} pt=$payloadType ft=$frameType " +
+                "frames=$frameCount " +
+                "format=${octetAligned?.let { if (it) "oa" else "be" } ?: "none"} " +
                 "codecBytes=$codecFrameSize"
         )
     }
