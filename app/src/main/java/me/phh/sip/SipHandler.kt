@@ -1329,7 +1329,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
                 imsFailureCallback = null
             }
 
-            reconnectController.invalidatePendingReconnects("SipHandler shutdown: $reason")
+            reconnectController.shutdown("SipHandler shutdown: $reason")
             pendingImsReconnectAfterActiveCallReason = null
             imsNetworkRequestRestarter.invalidate("SipHandler shutdown: $reason")
             dropImsConnection("SipHandler shutdown: $reason")

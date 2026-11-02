@@ -25,13 +25,22 @@ internal class ImsReconnectController(
 
     private val reconnecting = AtomicBoolean(false)
     private val reconnectRetryScheduled = AtomicBoolean(false)
+    // The latest scheduled retry; a successful registration moves it on.
+    private val retryToken = AtomicInteger(0)
     private val failureCount = AtomicInteger(0)
     private val generation = AtomicInteger(0)
     private val pendingLock = Object()
     private var pendingRequest: PendingReconnectRequest? = null
 
+    @Volatile
+    private var stopped = false
+
     fun markConnected() {
         failureCount.set(0)
+        // A retry scheduled by an earlier failed attempt must not tear this
+        // registration down when its timer fires; a later failure schedules anew.
+        retryToken.incrementAndGet()
+        reconnectRetryScheduled.set(false)
     }
 
     fun invalidatePendingReconnects(reason: String) {
@@ -39,9 +48,23 @@ internal class ImsReconnectController(
         Rlog.d(tag, "Invalidated pending IMS reconnects: $reason generation=$newGeneration")
     }
 
+    /**
+     * The owner is gone for good (IMS disabled, subscription retired). Drop the
+     * pending reconnects and retries and refuse new ones: a failure still in
+     * flight must not bring this registration back next to its successor's.
+     */
+    fun shutdown(reason: String) {
+        stopped = true
+        invalidatePendingReconnects(reason)
+    }
+
     fun isReconnecting(): Boolean = reconnecting.get()
 
     fun scheduleReconnectRetry(reason: String, delayMs: Long) {
+        if (stopped) {
+            Rlog.w(tag, "Not scheduling IMS reconnect retry after shutdown: $reason")
+            return
+        }
         val retryNetwork = currentNetwork()
         if (retryNetwork == null) {
             Rlog.w(tag, "Cannot schedule IMS reconnect retry without a Network: $reason")
@@ -53,21 +76,27 @@ internal class ImsReconnectController(
             Rlog.w(tag, "IMS reconnect retry already scheduled, ignore: $reason")
             return
         }
+        val token = retryToken.incrementAndGet()
 
         thread {
             try {
                 Rlog.w(tag, "IMS reconnect retry in ${delayMs}ms: $reason")
                 Thread.sleep(delayMs)
 
+                if (retryToken.get() != token) {
+                    Rlog.w(tag, "Dropping IMS reconnect retry, registered since: $reason")
+                    return@thread
+                }
+
                 // Clear before reconnectIms(), so a failed retry may schedule the next
                 // backoff attempt.
                 reconnectRetryScheduled.set(false)
 
                 val activeNetwork = currentNetwork()
-                if (retryGeneration != generation.get() || activeNetwork != retryNetwork) {
+                if (stopped || retryGeneration != generation.get() || activeNetwork != retryNetwork) {
                     Rlog.w(
                         tag,
-                        "Skipping stale IMS reconnect retry: $reason " +
+                        "Skipping stale IMS reconnect retry: $reason stopped=$stopped " +
                             "retryGeneration=$retryGeneration currentGeneration=${generation.get()} " +
                             "retryNetwork=$retryNetwork currentNetwork=$activeNetwork",
                     )
@@ -78,7 +107,10 @@ internal class ImsReconnectController(
             } catch (t: Throwable) {
                 Rlog.e(tag, "IMS reconnect retry failed to start: $reason", t)
             } finally {
-                reconnectRetryScheduled.set(false)
+                // Leave the flag of a newer retry alone.
+                if (retryToken.get() == token) {
+                    reconnectRetryScheduled.set(false)
+                }
             }
         }
     }
@@ -101,6 +133,10 @@ internal class ImsReconnectController(
     }
 
     fun reconnectIms(reason: String, newNetwork: Network? = null, delayMs: Long = 1000L) {
+        if (stopped) {
+            Rlog.w(tag, "Ignoring IMS reconnect after shutdown: $reason")
+            return
+        }
         val request = PendingReconnectRequest(
             reason = reason,
             newNetwork = newNetwork,
