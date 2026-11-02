@@ -82,22 +82,39 @@ internal object ImsNetworkState {
         }
     }
 
-    private fun readFallbackPcscf(ipVersionPolicy: SipIpVersionPolicy): InetAddress? {
+    /*
+     * Resolve on the IMS network when it is known: P-CSCF and IMS core names
+     * are often only in the DNS of the IMS APN, not of the default network.
+     */
+    private fun lookup(network: Network?, host: String): Array<InetAddress> =
+        network?.getAllByName(host) ?: InetAddress.getAllByName(host)
+
+    private fun readFallbackPcscf(
+        ipVersionPolicy: SipIpVersionPolicy,
+        network: Network?,
+    ): InetAddress? {
         return SystemProperties.get(PROP_PCSCF_FALLBACK, "")
             .trim()
             .takeIf { it.isNotEmpty() }
             ?.let { hostOrIp ->
                 try {
-                    InetAddress.getAllByName(hostOrIp).firstOrNull(ipVersionPolicy::accepts)
+                    lookup(network, hostOrIp).firstOrNull(ipVersionPolicy::accepts)
                 } catch (_: Throwable) {
                     null
                 }
             }
     }
 
+    /*
+     * P-CSCF candidates, in order: the network (PCO, link properties), the
+     * ISIM EF_PCSCF entries already resolved by the caller, the manual
+     * persist.ims.pcscf_fallback.
+     */
     fun getPcscfServers(
         lp: LinkProperties,
         ipVersionPolicy: SipIpVersionPolicy = SipIpVersionPolicy.ANY,
+        simPcscfs: List<InetAddress> = emptyList(),
+        network: Network? = null,
     ): List<InetAddress> {
         val addresses = (lp.javaClass.getMethod("getPcscfServers").invoke(lp) as List<*>)
             .filterIsInstance<InetAddress>()
@@ -110,7 +127,12 @@ internal object ImsNetworkState {
             return netPcscfs
         }
 
-        val manualFallback = readFallbackPcscf(ipVersionPolicy)
+        val simMatching = simPcscfs.filter(ipVersionPolicy::accepts).ifEmpty { simPcscfs }
+        if (simMatching.isNotEmpty()) {
+            return simMatching
+        }
+
+        val manualFallback = readFallbackPcscf(ipVersionPolicy, network)
         return if (manualFallback != null) {
             listOf(manualFallback)
         } else {
@@ -145,18 +167,20 @@ internal object ImsNetworkState {
         mcc: String,
         preferredPcscf: InetAddress? = null,
         ipVersionPolicy: SipIpVersionPolicy = SipIpVersionPolicy.ANY,
+        network: Network? = null,
+        simPcscfs: List<InetAddress> = emptyList(),
     ): ImsNetworkEndpointResolution {
-        val pcscfs = getPcscfServers(lp, ipVersionPolicy)
+        val pcscfs = getPcscfServers(lp, ipVersionPolicy, simPcscfs, network)
         val pcscf = preferredPcscf ?: if (pcscfs.isNotEmpty()) {
             pcscfs[0]
         } else {
             val dnsFallback = try {
-                InetAddress.getAllByName("ims.mnc${mnc}.mcc${mcc}.pub.3gppnetwork.org")
+                lookup(network, "ims.mnc${mnc}.mcc${mcc}.pub.3gppnetwork.org")
                     .firstOrNull(ipVersionPolicy::accepts)
             } catch (t: Throwable) {
                 null
             } ?: try {
-                InetAddress.getAllByName("ims.mnc${mnc}.mcc${mcc}.3gppnetwork.org")
+                lookup(network, "ims.mnc${mnc}.mcc${mcc}.3gppnetwork.org")
                     .firstOrNull(ipVersionPolicy::accepts)
             } catch (t: Throwable) {
                 null

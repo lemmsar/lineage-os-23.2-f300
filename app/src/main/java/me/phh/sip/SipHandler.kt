@@ -145,9 +145,15 @@ class SipHandler(
     val isControlSocketUdp = carrierSettings.useUdpControlSocket()
     val requireNonsessAka = carrierSettings.requireNonsessAka
 
-    //private val realm = "ims.mnc$mnc.mcc$mcc.3gppnetwork.org"
-    private val realm = "ims.mnc$mnc.mcc$mcc.3gppnetwork.org"
-    private val user = "$imsi@$realm"
+    // Home domain, private and public identity: from the ISIM when its records
+    // are readable, else derived from the IMSI. Resolved again before every
+    // connect, as the ISIM records can be loaded later than the USIM ones.
+    @Volatile private var imsIdentity = SipImsIdentity.resolve(TAG, subTelephonyManager, imsi, mcc, mnc)
+    @Volatile private var realm = imsIdentity.homeDomain
+    @Volatile private var user = imsIdentity.privateIdentity
+    @Volatile private var registerPublicIdentity = imsIdentity.publicIdentity
+    // ISIM P-CSCF entries resolved on the current IMS network.
+    @Volatile private var simPcscfAddrs: List<InetAddress> = emptyList()
     private var registerTargetRealm = realm
     private var akaDigest = ""
     private var registerSecurityClientOverride: String? = null
@@ -242,8 +248,8 @@ class SipHandler(
     }
     private var registerHeaders =
         """
-        From: <sip:$user>
-        To: <sip:$user>
+        From: <$registerPublicIdentity>
+        To: <$registerPublicIdentity>
         """.toSipHeadersMap() + generateCallId()
     private var commonHeaders = "".toSipHeadersMap()
     private var contact = ""
@@ -978,8 +984,8 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         val registerFromTag = registerCallId["call-id"]!!.first().take(12)
         registerHeaders =
             """
-        From: <sip:$user>;tag=$registerFromTag
-        To: <sip:$user>
+        From: <$registerPublicIdentity>;tag=$registerFromTag
+        To: <$registerPublicIdentity>
         """.toSipHeadersMap() + registerCallId
         commonHeaders = "".toSipHeadersMap()
         registerTargetRealm = realm
@@ -991,8 +997,38 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         imsReady = false
     }
 
+    private fun refreshImsIdentity() {
+        val identity = SipImsIdentity.resolve(TAG, subTelephonyManager, imsi, mcc, mnc)
+        Rlog.i(TAG, "IMS identity ${identity.logSummary()}")
+        imsIdentity = identity
+        realm = identity.homeDomain
+        user = identity.privateIdentity
+        registerPublicIdentity = identity.publicIdentity
+    }
+
+    private fun resolveSimPcscfs(imsNetwork: Network): List<InetAddress> {
+        val names = imsIdentity.pcscfs
+        if (names.isEmpty()) return emptyList()
+
+        val addresses = names.flatMap { name ->
+            try {
+                imsNetwork.getAllByName(name).toList()
+            } catch (t: Throwable) {
+                Rlog.w(TAG, "Could not resolve ISIM P-CSCF $name on IMS network $imsNetwork", t)
+                emptyList()
+            }
+        }.distinct()
+        Rlog.i(TAG, "ISIM P-CSCFs $names resolved on $imsNetwork: $addresses")
+        return addresses
+    }
+
     private fun getPcscfServers(lp: LinkProperties): List<InetAddress> =
-        ImsNetworkState.getPcscfServers(lp, carrierSettings.ipVersionPolicy)
+        ImsNetworkState.getPcscfServers(
+            lp = lp,
+            ipVersionPolicy = carrierSettings.ipVersionPolicy,
+            simPcscfs = simPcscfAddrs,
+            network = if (this::network.isInitialized) network else null,
+        )
 
     private fun getImsLocalAddress(lp: LinkProperties): InetAddress? =
         ImsNetworkState.getImsLocalAddress(lp, carrierSettings.ipVersionPolicy)
@@ -2070,6 +2106,7 @@ fun onWfcDisabled(reason: String) {
 
     private fun prepareImsEndpointForConnect(): Boolean {
         abandonnedBecauseOfNoPcscf = false
+        refreshImsIdentity()
         resetRegistrationStateForConnect()
         SipUserAgent.refresh(TAG, ctxt, subId, subTelephonyManager)
         Rlog.d(TAG, "Trying to connect to SIP server ${imsDualSimDebugContext()}")
@@ -2085,6 +2122,7 @@ fun onWfcDisabled(reason: String) {
         Rlog.d(TAG, "IMS registration tech ${registrationTechName(imsRegistrationTech)} interface=${lp.interfaceName} caps=${connectivityManager.getNetworkCapabilities(network)}")
         warnIfCurrentCellularImsEndpointDoesNotMatchWfcPolicy(lp)
         imsRegisteringCallback?.invoke(imsRegistrationTech)
+        simPcscfAddrs = resolveSimPcscfs(network)
         val preferredPcscf = selectPcscfForRegistration(lp, "connect")
         when (val endpoint = ImsNetworkState.resolveEndpoint(
             tag = TAG,
@@ -2093,6 +2131,8 @@ fun onWfcDisabled(reason: String) {
             mcc = mcc,
             preferredPcscf = preferredPcscf,
             ipVersionPolicy = carrierSettings.ipVersionPolicy,
+            network = network,
+            simPcscfs = simPcscfAddrs,
         )) {
             is ImsNetworkEndpointResolution.Success -> {
                 localAddr = endpoint.localAddr
