@@ -632,11 +632,12 @@ data class SipCarrierSettings(
     fun useSingTelStockPolicy(realm: String, registerTargetRealm: String = realm): Boolean =
         policy.useSingTelStockPolicy(realm, registerTargetRealm)
 
+    // persist.sys.phhims.sec_client_algs/_ealgs (SipIpsecDebug) replace the policy offer.
     fun registerSecurityClientAlgs(realm: String, registerTargetRealm: String = realm): List<String> =
-        policy.registerSecurityClientAlgs(realm, registerTargetRealm)
+        SipIpsecDebug.algsOverride() ?: policy.registerSecurityClientAlgs(realm, registerTargetRealm)
 
     fun registerSecurityClientEalgs(realm: String, registerTargetRealm: String = realm): List<String> =
-        policy.registerSecurityClientEalgs(realm, registerTargetRealm)
+        SipIpsecDebug.ealgsOverride() ?: policy.registerSecurityClientEalgs(realm, registerTargetRealm)
 
     fun singtelPublicSipUri(number: String): String =
         policy.singtelPublicSipUri(number)

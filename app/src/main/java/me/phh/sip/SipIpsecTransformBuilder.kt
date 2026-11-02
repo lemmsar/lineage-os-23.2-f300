@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.IpSecAlgorithm
 import android.net.IpSecManager
 import android.net.IpSecTransform
+import android.telephony.Rlog
 import java.net.InetAddress
 
 data class SipIpsecTransforms(
@@ -14,7 +15,12 @@ data class SipIpsecTransforms(
 )
 
 object SipIpsecTransformBuilder {
+    /*
+     * Keys as in TS 33.203 Annex I: HMAC-SHA-1-96 uses IK || 32 zero bits, HMAC-MD5-96 uses
+     * IK, AES-CBC uses CK (128 bits).
+     */
     fun build(
+        tag: String,
         ctxt: Context,
         pcscfAddr: InetAddress,
         localAddr: InetAddress,
@@ -32,6 +38,18 @@ object SipIpsecTransformBuilder {
             } else {
                 IpSecAlgorithm.AUTH_HMAC_MD5 to integrityKey
             }
+
+        if (SipIpsecDebug.enabled()) {
+            Rlog.i(
+                tag,
+                "IPsec keys: alg=${securityServerParams["alg"]} ($authenticationAlgorithm) " +
+                    "IK_ESP ${SipIpsecDebug.keyHint(hmacKey)}; ealg=$encryptionAlgorithm CK_ESP " +
+                    SipIpsecDebug.keyHint(if (encryptionAlgorithm == "aes-cbc") cipherKey else null),
+            )
+        }
+        if (encryptionAlgorithm != "aes-cbc" && encryptionAlgorithm != "null") {
+            Rlog.w(tag, "IPsec: unsupported ealg=$encryptionAlgorithm, using no encryption")
+        }
 
         val builder = IpSecTransform.Builder(ctxt)
             .setAuthentication(IpSecAlgorithm(authenticationAlgorithm, hmacKey, 96))

@@ -2383,7 +2383,25 @@ fun onWfcDisabled(reason: String) {
                 serverSpiS = serverSpiS)
             ipsecResourcesClosed = false
 
+            if (SipIpsecDebug.enabled()) {
+                val clientPort = socket.gLocalPort()
+                val serverPort = serverSocket.localPort
+                val local = localAddr.hostAddress
+                val pcscf = pcscfAddr.hostAddress
+                Rlog.i(
+                    TAG,
+                    "IPsec SAs: out $local:$clientPort -> $pcscf:$portS spi=${spiS.toUInt()}; " +
+                        "in $pcscf:$portS -> $local:$clientPort spi=${clientSpiC.spi.toUInt()}; " +
+                        "in $pcscf:${securityServerParams["port-c"]} -> $local:$serverPort " +
+                        "spi=${clientSpiS.spi.toUInt()}; " +
+                        "out $local:$serverPort -> $pcscf:${securityServerParams["port-c"]} " +
+                        "spi=${spiC.toUInt()}; AKA RES ${akaResult.res.size} bytes " +
+                        "CK ${SipIpsecDebug.keyHint(akaResult.ck)} IK ${SipIpsecDebug.keyHint(akaResult.ik)}",
+                )
+            }
+
             val ipsecTransforms = SipIpsecTransformBuilder.build(
+                tag = TAG,
                 ctxt = ctxt,
                 pcscfAddr = pcscfAddr,
                 localAddr = localAddr,
@@ -3310,6 +3328,15 @@ fun onWfcDisabled(reason: String) {
         // XXX timeout/retry? notification on fail? receive on thread?
 
         val writer = _writer ?: mainSipWriterForOutbound("REGISTER")
+        if (SipIpsecDebug.algsOverride() != null || SipIpsecDebug.ealgsOverride() != null) {
+            Rlog.w(
+                TAG,
+                "Security-Client offer overridden by ${SipIpsecDebug.PROP_ALGS}/" +
+                    "${SipIpsecDebug.PROP_EALGS}: algs=" +
+                    "${carrierSettings.registerSecurityClientAlgs(realm, registerTargetRealm)} ealgs=" +
+                    "${carrierSettings.registerSecurityClientEalgs(realm, registerTargetRealm)}",
+            )
+        }
 
         val msg = SipRegisterRequestBuilder.build(
             realm = registerTargetRealm,
