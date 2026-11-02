@@ -2161,6 +2161,16 @@ fun onWfcDisabled(reason: String) {
                 return false
             }
         }
+        if (carrierSettings.policy.requireIsimIdentity && !imsIdentity.fromIsim) {
+            // The carrier rejects the IMSI-derived identity (SK Telecom: 403 on the first
+            // REGISTER); wait for the ISIM instead of sending a REGISTER that will fail.
+            failConnectAndRetry(
+                "No ISIM identity (telephony, card read and cache all failed) and the carrier " +
+                    "does not accept the IMSI-derived one",
+                blockCurrentPcscf = false,
+            )
+            return false
+        }
         when (endpoint) {
             is ImsNetworkEndpointResolution.Success -> {
                 localAddr = endpoint.localAddr
@@ -2595,9 +2605,12 @@ fun onWfcDisabled(reason: String) {
             val reason = "REGISTER $status requested permanent stop"
             Rlog.w(
                 TAG,
-                "$reason for the current IMS session",
+                "$reason for the current IMS session: no retry timer; the next attempt comes " +
+                    "with a new IMS bearer or the periodic REGISTER alarm",
             )
             dropImsConnection(reason)
+            // Undo the registering state reported when the connect started.
+            imsFailureCallback?.invoke()
             return
         }
 

@@ -207,6 +207,8 @@ internal data class SipCarrierPolicyOverlay(
                 ?.toSet()
                 ?: base.audioCodecs,
             evsEnabled = booleans["evs_enabled"] ?: base.evsEnabled,
+            requireIsimIdentity = booleans["require_isim_identity"]
+                ?: base.requireIsimIdentity,
             sdpMaxptimeMs = longs["sdp_maxptime_ms"]
                 ?.takeIf { it in 20L..1000L }
                 ?.toInt()

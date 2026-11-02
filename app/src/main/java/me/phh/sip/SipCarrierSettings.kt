@@ -280,6 +280,7 @@ data class SipCarrierPolicy(
     val audioCodecs: Set<String> = emptySet(),
     val evsEnabled: Boolean = false,
     val sdpMaxptimeMs: Int = DEFAULT_SDP_MAXPTIME_MS,
+    val requireIsimIdentity: Boolean = false,
     val emergencyDomain: String? = null,
     val emergencyCsfbStatusRules: Set<String> = emptySet(),
     val noSimEmergencyDomain: String? = null,
@@ -589,7 +590,8 @@ data class SipCarrierSettings(
             "regExpires=${policy.registrationExpiresSeconds} " +
             "sessionExpires=${policy.sessionExpiresSeconds} minSe=${policy.minSeSeconds} " +
             "mss=${policy.mssSize} codecs=${policy.audioCodecs} evs=${policy.evsEnabled} " +
-            "maxptime=${policy.sdpMaxptimeMs} " +
+            "maxptime=${policy.sdpMaxptimeMs} requireIsim=${policy.requireIsimIdentity} " +
+            "on403=${policy.registrationRecoveryPolicy.forbiddenPcscfPolicy} " +
             "csfb=${policy.inviteFailurePolicy.csfbStatusRules}"
     }
 
