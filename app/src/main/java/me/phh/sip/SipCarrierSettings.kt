@@ -530,7 +530,8 @@ data class SipCarrierSettings(
     val mccMnc: String get() = policy.mccMnc
     val isControlSocketUdp: Boolean get() = policy.isControlSocketUdp
     val transportPolicy: SipTransportPolicy get() = policy.transportPolicy
-    val ipVersionPolicy: SipIpVersionPolicy get() = policy.ipVersionPolicy
+    val ipVersionPolicy: SipIpVersionPolicy
+        get() = SipRegisterSwitches.ipVersionOverride() ?: policy.ipVersionPolicy
     val ipsecSupported: Boolean get() = policy.ipsecSupported
     val registrationExpiresSeconds: Int get() = policy.registrationExpiresSeconds
     val mssSize: Int get() = policy.mssSize

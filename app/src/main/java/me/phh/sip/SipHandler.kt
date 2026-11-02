@@ -142,7 +142,10 @@ class SipHandler(
     }
 
 
-    val isControlSocketUdp = carrierSettings.useUdpControlSocket()
+    val isControlSocketUdp: Boolean
+        get() = SipRegisterSwitches.udpOverride() ?: carrierSettings.useUdpControlSocket()
+    // persist.sys.phhims.initial_from_port_c: the initial REGISTER socket is the port-c socket.
+    private var initialRegisterFromPortC = false
     val requireNonsessAka = carrierSettings.requireNonsessAka
 
     // Home domain, private and public identity: from the ISIM when its records
@@ -2220,12 +2223,19 @@ fun onWfcDisabled(reason: String) {
                 "database=${carrierSettings.transportPolicy} " +
                 "ipsec=${carrierSettings.ipsecSupported} mss=${carrierSettings.mssSize}",
         )
+        Rlog.i(TAG, "Registration switches: ${SipRegisterSwitches.summary()}")
         plainSocket = if (isControlSocketUdp)
             SipConnectionUdp(network, pcscfAddr, localAddr)
         else
             SipConnectionTcp(network, pcscfAddr, localAddr)
         connectSipSocketWithWatchdog(plainSocket, 5060, "plain initial")
-        socket = if (plainSocket is SipConnectionTcp)
+        initialRegisterFromPortC =
+            plainSocket is SipConnectionUdp && SipRegisterSwitches.initialFromPortC()
+        socket = if (initialRegisterFromPortC) {
+            // The initial REGISTER goes out from port-c itself; the protected socket is bound
+            // to the same port once this one is closed (after the 401).
+            plainSocket
+        } else if (plainSocket is SipConnectionTcp)
                 SipConnectionTcp(network, pcscfAddr, plainSocket.gLocalAddr())
             else
                 SipConnectionUdp(network, pcscfAddr, plainSocket.gLocalAddr())
@@ -2744,6 +2754,15 @@ fun onWfcDisabled(reason: String) {
         val akaResult = akaChallengeResult.akaResult
 
         plainSocket.close()
+        if (initialRegisterFromPortC) {
+            socket = SipConnectionUdp(
+                network,
+                pcscfAddr,
+                plainSocket.gLocalAddr(),
+                plainSocket.gLocalPort(),
+            )
+            Rlog.i(TAG, "Protected UDP socket bound to port-c ${socket.gLocalPort()} of the initial REGISTER")
+        }
 
         val registerRealmDecision = applyRegisterRealmDecision(registerChallenge.realm)
         val registerDigestUriRealm = registerRealmDecision.targetRealm

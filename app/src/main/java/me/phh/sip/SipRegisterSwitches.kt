@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-2.0
+package me.phh.sip
+
+import android.os.SystemProperties
+
+/**
+ * Registration bring-up switches, persist.sys.phhims.*, read at every connect (and the Via
+ * ones at every REGISTER), for trying variants of the sec-agree flow without a rebuild:
+ *
+ * transport           tcp or udp: SIP control transport, for the initial and the protected
+ *                     REGISTER (port-c to port-s), instead of the carrier policy
+ * initial_from_port_c 1: send the initial unprotected REGISTER from the protected client port
+ *                     (port-c of the Security-Client) instead of a separate port (UDP only)
+ * via_rport           0: no "rport" parameter in Via
+ * via_port            c: put the protected client port (the source port) in the Via sent-by
+ *                     instead of the protected server port
+ * ip_version          ipv4, ipv6 or any: preferred address family of the P-CSCF and local
+ *                     address, instead of the carrier policy
+ */
+internal object SipRegisterSwitches {
+    const val PROP_TRANSPORT = "persist.sys.phhims.transport"
+    const val PROP_INITIAL_FROM_PORT_C = "persist.sys.phhims.initial_from_port_c"
+    const val PROP_VIA_RPORT = "persist.sys.phhims.via_rport"
+    const val PROP_VIA_PORT = "persist.sys.phhims.via_port"
+    const val PROP_IP_VERSION = "persist.sys.phhims.ip_version"
+
+    // null: no override.
+    fun udpOverride(): Boolean? =
+        when (SystemProperties.get(PROP_TRANSPORT, "").trim().lowercase()) {
+            "udp" -> true
+            "tcp" -> false
+            else -> null
+        }
+
+    fun initialFromPortC(): Boolean = SystemProperties.getBoolean(PROP_INITIAL_FROM_PORT_C, false)
+
+    fun viaRport(): Boolean = SystemProperties.getBoolean(PROP_VIA_RPORT, true)
+
+    fun viaClientPort(): Boolean =
+        SystemProperties.get(PROP_VIA_PORT, "").trim().equals("c", ignoreCase = true)
+
+    fun ipVersionOverride(): SipIpVersionPolicy? =
+        when (SystemProperties.get(PROP_IP_VERSION, "").trim().lowercase()) {
+            "ipv4" -> SipIpVersionPolicy.IPV4
+            "ipv6" -> SipIpVersionPolicy.IPV6
+            "any" -> SipIpVersionPolicy.ANY
+            else -> null
+        }
+
+    fun summary(): String =
+        "transport=${SystemProperties.get(PROP_TRANSPORT, "")} " +
+            "initial_from_port_c=${initialFromPortC()} via_rport=${viaRport()} " +
+            "via_port=${if (viaClientPort()) "c" else "s"} " +
+            "ip_version=${SystemProperties.get(PROP_IP_VERSION, "")}"
+}

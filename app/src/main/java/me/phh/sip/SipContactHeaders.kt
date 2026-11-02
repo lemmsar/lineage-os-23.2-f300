@@ -60,8 +60,9 @@ object SipContactHeaders {
 
     fun viaHeaders(socket: SipConnection, localEndpoint: String): SipHeadersMap {
         val transport = if (socket is SipConnectionTcp) "TCP" else "UDP"
+        val rport = if (SipRegisterSwitches.viaRport()) ";rport" else ""
         return """
-            Via: SIP/2.0/$transport $localEndpoint;rport
+            Via: SIP/2.0/$transport $localEndpoint$rport
             """.toSipHeadersMap()
     }
 }
