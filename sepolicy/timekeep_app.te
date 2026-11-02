@@ -28,3 +28,6 @@ allow timekeep_app sysfs_rtc:{ file lnk_file } r_file_perms;
 
 # Set the persist.vendor.timeadjust property
 set_prop(timekeep_app, vendor_timekeep_prop)
+
+# ART tries to write the profile cache in the app data directory; TimeKeep does not need it
+dontaudit timekeep_app app_data_file:dir write;
