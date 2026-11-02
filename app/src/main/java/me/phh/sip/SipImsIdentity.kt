@@ -96,8 +96,7 @@ internal data class SipImsIdentity(
             val impus = readIsim(tag, "IMPU") { telephonyManager.isimImpu?.toList() }.orEmpty()
             val rawPcscfs = readIsim(tag, "PCSCF") { telephonyManager.isimPcscf?.toList() }.orEmpty()
             fromRecords(tag, impi, domain, impus, rawPcscfs, SipImsIdentitySource.ISIM)?.let {
-                saveToCache(tag, context, imsi, it)
-                return it
+                return withCachedPcscfs(tag, context, imsi, it).also { saveToCache(tag, context, imsi, it) }
             }
             Rlog.i(
                 tag,
@@ -107,8 +106,7 @@ internal data class SipImsIdentity(
 
             if (readCard && wakeIsim(tag, telephonyManager)) {
                 waitForIsimRecords(tag, telephonyManager)?.let {
-                    saveToCache(tag, context, imsi, it)
-                    return it
+                    return withCachedPcscfs(tag, context, imsi, it).also { saveToCache(tag, context, imsi, it) }
                 }
             }
 
@@ -123,8 +121,7 @@ internal data class SipImsIdentity(
                         SipImsIdentitySource.ISIM_CARD,
                     )
                 }?.let {
-                    saveToCache(tag, context, imsi, it)
-                    return it
+                    return withCachedPcscfs(tag, context, imsi, it).also { saveToCache(tag, context, imsi, it) }
                 }
             }
 
@@ -182,8 +179,14 @@ internal data class SipImsIdentity(
             return true
         }
 
+        /*
+         * Telephony reads EF_PCSCF after IMPI/DOMAIN/IMPU, so right after the wake-up the
+         * identity can be there without the P-CSCFs: keep polling for them until the deadline,
+         * then go on with the identity alone (the caller fills the P-CSCFs from the cache).
+         */
         private fun waitForIsimRecords(tag: String, telephonyManager: TelephonyManager): SipImsIdentity? {
             val deadline = SystemClock.elapsedRealtime() + ISIM_RECORDS_WAIT_MS
+            var withoutPcscfs: SipImsIdentity? = null
             while (true) {
                 val impi = readIsim(tag, "IMPI") { telephonyManager.isimImpi }
                 val domain = readIsim(tag, "DOMAIN") { telephonyManager.isimDomain }
@@ -192,12 +195,19 @@ internal data class SipImsIdentity(
                     val rawPcscfs = readIsim(tag, "PCSCF") { telephonyManager.isimPcscf?.toList() }
                         .orEmpty()
                     fromRecords(tag, impi, domain, impus, rawPcscfs, SipImsIdentitySource.ISIM)?.let {
-                        Rlog.i(tag, "ISIM records loaded by telephony after the wake-up")
-                        return it
+                        if (it.pcscfs.isNotEmpty()) {
+                            Rlog.i(tag, "ISIM records loaded by telephony after the wake-up")
+                            return it
+                        }
+                        withoutPcscfs = it
                     }
                 }
                 val remaining = deadline - SystemClock.elapsedRealtime()
                 if (remaining <= 0) {
+                    withoutPcscfs?.let {
+                        Rlog.w(tag, "ISIM identity loaded after the wake-up, but no P-CSCF record yet")
+                        return it
+                    }
                     Rlog.w(tag, "ISIM records still not loaded ${ISIM_RECORDS_WAIT_MS / 1000} s after the wake-up")
                     return null
                 }
@@ -245,6 +255,25 @@ internal data class SipImsIdentity(
                 .digest(subscriber.toByteArray())
                 .take(8)
                 .joinToString("") { "%02x".format(it) }
+        }
+
+        /*
+         * An identity read before telephony loaded EF_PCSCF has no P-CSCFs: take the ones cached
+         * for the same IMPI, so that neither this connect nor the cache loses them.
+         */
+        private fun withCachedPcscfs(
+            tag: String,
+            context: Context,
+            imsi: String?,
+            identity: SipImsIdentity,
+        ): SipImsIdentity {
+            if (identity.pcscfs.isNotEmpty()) return identity
+            val cached = loadFromCache(tag, context, imsi) ?: return identity
+            if (cached.privateIdentity != identity.privateIdentity || cached.pcscfs.isEmpty()) {
+                return identity
+            }
+            Rlog.i(tag, "No ISIM P-CSCF record loaded yet; using the ${cached.pcscfs.size} cached")
+            return identity.copy(pcscfs = cached.pcscfs)
         }
 
         private fun saveToCache(tag: String, context: Context, imsi: String?, identity: SipImsIdentity) {
