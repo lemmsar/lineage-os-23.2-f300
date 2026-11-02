@@ -2071,6 +2071,7 @@ fun onWfcDisabled(reason: String) {
     private fun prepareImsEndpointForConnect(): Boolean {
         abandonnedBecauseOfNoPcscf = false
         resetRegistrationStateForConnect()
+        SipUserAgent.refresh(TAG, ctxt, subId, subTelephonyManager)
         Rlog.d(TAG, "Trying to connect to SIP server ${imsDualSimDebugContext()}")
         val lp = connectivityManager.getLinkProperties(network)
         Rlog.d(TAG, "Got link properties $lp")
