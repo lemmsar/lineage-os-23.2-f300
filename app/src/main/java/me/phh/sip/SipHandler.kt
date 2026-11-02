@@ -4395,8 +4395,11 @@ fun onWfcDisabled(reason: String) {
     // AMR-NB speech payload sizes in bits for FT 0..8.
     // Codec input for Android's audio/3gpp decoder is one AMR storage frame:
     //   [frame header: 0 | FT(4) | Q | 00] + speech bits octet padded.
-    // The RTP payloads used here are RFC 4867 bandwidth-efficient packets:
+    // The RTP payloads used here are RFC 4867 single-frame packets in the
+    // call's format (SipAmrRtpFraming): bandwidth-efficient
     //   CMR(4), F(1), FT(4), Q(1), speech bits...
+    // or octet-aligned
+    //   CMR(4) R(4), F(1) FT(4) Q(1) P(2), speech octets.
 
     private fun sendUplinkSilencePacketForCall(
         fallbackCall: Call,
@@ -4413,6 +4416,7 @@ fun onWfcDisabled(reason: String) {
             payloadType = sendCall.amrTrack,
             sequenceNumber = sequenceNumber,
             timestamp = timestamp,
+            octetAligned = sendCall.amrFraming.octetAligned,
             rtpSocket = sendCall.rtpSocket,
             remoteAddr = sendCall.rtpRemoteAddr,
             remotePort = sendCall.rtpRemotePort,
@@ -4535,6 +4539,7 @@ fun onWfcDisabled(reason: String) {
                     sequenceNumber = sequenceNumber,
                     timestamp = timestamp,
                     storageFrame = storageFrame,
+                    octetAligned = sendCall.amrFraming.octetAligned,
                     marker = marker,
                     rtpSocket = sendCall.rtpSocket,
                     remoteAddr = sendCall.rtpRemoteAddr,

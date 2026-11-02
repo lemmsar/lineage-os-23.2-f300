@@ -283,4 +283,109 @@ class SipAmrRtpPayloadTest {
         assertTrue(renegotiated.negotiatedOctetAligned)
         assertTrue(renegotiated.octetAligned)
     }
+
+    private fun payloadOf(packet: ByteArray): ByteArray = packet.copyOfRange(12, packet.size)
+
+    private fun build(
+        codec: NegotiatedAudioCodec,
+        storageFrame: ByteArray,
+        octetAligned: Boolean,
+    ): ByteArray =
+        SipAmrRtpPayload.buildRtpPacketFromStorageFrame(
+            audioCodec = codec,
+            payloadType = 99,
+            sequenceNumber = 0x1234,
+            timestamp = 0x00010140,
+            storageFrame = storageFrame,
+            octetAligned = octetAligned,
+            marker = true,
+        )!!
+
+    @Test
+    fun `packetizer writes RFC 4867 single frames in both formats for every mode`() {
+        for ((codec, bits) in listOf(wb to AmrTestFrames.wbBits, nb to AmrTestFrames.nbBits)) {
+            for (ft in bits.indices) {
+                val frame = AmrTestFrames.Frame(ft, 1, AmrTestFrames.speech(bits[ft], 300L + ft))
+                val storage = AmrTestFrames.storageFrame(ft, 1, frame.speech)
+
+                val be = build(codec, storage, octetAligned = false)
+                assertArrayEquals(AmrTestFrames.bandwidthEfficient(15, listOf(frame)), payloadOf(be))
+                assertEquals((10 + bits[ft] + 7) / 8, be.size - 12)
+                val parsedBe = SipAmrRtpPayload.storageFramesFromRtp(codec, be, be.size, false)!!
+                assertFalse(parsedBe.octetAligned)
+                assertArrayEquals(storage, parsedBe.storageFrames.single().codecFrame)
+
+                val oa = build(codec, storage, octetAligned = true)
+                assertArrayEquals(AmrTestFrames.octetAligned(15, listOf(frame)), payloadOf(oa))
+                assertEquals(2 + (bits[ft] + 7) / 8, oa.size - 12)
+                val parsedOa = SipAmrRtpPayload.storageFramesFromRtp(codec, oa, oa.size, true)!!
+                assertTrue(parsedOa.octetAligned)
+                assertArrayEquals(storage, parsedOa.storageFrames.single().codecFrame)
+            }
+        }
+    }
+
+    @Test
+    fun `octet-aligned AMR-WB packets have the sizes the network sends`() {
+        for ((ft, payloadBytes) in listOf(2 to 34, 8 to 62, 9 to 7)) {
+            val storage = AmrTestFrames.storageFrame(ft, 1, AmrTestFrames.speech(AmrTestFrames.wbBits[ft], 400L + ft))
+            val packet = build(wb, storage, octetAligned = true)
+            assertEquals(payloadBytes, packet.size - 12)
+            assertEquals(0xf0.toByte(), packet[12])
+            assertEquals(((ft shl 3) or 0x04).toByte(), packet[13])
+        }
+    }
+
+    @Test
+    fun `packetizer keeps the RTP header and zeroes octet-aligned padding bits`() {
+        // AMR-WB 12.65: 253 speech bits, 3 padding bits in the last octet.
+        val storage = AmrTestFrames.storageFrame(2, 1, AmrTestFrames.speech(253, 500))
+        storage[storage.size - 1] = (storage[storage.size - 1].toInt() or 0x07).toByte()
+
+        val packet = build(wb, storage, octetAligned = true)
+        assertArrayEquals(
+            byteArrayOf(0x80.toByte(), (0x80 or 99).toByte(), 0x12, 0x34, 0x00, 0x01, 0x01, 0x40),
+            packet.copyOfRange(0, 8),
+        )
+        assertEquals(0, packet[packet.size - 1].toInt() and 0x07)
+    }
+
+    @Test
+    fun `NO_DATA packets in both formats`() {
+        fun noData(codec: NegotiatedAudioCodec, octetAligned: Boolean): ByteArray =
+            payloadOf(
+                SipAmrRtpPayload.buildNoDataRtpPacket(
+                    audioCodec = codec,
+                    payloadType = 98,
+                    sequenceNumber = 1,
+                    timestamp = 320,
+                    octetAligned = octetAligned,
+                ),
+            )
+
+        assertArrayEquals(byteArrayOf(0xf7.toByte(), 0xc0.toByte()), noData(wb, false))
+        assertArrayEquals(byteArrayOf(0x77, 0xc0.toByte()), noData(nb, false))
+        assertArrayEquals(byteArrayOf(0xf0.toByte(), 0x7c), noData(wb, true))
+        assertArrayEquals(byteArrayOf(0x70, 0x7c), noData(nb, true))
+
+        for (codec in listOf(wb, nb)) {
+            for (octetAligned in listOf(false, true)) {
+                val packet = AmrTestFrames.rtp(noData(codec, octetAligned))
+                val parsed = SipAmrRtpPayload.storageFramesFromRtp(codec, packet, packet.size, octetAligned)!!
+                assertEquals(octetAligned, parsed.octetAligned)
+                assertEquals(listOf(15), parsed.frameTypes)
+            }
+        }
+    }
+
+    @Test
+    fun `uplink follows the format detected on the downlink`() {
+        val framing = SipAmrRtpFraming(negotiatedOctetAligned = false)
+        val oa = AmrTestFrames.rtp(AmrTestFrames.octetAligned(15, listOf(wbFrame(8, seed = 600))))
+        framing.storageFramesFromRtp("test", wb, oa, oa.size)
+
+        val storage = AmrTestFrames.storageFrame(2, 1, AmrTestFrames.speech(253, 601))
+        val packet = build(wb, storage, framing.octetAligned)
+        assertEquals(34, packet.size - 12)
+    }
 }

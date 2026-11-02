@@ -159,6 +159,7 @@ internal object SipAmrRtpPayload {
         sequenceNumber: Int,
         timestamp: Int,
         marker: Boolean = false,
+        octetAligned: Boolean = false,
     ): ByteArray {
         // Preserve the current AMR-NB behavior exactly:
         //   CMR=7 (12.2 kbps), F=0, FT=15 (No Data), Q=1.
@@ -167,10 +168,18 @@ internal object SipAmrRtpPayload {
         // single place to adjust codec-mode request/no-data framing if needed.
         val noDataPayload = when (audioCodec.sdpCodecName) {
             // Preserve current AMR-NB behavior: CMR=7 requests 12.2 kbit/s.
-            "AMR" -> byteArrayOf(0x77.toByte(), 0xc0.toByte())
+            "AMR" -> if (octetAligned) {
+                byteArrayOf(0x70, 0x7c)
+            } else {
+                byteArrayOf(0x77.toByte(), 0xc0.toByte())
+            }
             // For AMR-WB, do not request a specific codec mode during no-data.
             // CMR=15, F=0, FT=15, Q=1.
-            "AMR-WB" -> byteArrayOf(0xf7.toByte(), 0xc0.toByte())
+            "AMR-WB" -> if (octetAligned) {
+                byteArrayOf(0xf0.toByte(), 0x7c)
+            } else {
+                byteArrayOf(0xf7.toByte(), 0xc0.toByte())
+            }
             else -> byteArrayOf(0x77.toByte(), 0xc0.toByte())
         }
 
@@ -181,6 +190,35 @@ internal object SipAmrRtpPayload {
             marker = marker,
         ) + noDataPayload
     }
+
+    fun buildRtpPacketFromStorageFrame(
+        audioCodec: NegotiatedAudioCodec,
+        payloadType: Int,
+        sequenceNumber: Int,
+        timestamp: Int,
+        storageFrame: ByteArray,
+        octetAligned: Boolean,
+        marker: Boolean = false,
+    ): ByteArray? =
+        if (octetAligned) {
+            buildOctetAlignedRtpPacketFromStorageFrame(
+                audioCodec = audioCodec,
+                payloadType = payloadType,
+                sequenceNumber = sequenceNumber,
+                timestamp = timestamp,
+                storageFrame = storageFrame,
+                marker = marker,
+            )
+        } else {
+            buildBandwidthEfficientRtpPacketFromStorageFrame(
+                audioCodec = audioCodec,
+                payloadType = payloadType,
+                sequenceNumber = sequenceNumber,
+                timestamp = timestamp,
+                storageFrame = storageFrame,
+                marker = marker,
+            )
+        }
 
     fun buildBandwidthEfficientRtpPacketFromStorageFrame(
         audioCodec: NegotiatedAudioCodec,
@@ -197,27 +235,74 @@ internal object SipAmrRtpPayload {
         //   bytes 1..N = speech bits, MSB-first, octet padded.
         //
         // Build RFC 4867 bandwidth-efficient single-frame payload:
-        //   CMR(4), F(1), FT(4), Q(1), speech bits...
+        //   CMR(4), F(1), FT(4), Q(1), speech bits, zero padded to the next
+        //   octet. 10 header bits plus e.g. 40 SID bits need 7 octets, one
+        //   more than the storage frame.
         val ft = (storageFrame[0].toUByte().toInt() shr 3) and 0x0f
         val q = (storageFrame[0].toUByte().toInt() shr 2) and 0x01
-        val frameSize = storageFrameSizeBytes(audioCodec, ft) ?: return null
+        val speechBits = speechBitsForFt(audioCodec, ft) ?: return null
+        val frameSize = 1 + ((speechBits + 7) / 8)
         if (storageFrame.size < frameSize) return null
 
         val cmr = 0x0f // no codec-mode request
         val f = 0      // one frame only
 
-        val payloadByte0 = (cmr shl 4) or (f shl 3) or (ft shr 1)
-        val payloadByte1 = ((ft and 1) shl 7) or
-            (q shl 6) or
-            (storageFrame[1].toUByte().toInt() shr 2)
+        val payload = ByteArray((10 + speechBits + 7) / 8)
+        var bit = 0
+        fun putBits(value: Int, count: Int) {
+            for (i in count - 1 downTo 0) {
+                if ((value shr i) and 1 != 0) {
+                    payload[bit / 8] = (payload[bit / 8].toInt() or (0x80 ushr (bit % 8))).toByte()
+                }
+                bit++
+            }
+        }
+        putBits(cmr, 4)
+        putBits(f, 1)
+        putBits(ft, 4)
+        putBits(q, 1)
+        for (i in 0 until speechBits) {
+            putBits(storageFrame[1 + i / 8].toInt() shr (7 - (i % 8)), 1)
+        }
 
-        val payloadRest = (1 until frameSize - 1).map { i ->
-            val lo = (storageFrame[i].toUByte().toInt() and 0x03) shl 6
-            val hi = (storageFrame[i + 1].toUByte().toInt() shr 2) and 0x3f
-            lo or hi
-        }.map { it.toByte() }.toByteArray()
+        return buildRtpHeader(
+            payloadType = payloadType,
+            sequenceNumber = sequenceNumber,
+            timestamp = timestamp,
+            marker = marker,
+        ) + payload
+    }
 
-        val payload = byteArrayOf(payloadByte0.toByte(), payloadByte1.toByte()) + payloadRest
+    fun buildOctetAlignedRtpPacketFromStorageFrame(
+        audioCodec: NegotiatedAudioCodec,
+        payloadType: Int,
+        sequenceNumber: Int,
+        timestamp: Int,
+        storageFrame: ByteArray,
+        marker: Boolean = false,
+    ): ByteArray? {
+        if (storageFrame.isEmpty()) return null
+
+        // RFC 4867 octet-aligned single-frame payload:
+        //   CMR(4) R(4), ToC F(1) FT(4) Q(1) P(2), speech bits zero padded
+        //   to the next octet. The ToC octet is the storage frame header
+        //   with F=0, the speech octets are the storage frame's.
+        val ft = (storageFrame[0].toUByte().toInt() shr 3) and 0x0f
+        val q = (storageFrame[0].toUByte().toInt() shr 2) and 0x01
+        val speechBits = speechBitsForFt(audioCodec, ft) ?: return null
+        val frameSize = 1 + ((speechBits + 7) / 8)
+        if (storageFrame.size < frameSize) return null
+
+        val cmr = 0x0f // no codec-mode request
+        val f = 0      // one frame only
+
+        val payload = ByteArray(1 + frameSize)
+        payload[0] = (cmr shl 4).toByte()
+        payload[1] = ((f shl 7) or (ft shl 3) or (q shl 2)).toByte()
+        storageFrame.copyInto(payload, destinationOffset = 2, startIndex = 1, endIndex = frameSize)
+        val paddingBits = (8 - (speechBits % 8)) % 8
+        payload[payload.size - 1] =
+            (payload[payload.size - 1].toInt() and (0xff shl paddingBits)).toByte()
 
         return buildRtpHeader(
             payloadType = payloadType,
@@ -339,7 +424,7 @@ class SipAmrRtpFraming(
                     "Remote AMR RTP is ${formatName(frames.octetAligned)}, " +
                         "negotiated ${formatName(negotiatedOctetAligned)}: " +
                         "codec=${audioCodec.name} length=$packetLength ft=${frames.frameTypes}; " +
-                        "following the remote",
+                        "decoding and sending ${formatName(frames.octetAligned)} from now on",
                 )
             }
         }

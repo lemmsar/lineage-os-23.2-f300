@@ -14,6 +14,7 @@ object SipUplinkMediaRtpSender {
         sequenceNumber: Int,
         timestamp: Int,
         storageFrame: ByteArray,
+        octetAligned: Boolean,
         marker: Boolean,
         rtpSocket: DatagramSocket,
         remoteAddr: InetAddress,
@@ -22,12 +23,13 @@ object SipUplinkMediaRtpSender {
         frameSize: Int,
         realFrameCount: Int,
     ): Boolean {
-        val packet = SipAmrRtpPayload.buildBandwidthEfficientRtpPacketFromStorageFrame(
+        val packet = SipAmrRtpPayload.buildRtpPacketFromStorageFrame(
             audioCodec = audioCodec,
             payloadType = payloadType,
             sequenceNumber = sequenceNumber,
             timestamp = timestamp,
             storageFrame = storageFrame,
+            octetAligned = octetAligned,
             marker = marker,
         )
         if (packet == null) {
@@ -45,7 +47,7 @@ object SipUplinkMediaRtpSender {
                 label = "RTP packet #$sequenceNumber",
             )) throw IOException("RTP send failed")
             if (realFrameCount < 10) {
-                Rlog.d(logTag, "Sent RTP packet #$sequenceNumber ft=$frameType ts=$timestamp payload=${packet.drop(12).take(4).joinToString(" ") { "%02x".format(it) }}... to $remoteAddr:$remotePort")
+                Rlog.d(logTag, "Sent RTP packet #$sequenceNumber ft=$frameType oa=$octetAligned ts=$timestamp payload=${packet.drop(12).take(4).joinToString(" ") { "%02x".format(it) }}... to $remoteAddr:$remotePort")
             }
             if (realFrameCount == 0) {
                 Rlog.d(logTag, "First RTP packet full hex: ${packet.joinToString(" ") { "%02x".format(it) }}")
