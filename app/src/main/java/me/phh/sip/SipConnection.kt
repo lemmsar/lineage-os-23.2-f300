@@ -721,7 +721,8 @@ class SipConnectionUdpProtectedClient(
     }
 }
 
-fun select(channels: List<SelectableChannel>): Int {
+// timeoutMs 0: wait without limit. Returns the index of a readable channel, -1 on timeout.
+fun select(channels: List<SelectableChannel>, timeoutMs: Long = 0L): Int {
     var returnValue = -1
     Selector.open().use { selector ->
         for (channel in channels) {
@@ -729,7 +730,7 @@ fun select(channels: List<SelectableChannel>): Int {
             channel.register(selector, SelectionKey.OP_READ)
         }
 
-        val nSelectedKeys = selector.select()
+        val nSelectedKeys = selector.select(timeoutMs)
         for (key in selector.selectedKeys()) {
             if (key.isReadable) {
                 val index = channels.indexOf(key.channel())

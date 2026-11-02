@@ -16,6 +16,9 @@ import android.os.SystemProperties
  *                     instead of the protected server port
  * ip_version          ipv4, ipv6 or any: preferred address family of the P-CSCF and local
  *                     address, instead of the carrier policy
+ * ipsec               0: no sec-agree (no Security-Client, no IPsec SAs; the REGISTER with the
+ *                     AKA answer goes to port 5060 in clear), 1: sec-agree, instead of the
+ *                     carrier policy
  */
 internal object SipRegisterSwitches {
     const val PROP_TRANSPORT = "persist.sys.phhims.transport"
@@ -23,6 +26,7 @@ internal object SipRegisterSwitches {
     const val PROP_VIA_RPORT = "persist.sys.phhims.via_rport"
     const val PROP_VIA_PORT = "persist.sys.phhims.via_port"
     const val PROP_IP_VERSION = "persist.sys.phhims.ip_version"
+    const val PROP_IPSEC = "persist.sys.phhims.ipsec"
 
     // null: no override.
     fun udpOverride(): Boolean? =
@@ -47,9 +51,17 @@ internal object SipRegisterSwitches {
             else -> null
         }
 
+    fun ipsecOverride(): Boolean? =
+        when (SystemProperties.get(PROP_IPSEC, "").trim()) {
+            "0" -> false
+            "1" -> true
+            else -> null
+        }
+
     fun summary(): String =
         "transport=${SystemProperties.get(PROP_TRANSPORT, "")} " +
             "initial_from_port_c=${initialFromPortC()} via_rport=${viaRport()} " +
             "via_port=${if (viaClientPort()) "c" else "s"} " +
-            "ip_version=${SystemProperties.get(PROP_IP_VERSION, "")}"
+            "ip_version=${SystemProperties.get(PROP_IP_VERSION, "")} " +
+            "ipsec=${SystemProperties.get(PROP_IPSEC, "")}"
 }

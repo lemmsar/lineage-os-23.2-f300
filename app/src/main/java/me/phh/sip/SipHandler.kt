@@ -39,6 +39,9 @@ class SipHandler(
         private const val INCOMING_ACCEPT_IMS_ACCESS_CHANGE_GUARD_MS = 1_200L
         private const val REGISTER_REFRESH_RETRY_RESPONSE_TIMEOUT_MS = 15_000L
         private const val REGISTER_REFRESH_RETRY_WAKE_LOCK_GRACE_MS = 1_000L
+        // RFC 3261 timers T1 and T2, for retransmitting the REGISTER over UDP.
+        private const val SIP_T1_MS = 500L
+        private const val SIP_T2_MS = 4_000L
     }
 
     val myHandler = Handler(HandlerThread("PhhMmTelFeature").apply { start() }.looper)
@@ -242,6 +245,8 @@ class SipHandler(
 
 
     private var registerCounter = 1
+    // Last REGISTER sent, for retransmission over UDP.
+    @Volatile private var lastRegisterBytes: ByteArray? = null
     private val registerRefreshRetryAttempted = AtomicBoolean(false)
     private val registerRefreshRetryGeneration = AtomicInteger(0)
     private val registerRefreshRetryWakeLock by lazy {
@@ -2310,8 +2315,23 @@ fun onWfcDisabled(reason: String) {
             socket.gReader().parseMessage()
         } else if (socket is SipConnectionUdp) {
             // The P-CSCF answers to the Via port (port-s) or, with rport or as TS 33.203 has
-            // it for UDP, to the source port (port-c): wait on both.
-            if (select(listOf(serverSocketUdp.getChannel(), socket.getChannel())) == 0)
+            // it for UDP, to the source port (port-c): wait on both. Over UDP the request is
+            // sent again while no answer comes (RFC 3261 timer E: T1 doubling up to T2).
+            val channels = listOf(serverSocketUdp.getChannel(), socket.getChannel())
+            var interval = SIP_T1_MS
+            var ready = select(channels, interval)
+            while (ready == -1) {
+                // Interrupted by the read timeout: the transports are being closed.
+                if (Thread.currentThread().isInterrupted) return null
+                val bytes = lastRegisterBytes
+                if (bytes != null) {
+                    Rlog.d(TAG, "No answer to the authenticated REGISTER in ${interval}ms, sending it again")
+                    writeSipBytesWithFlush(socket.gWriter(), "REGISTER retransmission", bytes)
+                }
+                interval = minOf(interval * 2, SIP_T2_MS)
+                ready = select(channels, interval)
+            }
+            if (ready == 0)
                 serverSocketUdp.gReader().parseMessage()
             else
                 socket.gReader().parseMessage()
@@ -3383,6 +3403,7 @@ fun onWfcDisabled(reason: String) {
         )
         val registerBytesWithNetworkHeaders = addCarrierRegisterNetworkHeaders(msg.toByteArray())
         Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
+        lastRegisterBytes = registerBytesWithNetworkHeaders
         if (!writeSipBytesWithFlush(writer, "REGISTER", registerBytesWithNetworkHeaders)) {
             reconnectIms("REGISTER write failed")
             return

@@ -532,7 +532,8 @@ data class SipCarrierSettings(
     val transportPolicy: SipTransportPolicy get() = policy.transportPolicy
     val ipVersionPolicy: SipIpVersionPolicy
         get() = SipRegisterSwitches.ipVersionOverride() ?: policy.ipVersionPolicy
-    val ipsecSupported: Boolean get() = policy.ipsecSupported
+    val ipsecSupported: Boolean
+        get() = SipRegisterSwitches.ipsecOverride() ?: policy.ipsecSupported
     val registrationExpiresSeconds: Int get() = policy.registrationExpiresSeconds
     val mssSize: Int get() = policy.mssSize
     val requireNonsessAka: Boolean get() = policy.requireNonsessAka
