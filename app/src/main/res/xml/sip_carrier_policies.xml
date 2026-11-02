@@ -70,6 +70,24 @@
         <boolean name="require_nonsess_aka" value="true" />
     </carrier>
 
+    <!-- AOSP canonical carrierId 1891. PLMN-scoped to 45005, the code SK Telecom
+         SIMs and the LTE network use.
+         Bring-up values for an LG Vu 3 (F300S) on SKT LTE, not yet checked
+         against a trace of the stock IMS stack: UDP control socket (the
+         database profile already selects UDP), no reg-event SUBSCRIBE, an LTE
+         cell identity in P-Access-Network-Info, and the 120 ms maxptime of the
+         Korean TTA VoLTE profile.
+         ipsec_supported and require_nonsess_aka stay at the database profile
+         (IPsec hmac-sha-1-96/aes-cbc, AKAv1-MD5 with qop when the challenge
+         offers it). If REGISTER fails they are the first knobs to try:
+         require_nonsess_aka=true (as for LG U+), then ipsec_supported=false. -->
+    <carrier mccmnc="450005" name="SK Telecom Korea">
+        <boolean name="control_socket_udp" value="true" />
+        <boolean name="subscribe_reg_event" value="false" />
+        <string name="outgoing_pani_policy" value="LTE_CELL_IDENTITY" />
+        <long name="sdp_maxptime_ms" value="120" />
+    </carrier>
+
     <!-- AOSP canonical carrierId 31. -->
     <carrier mccmnc="525001" name="Singtel Singapore">
         <string name="outgoing_invite_shape" value="SINGTEL_COMPACT_STOCK" />
