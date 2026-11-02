@@ -27,3 +27,5 @@ android::hardware::radio::V1_4::SignalStrength Create1_4SignalStrength(const and
 hidl_vec<android::hardware::radio::V1_4::CellInfo> Create1_4CellInfoList(const hidl_vec<android::hardware::radio::V1_0::CellInfo>& cellInfo);
 hidl_vec<android::hardware::radio::V1_4::CellInfo> Create1_4CellInfoList(const hidl_vec<android::hardware::radio::V1_2::CellInfo>& cellInfo);
 android::hardware::radio::V1_4::SetupDataCallResult Create1_4SetupDataCallResult(const android::hardware::radio::V1_0::SetupDataCallResult& dcResponse);
+void SetRegisteredPlmn(const std::string& numeric);
+void FixPlmn(hidl_string& mcc, hidl_string& mnc, bool servingCell);

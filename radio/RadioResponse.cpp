@@ -122,10 +122,12 @@ Return<void> RadioResponse::getSignalStrengthResponse(const V1_0::RadioResponseI
     return mRealRadioResponse->getSignalStrengthResponse_1_4(info, Create1_4SignalStrength(sigStrength));
 }
 
+// Registration states describe the serving cell: FixPlmn gives it the registered PLMN.
 void Init1_2CellIdentity(const V1_0::CellIdentity& legacyCI, V1_2::CellIdentity& newCI) {
     if(legacyCI.cellIdentityGsm.size() == 1){
         newCI.cellIdentityGsm.resize(1);
         newCI.cellIdentityGsm[0].base = legacyCI.cellIdentityGsm[0];
+        FixPlmn(newCI.cellIdentityGsm[0].base.mcc, newCI.cellIdentityGsm[0].base.mnc, true);
     }
     else if(legacyCI.cellIdentityCdma.size() == 1){
         newCI.cellIdentityCdma.resize(1);
@@ -135,15 +137,19 @@ void Init1_2CellIdentity(const V1_0::CellIdentity& legacyCI, V1_2::CellIdentity&
         newCI.cellIdentityLte.resize(1);
         newCI.cellIdentityLte[0].base = legacyCI.cellIdentityLte[0];
         newCI.cellIdentityLte[0].bandwidth = INT_MAX;
+        FixPlmn(newCI.cellIdentityLte[0].base.mcc, newCI.cellIdentityLte[0].base.mnc, true);
     }
     else if(legacyCI.cellIdentityWcdma.size() == 1){
         newCI.cellIdentityWcdma.resize(1);
         newCI.cellIdentityWcdma[0].base = legacyCI.cellIdentityWcdma[0];
+        FixPlmn(newCI.cellIdentityWcdma[0].base.mcc, newCI.cellIdentityWcdma[0].base.mnc, true);
     }
     else if(legacyCI.cellIdentityTdscdma.size() == 1){
         newCI.cellIdentityTdscdma.resize(1);
         newCI.cellIdentityTdscdma[0].base = legacyCI.cellIdentityTdscdma[0];
         newCI.cellIdentityTdscdma[0].uarfcn = INT_MAX;
+        FixPlmn(newCI.cellIdentityTdscdma[0].base.mcc, newCI.cellIdentityTdscdma[0].base.mnc,
+                true);
     }
 }
 
@@ -181,6 +187,7 @@ Return<void> RadioResponse::getOperatorResponse(const V1_0::RadioResponseInfo& i
                                                 const hidl_string& longName,
                                                 const hidl_string& shortName,
                                                 const hidl_string& numeric) {
+    SetRegisteredPlmn(info.error == V1_0::RadioError::NONE ? std::string(numeric.c_str()) : "");
     return mRealRadioResponse->getOperatorResponse(info, longName, shortName, numeric);
 }
 
