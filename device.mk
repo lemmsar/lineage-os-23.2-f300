@@ -214,6 +214,14 @@ PRODUCT_PACKAGES += \
     set_baseband.sh \
     ueventd.g2.rc
 
+# IMS: PhhIms, an open-source IMS service (SIP, IPsec and RTP in the app) for VoLTE. It does
+# nothing until persist.sys.phhims.enabled=1.
+PRODUCT_PACKAGES += \
+    PhhIms
+
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/permissions/privapp-permissions-me.phh.ims.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/privapp-permissions-me.phh.ims.xml
+
 # IRDA
 PRODUCT_PACKAGES += \
     android.hardware.ir@1.0-impl \
