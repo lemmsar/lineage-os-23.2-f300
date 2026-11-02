@@ -167,6 +167,18 @@ PRODUCT_PACKAGES += \
     android.hardware.drm@1.0-impl \
     android.hardware.drm@1.0-service
 
+# Fonts: Spoqa Han Sans Neo as the system UI font. fonts/fonts_customization.xml takes the place
+# of vendor/lineage's, which is left out with the GoogleSansFlex font; the family names stay the
+# same, so FontGoogleSansFlexOverlay stays.
+TARGET_PROVIDES_FONTS_CUSTOMIZATION := true
+
+PRODUCT_PACKAGES += \
+    fonts_customization.xml.f300 \
+    SpoqaHanSansNeo-Bold.ttf \
+    SpoqaHanSansNeo-Light.ttf \
+    SpoqaHanSansNeo-Medium.ttf \
+    SpoqaHanSansNeo-Regular.ttf
+
 # Gatekeeper
 PRODUCT_PACKAGES += \
     android.hardware.gatekeeper@1.0-service.software
