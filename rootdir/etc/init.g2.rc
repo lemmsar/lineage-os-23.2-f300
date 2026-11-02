@@ -37,6 +37,10 @@ import /system/etc/init/hw/init.boringssl.zygote64_32.rc
 import /vendor/etc/boringssl_self_test.zygote64_32.rc
 
 on early-init
+    # No metadata partition: /metadata (aconfig flag storage, created by aconfigd.rc's early-init
+    # right after this) lives on a tmpfs
+    mount tmpfs tmpfs /metadata nosuid nodev noexec mode=0755,uid=0,gid=0,rootcontext=u:object_r:metadata_file:s0
+
     mount debugfs debugfs /sys/kernel/debug
     chmod 0755 /sys/kernel/debug
     chown system system /sys/kernel/debug/kgsl/proc
