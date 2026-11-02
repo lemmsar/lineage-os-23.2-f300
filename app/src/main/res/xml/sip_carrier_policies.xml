@@ -80,12 +80,18 @@
          ipsec_supported and require_nonsess_aka stay at the database profile
          (IPsec hmac-sha-1-96/aes-cbc, AKAv1-MD5 with qop when the challenge
          offers it). If REGISTER fails they are the first knobs to try:
-         require_nonsess_aka=true (as for LG U+), then ipsec_supported=false. -->
+         require_nonsess_aka=true (as for LG U+), then ipsec_supported=false.
+         registration_expires_seconds: ask for one hour instead of the profile's 600000 s,
+         so that a registration the stack can no longer refresh (crash, switched off without
+         de-REGISTER) lapses within an hour instead of keeping incoming calls on IMS for days.
+         The periodic REGISTER every 50 minutes refreshes it in time. Drop it if the network
+         answers 423 Interval Too Brief. -->
     <carrier mccmnc="450005" name="SK Telecom Korea">
         <boolean name="control_socket_udp" value="true" />
         <boolean name="subscribe_reg_event" value="false" />
         <string name="outgoing_pani_policy" value="LTE_CELL_IDENTITY" />
         <long name="sdp_maxptime_ms" value="120" />
+        <long name="registration_expires_seconds" value="3600" />
     </carrier>
 
     <!-- AOSP canonical carrierId 31. -->
