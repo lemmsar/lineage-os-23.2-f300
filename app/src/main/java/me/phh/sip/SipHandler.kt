@@ -2136,7 +2136,7 @@ fun onWfcDisabled(reason: String) {
             network = network,
             simPcscfs = simPcscfAddrs,
         )
-        if (SipDryRun.enabled()) {
+        if (SipDryRun.level() > 0) {
             SipDryRun.report(
                 tag = TAG,
                 telephonyManager = subTelephonyManager,
@@ -2148,9 +2148,13 @@ fun onWfcDisabled(reason: String) {
                 mcc = mcc,
                 mnc = mnc,
             )
-            // Undo the registering state reported above.
-            imsFailureCallback?.invoke()
-            return false
+            if (SipDryRun.level() < SipDryRun.LEVEL_CHALLENGE ||
+                endpoint !is ImsNetworkEndpointResolution.Success
+            ) {
+                // Undo the registering state reported above.
+                imsFailureCallback?.invoke()
+                return false
+            }
         }
         when (endpoint) {
             is ImsNetworkEndpointResolution.Success -> {
@@ -2675,6 +2679,19 @@ fun onWfcDisabled(reason: String) {
         clientSpiC: IpSecManager.SecurityParameterIndex,
     ) {
         val plainRegisterChallenge = readPlainRegisterChallenge() ?: return
+        if (SipDryRun.level() >= SipDryRun.LEVEL_CHALLENGE) {
+            SipDryRun.reportChallenge(
+                tag = TAG,
+                telephonyManager = subTelephonyManager,
+                challengeResponse = plainRegisterChallenge.plainRegReply,
+                challenge = plainRegisterChallenge.registerChallenge,
+            )
+            plainSocket.close()
+            dropImsConnection("dry run stopped after the REGISTER challenge", notifyFramework = false)
+            // Undo the registering state reported when the connect started.
+            imsFailureCallback?.invoke()
+            return
+        }
         var plainRegReply = plainRegisterChallenge.plainRegReply
         var registerChallenge = plainRegisterChallenge.registerChallenge
         val akaChallengeResult = resolveAkaRegisterChallenge(
