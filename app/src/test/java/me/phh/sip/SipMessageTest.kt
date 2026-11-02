@@ -289,6 +289,107 @@ class SipMessageTests {
         )
     }
 
+    private fun datagram(raw: String, body: String = ""): ByteArray =
+        (raw.trimIndent().trimEnd().replace("\n", "\r\n") + "\r\n\r\n" + body).toByteArray()
+
+    // A reliable 183 with SDP, then a CANCEL answer without Content-Length, as an
+    // IMS core sends them over UDP.
+    private val sessionProgress = datagram(
+        """
+        SIP/2.0 183 Session Progress
+        Via: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bKinvite
+        To: <tel:+15550100>;tag=remote
+        From: <sip:user@example.test>;tag=local
+        Call-ID: call1
+        CSeq: 2 INVITE
+        RSeq: 1
+        Require: 100rel
+        Content-Type: application/sdp
+        Content-Length: 12
+        """,
+        "v=0\r\ns=-\r\nt=",
+    )
+    private val cancelOk = datagram(
+        """
+        SIP/2.0 200 OK
+        Via: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bKinvite
+        Call-ID: call1
+        CSeq: 2 CANCEL
+        """,
+    )
+
+    @Test
+    fun `datagram reader parses each datagram as one message`() {
+        val datagrams = ArrayDeque(listOf(sessionProgress, cancelOk))
+        var receives = 0
+        fun nextMessage(): SipMessage? =
+            sipDatagramReader {
+                receives++
+                datagrams.removeFirst()
+            }.parseMessage()
+
+        val progress = nextMessage()
+        require(progress is SipResponse && progress.statusCode == 183)
+        require(progress.headers["rseq"] == listOf("1"))
+        require(String(progress.body) == "v=0\r\ns=-\r\nt=")
+        require(receives == 1)
+
+        val ok = nextMessage()
+        require(ok is SipResponse && ok.statusCode == 200)
+        require(ok.headers["cseq"] == listOf("2 CANCEL"))
+        require(ok.body.isEmpty())
+        require(receives == 2)
+    }
+
+    @Test
+    fun `datagram body without content length runs to the end of the datagram`() {
+        val notify = datagram(
+            """
+            NOTIFY sip:user@192.0.2.1:5060 SIP/2.0
+            Call-ID: sub1
+            CSeq: 3 NOTIFY
+            Content-Type: application/reginfo+xml
+            """,
+            "<reginfo/>",
+        )
+
+        val message = notify.inputStream().sipDatagramReader().parseMessage()
+        require(message is SipRequest)
+        require(String(message.body) == "<reginfo/>")
+    }
+
+    @Test
+    fun `datagram bytes past content length are dropped with the datagram`() {
+        val trying = datagram(
+            """
+            SIP/2.0 100 Trying
+            Call-ID: call1
+            CSeq: 2 INVITE
+            Content-Length: 0
+            """,
+            "garbage",
+        )
+        val datagrams = ArrayDeque(listOf(trying, cancelOk))
+
+        val first = sipDatagramReader { datagrams.removeFirst() }.parseMessage()
+        require(first is SipResponse && first.statusCode == 100 && first.body.isEmpty())
+        val second = sipDatagramReader { datagrams.removeFirst() }.parseMessage()
+        require(second is SipResponse && second.statusCode == 200)
+    }
+
+    @Test
+    fun `datagram shorter than its content length fails without reading the next one`() {
+        val truncated = sessionProgress.copyOf(sessionProgress.size - 4)
+        val datagrams = ArrayDeque(listOf(truncated, cancelOk))
+
+        try {
+            sipDatagramReader { datagrams.removeFirst() }.parseMessage()
+            throw AssertionError("truncated datagram parsed")
+        } catch (_: SipParseException) {
+        }
+        require(datagrams.size == 1)
+    }
+
     @Test(expected = SipParseException::class)
     fun `reject malformed request line`() {
         parseRaw(

@@ -6,7 +6,6 @@ import android.net.IpSecTransform
 import android.net.Network
 import android.telephony.Rlog
 import java.io.FileDescriptor
-import java.io.InputStream
 import java.io.OutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -67,6 +66,22 @@ private fun createTcpSocket(
 private fun closeUdpSocketFirst(socket: DatagramSocket, label: String) {
     closeQuietly(label) { socket.close() }
 }
+
+private const val SIP_UDP_RECEIVE_BUFFER_BYTES = 128 * 1024
+
+private fun udpReceivePacket() =
+    DatagramPacket(ByteArray(SIP_UDP_RECEIVE_BUFFER_BYTES), SIP_UDP_RECEIVE_BUFFER_BYTES)
+
+private fun receiveSipDatagram(socket: DatagramSocket, packet: DatagramPacket): ByteArray =
+    synchronized(packet) {
+        select(listOf(socket.channel))
+        // The channel's socket adaptor receives at most the packet's current length
+        // and then shrinks that length to the datagram it got: without this reset every
+        // datagram is cut to the smallest one received before it.
+        packet.length = packet.data.size
+        socket.receive(packet)
+        packet.data.copyOf(packet.length)
+    }
 
 
 private fun removeTcpTransportModeTransforms(
@@ -421,7 +436,7 @@ class SipConnectionUdp(
     var localPort: Int
     var remotePort: Int = 0
     lateinit var writer: OutputStream
-    lateinit var reader: SipReader
+    private val receivePacket = udpReceivePacket()
     // we need to keep the transform around or the ipsec transform
     // gets destroyed while still in use
     lateinit var inTransform: IpSecTransform
@@ -461,37 +476,6 @@ class SipConnectionUdp(
                 socket.channel.send(ByteBuffer.wrap(p0), InetSocketAddress(remoteAddr, remotePort))
             }
         }
-        reader = object: InputStream() {
-            val currentDgram = DatagramPacket(ByteArray(128*1024), 128*1024)
-            var currentPosition = 0
-            var currentSize = 0
-
-            fun recvPacket() {
-                // select()
-                select(listOf(getChannel()))
-                socket.receive(currentDgram)
-                currentPosition = 0
-                currentSize = currentDgram.length
-            }
-
-            override fun read(): Int {
-                if (currentPosition >= currentSize) {
-                    recvPacket()
-                }
-                val ret =  currentDgram.data[currentPosition++].toInt()
-                return ret
-            }
-
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                if (currentPosition >= currentSize) {
-                    recvPacket()
-                }
-                val toRead = minOf(len, currentSize - currentPosition)
-                currentDgram.data.copyInto(b, off, currentPosition, currentPosition + toRead)
-                currentPosition += toRead
-                return toRead
-            }
-        }.sipReader()
         connected = true
     }
 
@@ -499,8 +483,9 @@ class SipConnectionUdp(
         return writer
     }
 
+    // One reader per message: it receives the next datagram on its first read.
     override fun gReader(): SipReader {
-        return reader
+        return sipDatagramReader { receiveSipDatagram(socket, receivePacket) }
     }
 
     override fun gLocalPort(): Int {
@@ -554,6 +539,7 @@ class SipConnectionUdpServer(
     lateinit var outTransform: IpSecTransform
 
     private var ipSecManager: IpSecManager? = null
+    private val receivePacket = udpReceivePacket()
 
     init {
         val channel = DatagramChannel.open(if(remoteAddr is Inet6Address) StandardProtocolFamily.INET6 else StandardProtocolFamily.INET)
@@ -580,37 +566,7 @@ class SipConnectionUdpServer(
     }
 
     fun gReader(): SipReader {
-        return object: InputStream() {
-            val currentDgram = DatagramPacket(ByteArray(128*1024), 128*1024)
-            var currentPosition = 0
-            var currentSize = 0
-
-            fun recvPacket() {
-                // select()
-                select(listOf(getChannel()))
-                socket.receive(currentDgram)
-                currentPosition = 0
-                currentSize = currentDgram.length
-            }
-
-            override fun read(): Int {
-                if (currentPosition >= currentSize) {
-                    recvPacket()
-                }
-                val ret = currentDgram.data[currentPosition++].toInt()
-                return ret
-            }
-
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                if (currentPosition >= currentSize) {
-                    recvPacket()
-                }
-                val toRead = minOf(len, currentSize - currentPosition)
-                currentDgram.data.copyInto(b, off, currentPosition, currentPosition + toRead)
-                currentPosition += toRead
-                return toRead
-            }
-        }.sipReader()
+        return sipDatagramReader { receiveSipDatagram(socket, receivePacket) }
     }
 
     fun enableIpsec(

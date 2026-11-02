@@ -370,7 +370,12 @@ fun SipReader.parseMessage(): SipMessage? {
     if (contentLengths.distinct().size > 1) {
         throw SipParseException("Conflicting Content-Length headers: $contentLengths")
     }
-    val body = this.readNBytes2(contentLengths.firstOrNull() ?: 0)
+    // RFC 3261 18.3: over UDP a message without Content-Length ends with its datagram.
+    val body = if (contentLengths.isEmpty() && this.datagram) {
+        this.readRemaining()
+    } else {
+        this.readNBytes2(contentLengths.firstOrNull() ?: 0)
+    }
     // TODO: parse body depending on content type (e.g. multipart)
     val firstLineSplit = firstLine.trim().split(Regex("\\s+"), limit = 3)
     when (firstLineSplit.firstOrNull()) {

@@ -2895,7 +2895,11 @@ fun onWfcDisabled(reason: String) {
         CoroutineScope(Dispatchers.IO).launch {
             var cleanStreamEnd = false
             try {
-                while (parseMessage(mainConnection.gReader(), mainConnection.gWriter())) {
+                while (true) {
+                    val keepReading = parseMessage(mainConnection.gReader(), mainConnection.gWriter())
+                    // Over UDP a datagram that is no valid message is just dropped
+                    // (RFC 3261 18.3); only a socket error ends that flow.
+                    if (!keepReading && mainConnection !is SipConnectionUdp) break
                 }
                 cleanStreamEnd = true
                 Rlog.w(TAG, "Main socket got EOF")
@@ -2967,10 +2971,10 @@ fun onWfcDisabled(reason: String) {
                     Rlog.d(TAG, "Received dgram packet")
 
                     val baIs = ByteArrayInputStream(dgramPacketIn.data, dgramPacketIn.offset, dgramPacketIn.length)
-                    val reader = baIs.sipReader()
+                    val reader = baIs.sipDatagramReader()
                     val writer = UdpSipDialogWriter(dgramPacketIn.address, dgramPacketIn.port)
-                    while (parseMessage(reader, writer)) {
-                    }
+                    // RFC 3261 18.3: a datagram carries exactly one message.
+                    parseMessage(reader, writer)
 
                     writer.flush()
                 }

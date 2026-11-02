@@ -13,14 +13,38 @@ internal class SipParseException(message: String) : IOException(message)
 
 fun InputStream.sipReader(): SipReader = SipReader(this)
 
+/** Reader over one UDP datagram already received, see [SipReader.datagram]. */
+fun InputStream.sipDatagramReader(): SipReader = SipReader(this, datagram = true)
+
+/**
+ * Reader over the next UDP datagram, which [receive] fetches on the first read.
+ * RFC 3261 18.3: a datagram carries exactly one SIP message, so the reader ends
+ * with it: a message can neither wait for nor consume the following datagram.
+ */
+fun sipDatagramReader(receive: () -> ByteArray): SipReader =
+    object : InputStream() {
+        private var datagram: InputStream? = null
+
+        private fun datagram(): InputStream =
+            datagram ?: receive().inputStream().also { datagram = it }
+
+        override fun read(): Int = datagram().read()
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int =
+            datagram().read(b, off, len)
+    }.sipDatagramReader()
+
 /**
  * Byte-oriented SIP reader.
  *
  * SIP bodies may contain arbitrary binary data, so character readers cannot
  * safely frame a message. A one-byte pushback buffer is enough to inspect the
  * first byte of the next physical line while unfolding legacy header lines.
+ *
+ * [datagram]: the input is a single UDP datagram holding one message, whose
+ * body runs to the end of the datagram when Content-Length is missing.
  */
-class SipReader(input: InputStream) : InputStream() {
+class SipReader(input: InputStream, val datagram: Boolean = false) : InputStream() {
     private val input = PushbackInputStream(BufferedInputStream(input), 1)
 
     override fun read(): Int = input.read()
@@ -117,6 +141,8 @@ class SipReader(input: InputStream) : InputStream() {
         }
         return bytes
     }
+
+    fun readRemaining(): ByteArray = input.readBytes()
 }
 
 // lineSequence copied from kotlin sources and adapted to SipReader.
