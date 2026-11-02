@@ -17,6 +17,7 @@ internal data class InDialogInviteMediaSelection(
     val amrTrack: Int,
     val amrTrackDesc: String,
     val amrFmtpAnswer: String,
+    val amrOctetAligned: Boolean,
     val dtmfTrack: Int,
     val dtmfTrackDesc: String,
 )
@@ -105,6 +106,7 @@ internal object SipInDialogInvite {
             amrTrack = amrTrack,
             amrTrackDesc = amrTrackDesc,
             amrFmtpAnswer = amrFmtpAnswer,
+            amrOctetAligned = SipAmrFmtp.octetAligned(amrFmtpAnswer),
             dtmfTrack = dtmfTrack,
             dtmfTrackDesc = dtmfTrackDesc,
         )

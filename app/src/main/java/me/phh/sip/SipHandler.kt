@@ -3726,6 +3726,7 @@ fun onWfcDisabled(reason: String) {
         answerSdp: ByteArray,
         amrTrack: Int,
         amrTrackDesc: String,
+        amrOctetAligned: Boolean,
         dtmfTrack: Int,
         dtmfTrackDesc: String,
         rtpRemoteAddr: InetAddress,
@@ -3752,6 +3753,7 @@ fun onWfcDisabled(reason: String) {
             rtpRemotePort = updateState.rtpRemotePort,
             sdp = updateState.answerSdp,
             remoteContact = updateState.remoteContact,
+            amrFraming = call.amrFraming.renegotiated(amrOctetAligned),
         )
         return updatedCall
     }
@@ -3813,6 +3815,7 @@ fun onWfcDisabled(reason: String) {
             answerSdp = answerSdp,
             amrTrack = amrTrack,
             amrTrackDesc = amrTrackDesc,
+            amrOctetAligned = mediaSelection.amrOctetAligned,
             dtmfTrack = dtmfTrack,
             dtmfTrackDesc = dtmfTrackDesc,
             rtpRemoteAddr = rtpRemoteAddr,
@@ -6227,6 +6230,13 @@ fun onWfcDisabled(reason: String) {
             audioCodec = answer.dialogAudioCodec,
             amrTrack = answer.dialogAmrTrack,
             amrTrackDesc = answer.dialogAmrTrackDesc,
+            // Keep the payload format seen on this dialog's RTP across
+            // 183/200/UPDATE answers that negotiate the same one.
+            amrFraming = currentCall
+                ?.takeIf { it.outgoing && it.callIdOrEmpty() == response.callIdOrEmpty() }
+                ?.amrFraming
+                ?.renegotiated(answer.dialogAmrOctetAligned)
+                ?: SipAmrRtpFraming(answer.dialogAmrOctetAligned),
             dtmfTrack = answer.dialogDtmfTrack,
             dtmfTrackDesc = answer.dialogDtmfTrackDesc,
             // Update from/to/call-id based on the response we got to include the remote tag.
@@ -7216,6 +7226,7 @@ fun onWfcDisabled(reason: String) {
         answerSdp: ByteArray,
         amrTrack: Int,
         amrTrackDesc: String,
+        amrOctetAligned: Boolean,
         dtmfTrack: Int,
         dtmfTrackDesc: String,
         rtpRemoteAddr: InetAddress,
@@ -7242,6 +7253,7 @@ fun onWfcDisabled(reason: String) {
             rtpRemoteAddr = updateState.rtpRemoteAddr,
             rtpRemotePort = updateState.rtpRemotePort,
             remoteContact = updateState.remoteContact,
+            amrFraming = call.amrFraming.renegotiated(amrOctetAligned),
         )
         val updatedCallId = updatedCall.callIdOrEmpty()
         when {
@@ -7346,6 +7358,7 @@ fun onWfcDisabled(reason: String) {
             answerSdp = answerSdp,
             amrTrack = amrTrack,
             amrTrackDesc = amrTrackDesc,
+            amrOctetAligned = mediaSelection.amrOctetAligned,
             dtmfTrack = dtmfTrack,
             dtmfTrackDesc = dtmfTrackDesc,
             rtpRemoteAddr = rtpRemoteAddr,
@@ -7772,6 +7785,7 @@ fun onWfcDisabled(reason: String) {
             audioCodec = incomingOffer.selectedAudioCodec,
             amrTrack = incomingOffer.amrTrack,
             amrTrackDesc = incomingOffer.amrTrackDesc,
+            amrFraming = SipAmrRtpFraming(incomingOffer.amrOctetAligned),
             dtmfTrack = incomingOffer.dtmfTrack,
             dtmfTrackDesc = incomingOffer.dtmfTrackDesc,
             rtpRemoteAddr = incomingOffer.rtpRemoteAddr,
@@ -8708,6 +8722,7 @@ fun onWfcDisabled(reason: String) {
         selectedAudioCodec: NegotiatedAudioCodec,
         amrTrack: Int,
         amrTrackDesc: String,
+        amrOctetAligned: Boolean,
         dtmfTrack: Int,
         dtmfTrackDesc: String,
         callHeaders: Map<String, List<String>>,
@@ -8723,6 +8738,7 @@ fun onWfcDisabled(reason: String) {
             audioCodec = selectedAudioCodec,
             amrTrack = amrTrack,
             amrTrackDesc = amrTrackDesc,
+            amrFraming = SipAmrRtpFraming(amrOctetAligned),
             dtmfTrack = dtmfTrack,
             dtmfTrackDesc = dtmfTrackDesc,
             callHeaders = callHeaders - "require" - "content-type" - "p-access-network-info" + "Supported: replaces, timer".toSipHeadersMap(),
@@ -8917,6 +8933,7 @@ fun onWfcDisabled(reason: String) {
                 selectedAudioCodec = incomingOffer.selectedAudioCodec,
                 amrTrack = incomingOffer.amrTrack,
                 amrTrackDesc = incomingOffer.amrTrackDesc,
+                amrOctetAligned = incomingOffer.amrOctetAligned,
                 dtmfTrack = incomingOffer.dtmfTrack,
                 dtmfTrackDesc = incomingOffer.dtmfTrackDesc,
                 callHeaders = setupState.headers,

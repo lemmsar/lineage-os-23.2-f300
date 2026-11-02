@@ -12,7 +12,9 @@ internal data class OutgoingInviteSdpOffer(
 
 private data class OutgoingInviteSdpMediaOffer(
     val amrNbTrack: Int,
+    val amrNbOctetAlignedTrack: Int,
     val amrWbTrack: Int,
+    val amrWbOctetAlignedTrack: Int,
     val dtmfNbTrack: Int,
     val dtmfWbTrack: Int,
     val offerAmrWb: Boolean,
@@ -68,15 +70,19 @@ internal object SipOutgoingInviteSdp {
         logTag: String,
         amrWbMediaCodecAvailable: Boolean,
     ): OutgoingInviteSdpMediaOffer {
+        // Each AMR codec in both RFC 4867 payload formats, bandwidth-efficient
+        // first, as separate payload types (as Samsung phones on SKT do).
         val amrNbTrack = 97
+        val amrNbOctetAlignedTrack = 96
         val amrWbTrack = 98
+        val amrWbOctetAlignedTrack = 99
         val dtmfNbTrack = 100
         val dtmfWbTrack = 101
         val offerAmrWb = amrWbMediaCodecAvailable
         val allTracks = if (offerAmrWb) {
-            listOf(amrWbTrack, amrNbTrack, dtmfWbTrack, dtmfNbTrack)
+            listOf(amrWbTrack, amrWbOctetAlignedTrack, amrNbTrack, amrNbOctetAlignedTrack, dtmfWbTrack, dtmfNbTrack)
         } else {
-            listOf(amrNbTrack, dtmfNbTrack)
+            listOf(amrNbTrack, amrNbOctetAlignedTrack, dtmfNbTrack)
         }
         val offerBandwidthAs = if (offerAmrWb) {
             SipAudioCodecNegotiator.sdpBandwidthAsKbps(SipAudioCodecs.AMR_WB)
@@ -91,7 +97,9 @@ internal object SipOutgoingInviteSdp {
 
         return OutgoingInviteSdpMediaOffer(
             amrNbTrack = amrNbTrack,
+            amrNbOctetAlignedTrack = amrNbOctetAlignedTrack,
             amrWbTrack = amrWbTrack,
+            amrWbOctetAlignedTrack = amrWbOctetAlignedTrack,
             dtmfNbTrack = dtmfNbTrack,
             dtmfWbTrack = dtmfWbTrack,
             offerAmrWb = offerAmrWb,
@@ -110,7 +118,9 @@ internal object SipOutgoingInviteSdp {
         maxptimeMs: Int,
     ): ByteArray {
         val amrNbTrack = mediaOffer.amrNbTrack
+        val amrNbOctetAlignedTrack = mediaOffer.amrNbOctetAlignedTrack
         val amrWbTrack = mediaOffer.amrWbTrack
+        val amrWbOctetAlignedTrack = mediaOffer.amrWbOctetAlignedTrack
         val dtmfNbTrack = mediaOffer.dtmfNbTrack
         val dtmfWbTrack = mediaOffer.dtmfWbTrack
         val offerAmrWb = mediaOffer.offerAmrWb
@@ -137,6 +147,8 @@ internal object SipOutgoingInviteSdp {
             sdpLines += listOf(
                 "a=rtpmap:$amrWbTrack AMR-WB/16000",
                 "a=fmtp:$amrWbTrack octet-align=0;mode-change-capability=2;max-red=0",
+                "a=rtpmap:$amrWbOctetAlignedTrack AMR-WB/16000",
+                "a=fmtp:$amrWbOctetAlignedTrack octet-align=1;mode-change-capability=2;max-red=0",
                 "a=rtpmap:$dtmfWbTrack telephone-event/16000",
                 "a=fmtp:$dtmfWbTrack 0-15",
             )
@@ -144,6 +156,8 @@ internal object SipOutgoingInviteSdp {
         sdpLines += listOf(
             "a=rtpmap:$amrNbTrack AMR/8000/1",
             "a=fmtp:$amrNbTrack mode-change-capability=2;octet-align=0;max-red=0",
+            "a=rtpmap:$amrNbOctetAlignedTrack AMR/8000/1",
+            "a=fmtp:$amrNbOctetAlignedTrack mode-change-capability=2;octet-align=1;max-red=0",
             "a=rtpmap:$dtmfNbTrack telephone-event/8000",
             "a=fmtp:$dtmfNbTrack 0-15",
         )
@@ -202,7 +216,8 @@ internal object SipOutgoingInviteSdp {
             "^a=fmtp:(\\d+)\\s+.*mode-change-capability=2.*$",
             RegexOption.IGNORE_CASE,
         ).matchEntire(wbRtpmap)?.let { match ->
-            "a=fmtp:${match.groupValues[1]} max-red=0; mode-change-capability=2; octet-align=0"
+            val octetAlign = if (SipAmrFmtp.octetAligned(wbRtpmap)) 1 else 0
+            "a=fmtp:${match.groupValues[1]} max-red=0; mode-change-capability=2; octet-align=$octetAlign"
         } ?: wbRtpmap
 
         return if (normalizedFmtp.startsWith("a=maxptime:", ignoreCase = true)) {

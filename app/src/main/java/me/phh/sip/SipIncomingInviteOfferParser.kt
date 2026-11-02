@@ -117,6 +117,7 @@ internal data class IncomingInviteMediaSelection(
     val amrTrack: Int,
     val amrTrackDesc: String,
     val amrFmtpAnswer: String,
+    val amrOctetAligned: Boolean,
     val dtmfTrack: Int,
     val dtmfTrackDesc: String,
     val allTracks: List<Int>,
@@ -148,7 +149,8 @@ internal object SipIncomingInviteMediaSelector {
                         // For AMR, do not prefer an rtpmap-only payload when valid fmtp payloads exist.
                         codec.startsWith("AMR") && fmtp.isEmpty() -> 100
 
-                        // This stack currently sends bandwidth-efficient AMR, so avoid octet-align=1.
+                        // Prefer bandwidth-efficient AMR when both payload formats are
+                        // offered; octet-align=1 is used when it is the only one.
                         notAdditional.isNotEmpty() && fmtp.contains(notAdditional) -> 90
 
                         // Optional positive preference for codecs/callers where we have one.
@@ -196,6 +198,7 @@ internal object SipIncomingInviteMediaSelector {
                 "desc=$amrTrackDesc fmtp=${amrTrackRequirements.orEmpty()} callId=$incomingCallId",
         )
         val amrFmtpAnswer = amrTrackRequirements ?: SipAudioCodecNegotiator.defaultSpeechFmtpAnswer(amrTrack, selectedAudioCodec)
+        val amrOctetAligned = SipAmrFmtp.octetAligned(amrFmtpAnswer)
 
         val (dtmfTrack, dtmfTrackDesc) =
             lookTrackMatching(SipAudioCodecNegotiator.telephoneEventRtpmapName(selectedAudioCodec)) ?: return null
@@ -208,6 +211,7 @@ internal object SipIncomingInviteMediaSelector {
             amrTrack = amrTrack,
             amrTrackDesc = amrTrackDesc,
             amrFmtpAnswer = amrFmtpAnswer,
+            amrOctetAligned = amrOctetAligned,
             dtmfTrack = dtmfTrack,
             dtmfTrackDesc = dtmfTrackDesc,
             allTracks = allTracks,
@@ -231,6 +235,7 @@ internal data class IncomingInviteOffer(
     val amrTrack: Int,
     val amrTrackDesc: String,
     val amrFmtpAnswer: String,
+    val amrOctetAligned: Boolean,
     val dtmfTrack: Int,
     val dtmfTrackDesc: String,
     val allTracks: List<Int>,
@@ -265,6 +270,7 @@ internal object SipIncomingInviteOfferBuilder {
             amrTrack = mediaSelection.amrTrack,
             amrTrackDesc = mediaSelection.amrTrackDesc,
             amrFmtpAnswer = mediaSelection.amrFmtpAnswer,
+            amrOctetAligned = mediaSelection.amrOctetAligned,
             dtmfTrack = mediaSelection.dtmfTrack,
             dtmfTrackDesc = mediaSelection.dtmfTrackDesc,
             allTracks = mediaSelection.allTracks,

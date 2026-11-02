@@ -11,6 +11,7 @@ internal data class OutgoingDialogSdpAnswer(
     val dialogAudioCodec: NegotiatedAudioCodec,
     val dialogAmrTrack: Int,
     val dialogAmrTrackDesc: String,
+    val dialogAmrOctetAligned: Boolean,
     val dialogDtmfTrack: Int,
     val dialogDtmfTrackDesc: String,
     val rtpRemoteAddr: InetAddress,
@@ -21,6 +22,7 @@ internal data class OutgoingDialogMediaSelection(
     val dialogAudioCodec: NegotiatedAudioCodec,
     val dialogAmrTrack: Int,
     val dialogAmrTrackDesc: String,
+    val dialogAmrOctetAligned: Boolean,
     val dialogDtmfTrack: Int,
     val dialogDtmfTrackDesc: String,
 )
@@ -368,13 +370,14 @@ internal object SipOutgoingDialogSdp {
                 val track = m.split("[: ]+".toRegex()).getOrNull(1)?.toIntOrNull()
                 if (track != null && offeredPayloads.contains(track)) Pair(track, m) else null
             }
+            // Bandwidth-efficient first when the answer keeps both payload
+            // formats; an octet-aligned payload type is used when it is the
+            // only one.
             val sorted = matches.sortedBy { m ->
                 val fmtp = responseTrackRequirements(m.first).orEmpty()
                 when {
-                    fmtp.contains("octet-align=1", ignoreCase = true) &&
-                        notAdditional.isNotEmpty() &&
+                    notAdditional.isNotEmpty() &&
                         fmtp.contains(notAdditional, ignoreCase = true) -> 100
-                    fmtp.contains("octet-align=1", ignoreCase = true) -> 100
                     else -> 0
                 }
             }
@@ -415,11 +418,19 @@ internal object SipOutgoingDialogSdp {
             selectedAmr?.takeIf { selectedDtmf != null } ?: (amrNbTrack to "rtpmap:$amrNbTrack AMR/8000/1")
         val (dialogDtmfTrack, dialogDtmfTrackDesc) =
             selectedDtmf?.takeIf { selectedAmr != null } ?: (dtmfNbTrack to "rtpmap:$dtmfNbTrack telephone-event/8000")
+        val dialogAmrOctetAligned = selectedAmr != null && selectedDtmf != null &&
+            SipAmrFmtp.octetAligned(responseTrackRequirements(dialogAmrTrack))
+        Rlog.d(
+            logTag,
+            "Outgoing answer speech payload track=$dialogAmrTrack " +
+                "format=${SipAmrRtpFraming.formatName(dialogAmrOctetAligned)}",
+        )
 
         return OutgoingDialogMediaSelection(
             dialogAudioCodec = dialogAudioCodec,
             dialogAmrTrack = dialogAmrTrack,
             dialogAmrTrackDesc = dialogAmrTrackDesc,
+            dialogAmrOctetAligned = dialogAmrOctetAligned,
             dialogDtmfTrack = dialogDtmfTrack,
             dialogDtmfTrackDesc = dialogDtmfTrackDesc,
         )
@@ -437,6 +448,7 @@ internal object SipOutgoingDialogSdp {
             dialogAudioCodec = mediaSelection.dialogAudioCodec,
             dialogAmrTrack = mediaSelection.dialogAmrTrack,
             dialogAmrTrackDesc = mediaSelection.dialogAmrTrackDesc,
+            dialogAmrOctetAligned = mediaSelection.dialogAmrOctetAligned,
             dialogDtmfTrack = mediaSelection.dialogDtmfTrack,
             dialogDtmfTrackDesc = mediaSelection.dialogDtmfTrackDesc,
             rtpRemoteAddr = rtpEndpoint.rtpRemoteAddr,

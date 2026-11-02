@@ -47,6 +47,15 @@ internal object SipAudioCodecs {
     )
 }
 
+internal object SipAmrFmtp {
+    private val octetAlignOn = Regex("(^|[\\s;])octet-align\\s*=\\s*1\\s*(;|$)", RegexOption.IGNORE_CASE)
+
+    // RFC 4867 8.1: octet-align=1 selects the octet-aligned payload format;
+    // absent or 0 means bandwidth-efficient.
+    fun octetAligned(fmtp: String?): Boolean =
+        fmtp != null && octetAlignOn.containsMatchIn(fmtp)
+}
+
 internal data class RemoteAudioCodecCandidate(
     val payload: Int,
     val codec: String,
@@ -130,8 +139,8 @@ internal object SipAudioCodecSdpLogger {
         if (candidate.fmtp.contains("octet-align=1", ignoreCase = true)) {
             flags += "octet-align"
         }
-        if (candidate.codec == "AMR" && candidate.rate == 8000 &&
-            !candidate.fmtp.contains("octet-align=1", ignoreCase = true)
+        if ((candidate.codec == "AMR" && candidate.rate == 8000) ||
+            (candidate.codec == "AMR-WB" && candidate.rate == 16000)
         ) {
             flags += "implemented-now"
         }
@@ -169,14 +178,17 @@ internal object SipAudioCodecSdpLogger {
             }
             .minByOrNull { it.offeredOrder }
 
+    // Bandwidth-efficient first when both payload formats are offered.
     fun bestCurrentlyImplementedCandidate(sdp: List<String>): RemoteAudioCodecCandidate? =
         parseRemoteAudioCodecCandidates(sdp)
             .filter {
                 it.codec == SipAudioCodecs.AMR_NB.sdpCodecName &&
-                    it.rate == SipAudioCodecs.AMR_NB.rtpClockRate &&
-                    !it.fmtp.contains("octet-align=1", ignoreCase = true)
+                    it.rate == SipAudioCodecs.AMR_NB.rtpClockRate
             }
-            .minByOrNull { it.offeredOrder }
+            .minWithOrNull(
+                compareBy<RemoteAudioCodecCandidate> { SipAmrFmtp.octetAligned(it.fmtp) }
+                    .thenBy { it.offeredOrder },
+            )
 
     fun widebandDiagnosticSummary(sdp: List<String>): String {
         val candidates = parseRemoteAudioCodecCandidates(sdp)
@@ -222,9 +234,8 @@ internal object SipAudioCodecSdpLogger {
 
         val implementedNowPayloads = candidates
             .filter {
-                it.codec == "AMR" &&
-                    it.rate == 8000 &&
-                    !it.fmtp.contains("octet-align=1", ignoreCase = true)
+                (it.codec == "AMR" && it.rate == 8000) ||
+                    (it.codec == "AMR-WB" && it.rate == 16000)
             }
             .map { it.payload }
 

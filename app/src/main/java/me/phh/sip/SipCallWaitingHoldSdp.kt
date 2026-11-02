@@ -21,7 +21,11 @@ internal object SipCallWaitingHoldSdp {
             .trim('<', '>', ' ')
             .ifBlank { myTel.ifBlank { "phh" } }
         val bandwidth = SipAudioCodecNegotiator.sdpBandwidthAsKbps(call.audioCodec)
-        val speechFmtp = SipAudioCodecNegotiator.defaultSpeechFmtpAnswer(call.amrTrack, call.audioCodec)
+        val speechFmtp = SipAudioCodecNegotiator.defaultSpeechFmtpAnswer(
+            track = call.amrTrack,
+            audioCodec = call.audioCodec,
+            octetAligned = call.amrFraming.negotiatedOctetAligned,
+        )
         val lines = listOf(
             "v=0",
             "o=$owner 1 $sessionVersion IN $ipType ${localAddress.hostAddress}",

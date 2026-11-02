@@ -88,6 +88,7 @@ internal data class UpdateSdpMediaSelection(
     val amrTrack: Int,
     val amrTrackDesc: String,
     val amrFmtpAnswer: String,
+    val amrOctetAligned: Boolean,
     val dtmfTrack: Int,
     val dtmfTrackDesc: String,
 )
@@ -171,6 +172,7 @@ internal object SipUpdateSdpMediaSelector {
             amrTrack = amrTrack,
             amrTrackDesc = amrTrackDesc,
             amrFmtpAnswer = amrFmtpAnswer,
+            amrOctetAligned = SipAmrFmtp.octetAligned(amrFmtpAnswer),
             dtmfTrack = dtmfTrack,
             dtmfTrackDesc = dtmfTrackDesc,
         )
@@ -201,9 +203,9 @@ internal object SipUpdateSdpAnswerNegotiator {
         val sorted = matches.sortedBy { m ->
             val fmtp = trackRequirements(attributes, m.first).orEmpty()
             when {
-                // Our RTP encoder currently sends AMR-NB bandwidth-efficient frames.
                 // SDP without octet-align defaults to octet-align=0, so prefer that
-                // over octet-align=1 when carriers offer both forms in UPDATE.
+                // over octet-align=1 when carriers offer both forms in UPDATE; an
+                // octet-aligned payload type alone is still used.
                 codec.startsWith("AMR") && fmtp.contains("octet-align=1", ignoreCase = true) -> 100
                 codec.startsWith("AMR") && fmtp.isEmpty() -> 0
                 notAdditional.isNotEmpty() && fmtp.contains(notAdditional, ignoreCase = true) -> 90
