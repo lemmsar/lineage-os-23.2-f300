@@ -59,7 +59,7 @@ function blob_fixup() {
             "${PATCHELF}" --remove-needed libpowermanager.so "${2}"
             ;;
         # Shims (23.2 has no TARGET_LD_SHIM_LIBS)
-        vendor/lib/libqomx_jpegenc.so)
+        vendor/lib/libqomx_jpegenc.so|vendor/lib/libmmqjpeg_codec.so)
             "${PATCHELF}" --add-needed libboringssl-compat.so "${2}"
             ;;
         vendor/lib/libmmcamera2_stats_algorithm.so|vendor/bin/mpdecision|vendor/bin/mm-qcamera-daemon)
