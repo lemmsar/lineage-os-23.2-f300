@@ -20,6 +20,24 @@ private fun quoteDigestOpaque(opaque: String?): String {
     return ",opaque=\"$escaped\""
 }
 
+/*
+ * Tag and length bytes of an AUTHENTICATE response, without the values (TS 31.102 7.1.2.1:
+ * 'DB' L RES L CK L IK [L Kc] on success, 'DC' L AUTS on a synchronisation failure).
+ */
+private fun akaResponseLayout(response: ByteArray): String {
+    val parts = mutableListOf("total=${response.size}", "tag=0x%02x".format(response[0].toInt() and 0xff))
+    val names = if ((response[0].toInt() and 0xff) == 0xdc) listOf("AUTS") else listOf("RES", "CK", "IK", "Kc")
+    var offset = 1
+    for (name in names) {
+        if (offset >= response.size) break
+        val length = response[offset].toInt() and 0xff
+        parts += "$name len=$length at=${offset + 1}"
+        offset += 1 + length
+    }
+    if (offset != response.size) parts += "trailing=${response.size - offset}"
+    return parts.joinToString(" ")
+}
+
 fun sipAkaChallenge(tm: TelephonyManager, nonceB64: String): SipAkaResult {
     return when (val result = sipAkaChallengeForRegistration(tm, nonceB64)) {
         is SipAkaChallengeResult.Success -> result.akaResult
@@ -54,6 +72,10 @@ fun sipAkaChallengeForRegistration(
 
     if (response.isEmpty()) {
         throw Exception("AKA Challenge from SIP returned empty response")
+    }
+
+    if (SipIpsecDebug.enabled()) {
+        Rlog.i(TAG, "AKA response layout: ${akaResponseLayout(response)}")
     }
 
     val responseTag = response[0].toInt() and 0xff
@@ -102,6 +124,13 @@ fun sipAkaChallengeForRegistration(
     val ik = (0 until ikLen).map { responseStream.nextByte() }.toList()
 
     Rlog.d(TAG, "USIM AKA authentication succeeded resLen=$resLen ckLen=$ckLen ikLen=$ikLen")
+    if (SipIpsecDebug.fullKeys()) {
+        Rlog.w(
+            TAG,
+            "AKA keys (ipsec_debug=2, development only): RES=${SipIpsecDebug.hex(res.toByteArray())} " +
+                "CK=${SipIpsecDebug.hex(ck.toByteArray())} IK=${SipIpsecDebug.hex(ik.toByteArray())}",
+        )
+    }
     return SipAkaChallengeResult.Success(
         SipAkaResult(res = res.toByteArray(), ck = ck.toByteArray(), ik = ik.toByteArray())
     )
