@@ -345,6 +345,12 @@ service qseecomd /vendor/bin/qseecomd
     user root
     group root
 
+# rild (vendor.ril-daemon) serves its IRadio only to the IRadio 1.4 wrapper. When the wrapper
+# dies, rild keeps the state of that session (data calls, pending requests) that telephony has
+# dropped; restart it with the wrapper so that both start clean.
+on property:init.svc.vendor.radio-1-4-g2=restarting
+    restart vendor.ril-daemon
+
 service rmt_storage /vendor/bin/rmt_storage
     class core
     user root
