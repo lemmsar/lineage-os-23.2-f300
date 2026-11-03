@@ -156,6 +156,9 @@ internal data class SipCarrierPolicyOverlay(
                 ?: base.subscribeRegEvent,
             registerGruuSupported = booleans["register_gruu_supported"]
                 ?: base.registerGruuSupported,
+            registerContactProfile = strings["register_contact_profile"]
+                ?.let(SipRegisterContactProfile::fromValue)
+                ?: base.registerContactProfile,
             forceCsfbDialStrings = stringArrays["force_csfb_dial_strings"]
                 ?.toSet() ?: base.forceCsfbDialStrings,
             plainTelShortCodes = stringArrays["plain_tel_short_codes"]

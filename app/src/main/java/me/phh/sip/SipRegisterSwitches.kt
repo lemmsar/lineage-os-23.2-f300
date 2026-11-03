@@ -19,6 +19,8 @@ import android.os.SystemProperties
  * ipsec               0: no sec-agree (no Security-Client, no IPsec SAs; the REGISTER with the
  *                     AKA answer goes to port 5060 in clear), 1: sec-agree, instead of the
  *                     carrier policy
+ * contact_profile     skt_stock or default: REGISTER Contact shape, instead of the carrier
+ *                     policy register_contact_profile
  */
 internal object SipRegisterSwitches {
     const val PROP_TRANSPORT = "persist.sys.phhims.transport"
@@ -27,6 +29,7 @@ internal object SipRegisterSwitches {
     const val PROP_VIA_PORT = "persist.sys.phhims.via_port"
     const val PROP_IP_VERSION = "persist.sys.phhims.ip_version"
     const val PROP_IPSEC = "persist.sys.phhims.ipsec"
+    const val PROP_CONTACT_PROFILE = "persist.sys.phhims.contact_profile"
 
     // null: no override.
     fun udpOverride(): Boolean? =
@@ -58,10 +61,17 @@ internal object SipRegisterSwitches {
             else -> null
         }
 
+    // Empty or unknown: no override.
+    fun contactProfileOverride(): SipRegisterContactProfile? =
+        SystemProperties.get(PROP_CONTACT_PROFILE, "").trim()
+            .takeIf { it.isNotEmpty() }
+            ?.let(SipRegisterContactProfile::fromValue)
+
     fun summary(): String =
         "transport=${SystemProperties.get(PROP_TRANSPORT, "")} " +
             "initial_from_port_c=${initialFromPortC()} via_rport=${viaRport()} " +
             "via_port=${if (viaClientPort()) "c" else "s"} " +
             "ip_version=${SystemProperties.get(PROP_IP_VERSION, "")} " +
-            "ipsec=${SystemProperties.get(PROP_IPSEC, "")}"
+            "ipsec=${SystemProperties.get(PROP_IPSEC, "")} " +
+            "contact_profile=${SystemProperties.get(PROP_CONTACT_PROFILE, "")}"
 }

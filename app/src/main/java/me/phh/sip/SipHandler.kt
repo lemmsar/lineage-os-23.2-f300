@@ -281,7 +281,11 @@ class SipHandler(
         To: <$registerPublicIdentity>
         """.toSipHeadersMap() + generateCallId()
     private var commonHeaders = "".toSipHeadersMap()
+    // contact: Contact of in-dialog requests. registerContact: Contact of REGISTER, shaped by
+    // the register Contact profile read at connect.
     private var contact = ""
+    private var registerContact = ""
+    private var registerContactProfile = SipRegisterContactProfile.DEFAULT
     private var mySip = ""
     private var myTel = ""
 
@@ -1022,6 +1026,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         registerSecurityClientOverride = null
         selectedSecurityClientForPromotedRegister = null
         contact = ""
+        registerContact = ""
         mySip = ""
         myTel = ""
         imsReady = false
@@ -2248,6 +2253,8 @@ fun onWfcDisabled(reason: String) {
                 "ipsec=${carrierSettings.ipsecSupported} mss=${carrierSettings.mssSize}",
         )
         Rlog.i(TAG, "Registration switches: ${SipRegisterSwitches.summary()}")
+        registerContactProfile = carrierSettings.registerContactProfile
+        Rlog.i(TAG, "REGISTER Contact profile $registerContactProfile")
         plainSocket = if (isControlSocketUdp)
             SipConnectionUdp(network, pcscfAddr, localAddr)
         else
@@ -3366,14 +3373,16 @@ fun onWfcDisabled(reason: String) {
             voiceEnabled = effectiveVoiceEnabled(),
             smsIpEnabled = effectiveSmsIpEnabled(),
             expiresSeconds = carrierSettings.registrationExpiresSeconds,
+            contactProfile = registerContactProfile,
         )
         contact = update.contact
+        registerContact = update.registerContact
         registerHeaders += update.headers
         commonHeaders += update.headers
     }
 
     private fun updateRegistrationContact(socket: SipConnection) {
-        contact = SipCommonHeaderBuilder.build(
+        val update = SipCommonHeaderBuilder.build(
             socket = socket,
             serverPort = serverSocket.localPort,
             imei = imei,
@@ -3381,7 +3390,10 @@ fun onWfcDisabled(reason: String) {
             voiceEnabled = effectiveVoiceEnabled(),
             smsIpEnabled = effectiveSmsIpEnabled(),
             expiresSeconds = carrierSettings.registrationExpiresSeconds,
-        ).contact
+            contactProfile = registerContactProfile,
+        )
+        contact = update.contact
+        registerContact = update.registerContact
     }
 
     fun register(_writer: OutputStream? = null) {
@@ -3409,7 +3421,7 @@ fun onWfcDisabled(reason: String) {
             realm = registerTargetRealm,
             registerHeaders = registerHeaders,
             registerCounter = registerCounter,
-            contact = contact,
+            contact = registerContact,
             akaDigest = akaDigest,
             ipsecSettings = ipsecSettings,
             clientPort = socket.gLocalPort(),
@@ -3423,6 +3435,7 @@ fun onWfcDisabled(reason: String) {
             supportGruu = carrierSettings.registerGruuSupported,
             supportSecurityAgreement = carrierSettings.ipsecSupported,
             registrationExpiresSeconds = carrierSettings.registrationExpiresSeconds,
+            sendExpiresHeader = registerContactProfile.sendsExpiresHeader,
         )
         val registerBytesWithNetworkHeaders = addCarrierRegisterNetworkHeaders(msg.toByteArray())
         Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")

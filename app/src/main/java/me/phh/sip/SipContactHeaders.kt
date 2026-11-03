@@ -4,6 +4,8 @@ package me.phh.sip
 import java.net.Inet6Address
 
 object SipContactHeaders {
+    private const val MMTEL_ICSI_REF =
+        "+g.3gpp.icsi-ref=\"urn%3Aurn-7%3A3gpp-service.ims.icsi.mmtel\""
     private const val MMTEL_CONTACT_FEATURES =
         "+g.3gpp.icsi-ref=\"urn%3Aurn-7%3A3gpp-service.ims.icsi.mmtel\";+g.3gpp.smsip;audio"
     private const val SMS_ONLY_CONTACT_FEATURES = "+g.3gpp.smsip"
@@ -57,6 +59,46 @@ object SipContactHeaders {
         return """<sip:$userPart@$localEndpoint;transport=$transport>;expires=$expiresSeconds;+sip.instance="$sipInstance";$serviceFeatures"""
             .trimEnd(';')
     }
+
+    /**
+     * REGISTER Contact of the stock SK Telecom client (LG F300S20m): no transport parameter in
+     * the URI, voice and video feature tags with the MMTEL ICSI and v_cc, no +sip.instance, no
+     * +g.3gpp.smsip, and the registration time only as the expires parameter.
+     */
+    fun sktStockRegistrationContact(
+        userPart: String,
+        localEndpoint: String,
+        expiresSeconds: Int,
+    ): String =
+        """<sip:$userPart@$localEndpoint>;audio;video;$MMTEL_ICSI_REF;v_cc;expires=$expiresSeconds"""
+
+    /**
+     * Contact of REGISTER for [profile]. The stock SKT form is a voice registration: without
+     * voice it falls back to the default Contact.
+     */
+    fun registrationContactFor(
+        profile: SipRegisterContactProfile,
+        userPart: String,
+        localEndpoint: String,
+        transport: String,
+        sipInstance: String,
+        voiceEnabled: Boolean,
+        smsIpEnabled: Boolean,
+        expiresSeconds: Int,
+    ): String =
+        if (profile == SipRegisterContactProfile.SKT_STOCK && voiceEnabled) {
+            sktStockRegistrationContact(userPart, localEndpoint, expiresSeconds)
+        } else {
+            registrationContact(
+                userPart = userPart,
+                localEndpoint = localEndpoint,
+                transport = transport,
+                sipInstance = sipInstance,
+                voiceEnabled = voiceEnabled,
+                smsIpEnabled = smsIpEnabled,
+                expiresSeconds = expiresSeconds,
+            )
+        }
 
     fun viaHeaders(socket: SipConnection, localEndpoint: String): SipHeadersMap {
         val transport = if (socket is SipConnectionTcp) "TCP" else "UDP"
