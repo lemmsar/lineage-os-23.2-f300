@@ -93,7 +93,16 @@
          registration_expires_seconds and sdp_bandwidth_as_amr_wb_kbps: the values of the stock
          F300S20m IMS client for SKT (600 s registrations, re-registered before they lapse;
          b=AS:49 for AMR-WB, enough for 23.85 kbit/s octet-aligned over IPv6). A registration
-         the stack can no longer refresh lapses within ten minutes. -->
+         the stack can no longer refresh lapses within ten minutes.
+         register_contact_profile=skt_stock and sip_local_port=5060: the REGISTER Contact of
+         the stock client (<sip:user@address:5060>;audio;video;MMTEL icsi-ref;v_cc;expires=600,
+         no +sip.instance, no +g.3gpp.smsip, no transport parameter, no Expires header) and
+         all SIP on one UDP socket on port 5060 (REGISTER and INVITE source port, Via and
+         Contact) with a TCP listener on 5060, as the stock client. Under test: registration
+         and outgoing calls work, but every incoming call came over CS with no SIP request
+         reaching the phone; these values check whether the network then delivers incoming
+         calls over IMS. persist.sys.phhims.contact_profile=default and
+         persist.sys.phhims.local_port=0 switch them off for an A/B test. -->
     <carrier mccmnc="450005" name="SK Telecom Korea">
         <boolean name="control_socket_udp" value="true" />
         <boolean name="subscribe_reg_event" value="false" />
@@ -104,6 +113,8 @@
         <boolean name="ipsec_supported" value="false" />
         <boolean name="require_isim_identity" value="true" />
         <string name="registration_403_pcscf_policy" value="PERMANENT_STOP" />
+        <string name="register_contact_profile" value="skt_stock" />
+        <long name="sip_local_port" value="5060" />
     </carrier>
 
     <!-- AOSP canonical carrierId 31. -->
