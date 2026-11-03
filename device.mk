@@ -224,6 +224,11 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/permissions/privapp-permissions-me.phh.ims.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/privapp-permissions-me.phh.ims.xml
 
+# The stock SKT RIL told the modem whether a VoLTE call is active (LG VSS QMI,
+# LGE_MODEM_INFO_SKT_VTCALL_STATE); vss_volte_state does it for PhhIms.
+PRODUCT_PACKAGES += \
+    vss_volte_state
+
 # IRDA
 PRODUCT_PACKAGES += \
     android.hardware.ir@1.0-impl \

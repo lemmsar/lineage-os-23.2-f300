@@ -1,0 +1,12 @@
+# PhhIms sets sys.phhims.volte_call to 1 when the first IMS call becomes active,
+# to 0 when the last one ends and to 0 when IMS starts. Each change (re)starts the
+# helper with the current value; init expands the property when it starts it, so
+# a change while the previous run is busy is not lost.
+service vendor.vss_volte /vendor/bin/vss_volte_state ${sys.phhims.volte_call:-0}
+    user radio
+    group radio net_raw
+    disabled
+    oneshot
+
+on property:sys.phhims.volte_call=*
+    restart vendor.vss_volte
