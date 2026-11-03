@@ -194,6 +194,10 @@ internal data class SipCarrierPolicyOverlay(
             registrationExpiresSeconds = longs["registration_expires_seconds"]
                 ?.toInt() ?: base.registrationExpiresSeconds,
             mssSize = longs["mss_size"]?.toInt() ?: base.mssSize,
+            sipLocalPort = longs["sip_local_port"]
+                ?.takeIf { it in 0L..65535L }
+                ?.toInt()
+                ?: base.sipLocalPort,
             pcscfPreference = longs["pcscf_preference"]?.toInt()
                 ?: base.pcscfPreference,
             sosUrnRequired = booleans["sos_urn_required"]

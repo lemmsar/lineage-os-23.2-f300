@@ -351,6 +351,9 @@ class SipConnectionTcpServer(
 
     init {
         serverSocket = ServerSocket()
+        // A fixed port (sip_local_port) is bound again at every connect, maybe while flows
+        // accepted on the previous listener are still in TIME_WAIT.
+        serverSocket.reuseAddress = true
         serverSocket.bind(InetSocketAddress(localAddr, localPort))
         serverSocketFd =
             serverSocket.javaClass.getMethod("getFileDescriptor\$").invoke(serverSocket)
@@ -527,29 +530,66 @@ class SipConnectionUdp(
     }
 }
 
-class SipConnectionUdpServer(
+class SipConnectionUdpServer private constructor(
     val network: Network,
     val remoteAddr: InetAddress,
     val localAddr: InetAddress,
-    val localPort: Int) {
+    val localPort: Int,
+    val socket: DatagramSocket,
+    // false: [socket] is the socket of the main UDP connection, which closes it.
+    private val ownsSocket: Boolean,
+) {
+    constructor(
+        network: Network,
+        remoteAddr: InetAddress,
+        localAddr: InetAddress,
+        localPort: Int,
+    ) : this(
+        network,
+        remoteAddr,
+        localAddr,
+        localPort,
+        bindUdpServerSocket(network, remoteAddr, localAddr, localPort),
+        ownsSocket = true,
+    )
 
-    val socket: DatagramSocket
-    val socketFd : FileDescriptor
+    companion object {
+        private fun bindUdpServerSocket(
+            network: Network,
+            remoteAddr: InetAddress,
+            localAddr: InetAddress,
+            localPort: Int,
+        ): DatagramSocket {
+            val channel = DatagramChannel.open(if(remoteAddr is Inet6Address) StandardProtocolFamily.INET6 else StandardProtocolFamily.INET)
+            channel.bind(InetSocketAddress(localAddr, localPort))
+            val socket = channel.socket()
+            network.bindSocket(socket)
+            return socket
+        }
+
+        /**
+         * The UDP server on the socket of [connection] (sip_local_port with UDP control): one
+         * socket sends and receives requests and responses. It has a single reader.
+         */
+        fun sharing(connection: SipConnectionUdp): SipConnectionUdpServer =
+            SipConnectionUdpServer(
+                connection.network,
+                connection.remoteAddr,
+                connection.localAddr,
+                connection.localPort,
+                connection.socket,
+                ownsSocket = false,
+            )
+    }
+
+    val socketFd : FileDescriptor =
+        socket.javaClass.getMethod("getFileDescriptor\$").invoke(socket)
+            as FileDescriptor
     lateinit var inTransform: IpSecTransform
     lateinit var outTransform: IpSecTransform
 
     private var ipSecManager: IpSecManager? = null
     private val receivePacket = udpReceivePacket()
-
-    init {
-        val channel = DatagramChannel.open(if(remoteAddr is Inet6Address) StandardProtocolFamily.INET6 else StandardProtocolFamily.INET)
-        channel.bind(InetSocketAddress(localAddr, localPort))
-        socket = channel.socket()
-        network.bindSocket(socket)
-        socketFd =
-            socket.javaClass.getMethod("getFileDescriptor\$").invoke(socket)
-                as FileDescriptor
-    }
 
     fun send(bytes: ByteArray, remoteAddress: InetAddress, remotePort: Int): Int {
         val channel = socket.channel
@@ -574,6 +614,7 @@ class SipConnectionUdpServer(
         inTransform: IpSecTransform,
         outTransform: IpSecTransform
     ) {
+        check(ownsSocket) { "No IPsec on the UDP server sharing the main socket" }
         this.ipSecManager = ipSecManager
         this.inTransform = inTransform
         ipSecManager.applyTransportModeTransform(
@@ -590,6 +631,8 @@ class SipConnectionUdpServer(
     }
 
         fun close() {
+        // A shared socket is closed with the main UDP connection.
+        if (!ownsSocket) return
         closeUdpSocketFirst(socket, "UDP server socket")
         removeUdpTransportModeTransforms(ipSecManager, socket, "UDP server socket")
         removeFdTransportModeTransforms(ipSecManager, socketFd, "UDP server fd")

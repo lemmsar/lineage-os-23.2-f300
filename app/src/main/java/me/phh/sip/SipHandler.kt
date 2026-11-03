@@ -153,6 +153,9 @@ class SipHandler(
         get() = SipRegisterSwitches.udpOverride() ?: carrierSettings.useUdpControlSocket()
     // persist.sys.phhims.initial_from_port_c: the initial REGISTER socket is the port-c socket.
     private var initialRegisterFromPortC = false
+    // sip_local_port with UDP control: plainSocket, socket and serverSocketUdp are one UDP
+    // socket (SipLocalPortMode.SHARED_UDP).
+    private var sharedUdpSipSocket = false
     val requireNonsessAka = carrierSettings.requireNonsessAka
 
     // Home domain, private and public identity: from the ISIM when its records
@@ -2063,6 +2066,8 @@ fun onWfcDisabled(reason: String) {
     private fun readPlainRegisterReply(plainSocket: SipConnection): SipMessage? {
         return if (plainSocket is SipConnectionTcp) {
             plainSocket.gReader().parseMessage()
+        } else if (sharedUdpSipSocket) {
+            plainSocket.gReader().parseMessage()
         } else {
             // In some IMS servers, in UDP send mode, message might come back to plainSocket or to serverSocketUdp
             if (select(listOf(serverSocketUdp.getChannel(), plainSocket.getChannel())) == 0)
@@ -2255,27 +2260,61 @@ fun onWfcDisabled(reason: String) {
         Rlog.i(TAG, "Registration switches: ${SipRegisterSwitches.summary()}")
         registerContactProfile = carrierSettings.registerContactProfile
         Rlog.i(TAG, "REGISTER Contact profile $registerContactProfile")
-        plainSocket = if (isControlSocketUdp)
-            SipConnectionUdp(network, pcscfAddr, localAddr)
-        else
-            SipConnectionTcp(network, pcscfAddr, localAddr)
-        connectSipSocketWithWatchdog(plainSocket, 5060, "plain initial")
-        initialRegisterFromPortC =
-            plainSocket is SipConnectionUdp && SipRegisterSwitches.initialFromPortC()
-        socket = if (initialRegisterFromPortC) {
-            // The initial REGISTER goes out from port-c itself; the protected socket is bound
-            // to the same port once this one is closed (after the 401).
-            plainSocket
-        } else if (plainSocket is SipConnectionTcp)
-                SipConnectionTcp(network, pcscfAddr, plainSocket.gLocalAddr())
+        val requestedLocalPort = carrierSettings.sipLocalPort
+        val localPortPlan = SipLocalPortPlan.resolve(
+            requestedPort = requestedLocalPort,
+            udpControl = isControlSocketUdp,
+            secAgree = carrierSettings.ipsecSupported,
+        )
+        if (requestedLocalPort != 0 && localPortPlan.mode == SipLocalPortMode.EPHEMERAL) {
+            Rlog.w(
+                TAG,
+                "Ignoring SIP local port $requestedLocalPort with sec-agree: the protected " +
+                    "ports are negotiated",
+            )
+        }
+        sharedUdpSipSocket = localPortPlan.mode == SipLocalPortMode.SHARED_UDP
+        if (sharedUdpSipSocket) {
+            // One UDP socket on the fixed port, as the stock SKT client: the initial and the
+            // authenticated REGISTER and every later request and response leave from it, and
+            // everything sent to the port arrives on it. Two UDP sockets cannot both receive
+            // on the port, so it is also the UDP server; the TCP server listens on the port.
+            val sharedSocket = SipConnectionUdp(network, pcscfAddr, localAddr, localPortPlan.port)
+            plainSocket = sharedSocket
+            connectSipSocketWithWatchdog(plainSocket, 5060, "plain initial")
+            initialRegisterFromPortC = false
+            socket = sharedSocket
+            serverSocket =
+                SipConnectionTcpServer(network, pcscfAddr, sharedSocket.gLocalAddr(), localPortPlan.port)
+            serverSocketUdp = SipConnectionUdpServer.sharing(sharedSocket)
+        } else {
+            plainSocket = if (isControlSocketUdp)
+                SipConnectionUdp(network, pcscfAddr, localAddr)
             else
-                SipConnectionUdp(network, pcscfAddr, plainSocket.gLocalAddr())
-        serverSocket =
-            SipConnectionTcpServer(network, pcscfAddr, plainSocket.gLocalAddr(), socket.gLocalPort() + 1)
-        serverSocketUdp =
-            SipConnectionUdpServer(network, pcscfAddr, plainSocket.gLocalAddr(), socket.gLocalPort() + 1)
+                SipConnectionTcp(network, pcscfAddr, localAddr)
+            connectSipSocketWithWatchdog(plainSocket, 5060, "plain initial")
+            initialRegisterFromPortC =
+                plainSocket is SipConnectionUdp && SipRegisterSwitches.initialFromPortC()
+            socket = if (initialRegisterFromPortC) {
+                // The initial REGISTER goes out from port-c itself; the protected socket is bound
+                // to the same port once this one is closed (after the 401).
+                plainSocket
+            } else if (plainSocket is SipConnectionTcp)
+                    SipConnectionTcp(network, pcscfAddr, plainSocket.gLocalAddr())
+                else
+                    SipConnectionUdp(network, pcscfAddr, plainSocket.gLocalAddr())
+            val serverPort = if (localPortPlan.mode == SipLocalPortMode.FIXED_SERVERS) {
+                localPortPlan.port
+            } else {
+                socket.gLocalPort() + 1
+            }
+            serverSocket =
+                SipConnectionTcpServer(network, pcscfAddr, plainSocket.gLocalAddr(), serverPort)
+            serverSocketUdp =
+                SipConnectionUdpServer(network, pcscfAddr, plainSocket.gLocalAddr(), serverPort)
+        }
 
-        Rlog.d(TAG, "SIP ports ${imsDualSimDebugContext("src=${socket.gLocalPort()} tcpServer=${serverSocket.localPort} udpServer=${serverSocketUdp.localPort}")}")
+        Rlog.d(TAG, "SIP ports ${imsDualSimDebugContext("mode=${localPortPlan.mode} src=${socket.gLocalPort()} tcpServer=${serverSocket.localPort} udpServer=${serverSocketUdp.localPort}")}")
         updateCommonHeaders(plainSocket)
         register(plainSocket.gWriter())
     }
@@ -2341,9 +2380,14 @@ fun onWfcDisabled(reason: String) {
             socket.gReader().parseMessage()
         } else if (socket is SipConnectionUdp) {
             // The P-CSCF answers to the Via port (port-s) or, with rport or as TS 33.203 has
-            // it for UDP, to the source port (port-c): wait on both. Over UDP the request is
-            // sent again while no answer comes (RFC 3261 timer E: T1 doubling up to T2).
-            val channels = listOf(serverSocketUdp.getChannel(), socket.getChannel())
+            // it for UDP, to the source port (port-c): wait on both (one socket when they are
+            // shared). Over UDP the request is sent again while no answer comes (RFC 3261
+            // timer E: T1 doubling up to T2).
+            val channels = if (sharedUdpSipSocket) {
+                listOf(socket.getChannel())
+            } else {
+                listOf(serverSocketUdp.getChannel(), socket.getChannel())
+            }
             var interval = SIP_T1_MS
             var ready = select(channels, interval)
             while (ready == -1) {
@@ -2357,7 +2401,7 @@ fun onWfcDisabled(reason: String) {
                 interval = minOf(interval * 2, SIP_T2_MS)
                 ready = select(channels, interval)
             }
-            if (ready == 0)
+            if (ready == 0 && !sharedUdpSipSocket)
                 serverSocketUdp.gReader().parseMessage()
             else
                 socket.gReader().parseMessage()
@@ -2799,7 +2843,10 @@ fun onWfcDisabled(reason: String) {
         registerChallenge = akaChallengeResult.registerChallenge
         val akaResult = akaChallengeResult.akaResult
 
-        plainSocket.close()
+        // The shared UDP socket carries the authenticated REGISTER as well.
+        if (!sharedUdpSipSocket) {
+            plainSocket.close()
+        }
         if (initialRegisterFromPortC) {
             socket = SipConnectionUdp(
                 network,
@@ -2895,9 +2942,16 @@ fun onWfcDisabled(reason: String) {
         }
         Rlog.d(TAG, "Starting SIP reader loops generation=$readerGeneration")
 
-        startMainSipReaderLoop(readerGeneration)
+        if (sharedUdpSipSocket) {
+            // One reader for the shared UDP socket (a second one would take datagrams from
+            // it): requests are answered as on the UDP server, responses go to their
+            // transactions, and losing the socket loses the main flow.
+            startUdpServerSipReaderLoop(readerGeneration, mainFlow = true)
+        } else {
+            startMainSipReaderLoop(readerGeneration)
+            startUdpServerSipReaderLoop(readerGeneration)
+        }
         startTcpServerSipReaderLoop(readerGeneration)
-        startUdpServerSipReaderLoop(readerGeneration)
     }
 
     private fun isStaleSipReaderLoop(readerGeneration: Int, reason: String): Boolean {
@@ -2986,7 +3040,7 @@ fun onWfcDisabled(reason: String) {
         }
     }
 
-    private fun startUdpServerSipReaderLoop(readerGeneration: Int) {
+    private fun startUdpServerSipReaderLoop(readerGeneration: Int, mainFlow: Boolean = false) {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val bufferIn = ByteArray(128 * 1024)
@@ -3009,7 +3063,14 @@ fun onWfcDisabled(reason: String) {
                     return@launch
                 }
 
-                Rlog.d(TAG, "Got exception in UDP server socket", t)
+                if (!mainFlow) {
+                    Rlog.d(TAG, "Got exception in UDP server socket", t)
+                    return@launch
+                }
+                Rlog.w(TAG, "Got exception in shared UDP SIP socket", t)
+                if (shouldReconnectAfterSipTransportLoss("shared UDP SIP socket lost")) {
+                    reconnectIms("shared UDP SIP socket lost")
+                }
             }
         }
     }
