@@ -1184,9 +1184,31 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         incomingAcceptedAwaitingAck.set(false)
         incomingHangupAfterAck.set(false)
         terminatedIncomingCallIds.clear()
+        val droppedCall = currentCall
         currentCall = null
         pendingSwapHeldActiveCall = null
-        clearHeldForegroundCall(reason = "IMS reconnect")
+        val droppedHeldCall = clearHeldForegroundCall(reason = "IMS reconnect")
+        // The SIP state of these calls is gone with the connection: end them in telephony too,
+        // or an incoming call stays ringing there and blocks answering the next one. Outgoing
+        // calls are left to the outgoing setup failure paths (CS retry).
+        listOfNotNull(droppedCall, droppedHeldCall)
+            .filter { !it.outgoing }
+            .mapNotNull { it.callIdOrNull() }
+            .distinct()
+            .forEach { callId ->
+                Rlog.w(TAG, "Ending incoming call in telephony: IMS connection dropped callId=$callId")
+                onCancelledCall?.invoke(
+                    Object(),
+                    "IMS connection dropped",
+                    SipRemoteDialogTermination.remoteEndExtras(
+                        logTag = TAG,
+                        callId = callId,
+                        isBye = true,
+                        isOutgoingCall = false,
+                        outgoingConnectedNotified = false,
+                    ),
+                )
+            }
         clearPendingWaitingInvite(reason = "IMS reconnect")
         clearPendingOutgoingInvite(closeRtpSocket = true, reason = "IMS reconnect")
         callGeneration.incrementAndGet()
