@@ -429,17 +429,24 @@ class SipHandler(
                 .orEmpty()
 
             val protectedClient = protectedUdpClient
+            // UDP control: the protected control flow itself is the client flow.
+            val protectedControl = if (protectedClient == null) protectedUdpControlFlow() else null
             val useProtectedClientFlow =
                 carrierSettings.policy.udpResponseFlowPolicy ==
                     SipUdpResponseFlowPolicy.PROTECTED_CLIENT &&
-                    protectedClient != null
+                    (protectedClient != null || protectedControl != null)
             val actualDestinationAddress: InetAddress
             val actualDestinationPort: Int
-            val sent = if (useProtectedClientFlow) {
-                val client = checkNotNull(protectedClient)
-                actualDestinationAddress = client.remoteAddr
-                actualDestinationPort = client.remotePort()
-                client.send(routedBytes)
+            val sent = if (useProtectedClientFlow && protectedClient != null) {
+                actualDestinationAddress = protectedClient.remoteAddr
+                actualDestinationPort = protectedClient.remotePort()
+                protectedClient.send(routedBytes)
+            } else if (useProtectedClientFlow) {
+                val control = checkNotNull(protectedControl)
+                actualDestinationAddress = control.remoteAddr
+                actualDestinationPort = control.remotePort
+                control.gWriter().write(routedBytes)
+                routedBytes.size
             } else {
                 actualDestinationAddress = destinationAddress
                 actualDestinationPort = destinationPort
@@ -1290,6 +1297,16 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
             timeoutMs = timeoutMs,
         )
     }
+
+    private fun ipsecServerFlowActive(): Boolean =
+        this::ipsecSettings.isInitialized && !ipsecResourcesClosed &&
+            ipsecSettings.serverInTransform != null
+
+    // UDP control with sec-agree: the protected client flow, our port-c to the P-CSCF port-s.
+    // SKT (P-CSCF 172.28.109.141) takes the answers to its requests only on this flow: answers
+    // from our port-s to its port-c or port-s are dropped (INVITE retransmitted, no ACK).
+    private fun protectedUdpControlFlow(): SipConnectionUdp? =
+        if (ipsecServerFlowActive() && this::socket.isInitialized) socket as? SipConnectionUdp else null
 
     private fun closeIpsecResources(reason: String) {
         if (!this::ipsecSettings.isInitialized || ipsecResourcesClosed) return
