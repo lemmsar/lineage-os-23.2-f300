@@ -298,6 +298,8 @@ data class SipCarrierPolicy(
     val mssSize: Int = 1500,
     // Local SIP port, 0 for ephemeral ports (see SipLocalPortPlan).
     val sipLocalPort: Int = 0,
+    // Numeric P-CSCF address used when the network gives none in PCO (before the ISIM list).
+    val pcscfAddress: String = "",
     val pcscfPreference: Int = 0,
     val sosUrnRequired: Boolean = false,
     val blockDeregistrationOnSrvcc: Boolean = false,
@@ -629,6 +631,7 @@ data class SipCarrierSettings(
             "regExpires=${policy.registrationExpiresSeconds} " +
             "sessionExpires=${policy.sessionExpiresSeconds} minSe=${policy.minSeSeconds} " +
             "mss=${policy.mssSize} localPort=${policy.sipLocalPort} " +
+            "pcscfAddress=${policy.pcscfAddress.ifEmpty { "-" }} " +
             "codecs=${policy.audioCodecs} evs=${policy.evsEnabled} " +
             "maxptime=${policy.sdpMaxptimeMs} requireIsim=${policy.requireIsimIdentity} " +
             "on403=${policy.registrationRecoveryPolicy.forbiddenPcscfPolicy} " +

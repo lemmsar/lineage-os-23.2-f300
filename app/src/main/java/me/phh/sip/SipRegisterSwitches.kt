@@ -23,6 +23,9 @@ import android.os.SystemProperties
  *                     policy register_contact_profile
  * local_port          0 (ephemeral ports) or a port such as 5060: local SIP port, instead of
  *                     the carrier policy sip_local_port (see SipLocalPortPlan)
+ * pcscf               a numeric P-CSCF address, for example 220.103.220.200: register with
+ *                     that P-CSCF instead of the first one of the list (PCO or ISIM); it does
+ *                     not have to be on the list
  */
 internal object SipRegisterSwitches {
     const val PROP_TRANSPORT = "persist.sys.phhims.transport"
@@ -33,6 +36,16 @@ internal object SipRegisterSwitches {
     const val PROP_IPSEC = "persist.sys.phhims.ipsec"
     const val PROP_CONTACT_PROFILE = "persist.sys.phhims.contact_profile"
     const val PROP_LOCAL_PORT = "persist.sys.phhims.local_port"
+    const val PROP_PCSCF = "persist.sys.phhims.pcscf"
+
+    // null: no override.
+    fun pcscfOverride(): String? =
+        SystemProperties.get(PROP_PCSCF, "").trim().takeIf { it.isNotEmpty() }
+
+    // IPv4 dotted quad or IPv6 literal: InetAddress.getByName() then does no DNS lookup.
+    fun isNumericAddress(value: String): Boolean =
+        Regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$").matches(value) ||
+            (value.contains(':') && Regex("^[0-9a-fA-F:.]+$").matches(value))
 
     // null: no override.
     fun udpOverride(): Boolean? =

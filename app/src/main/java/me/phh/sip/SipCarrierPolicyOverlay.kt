@@ -198,6 +198,10 @@ internal data class SipCarrierPolicyOverlay(
                 ?.takeIf { it in 0L..65535L }
                 ?.toInt()
                 ?: base.sipLocalPort,
+            pcscfAddress = strings["pcscf_address"]
+                ?.trim()
+                ?.takeIf { SipRegisterSwitches.isNumericAddress(it) }
+                ?: base.pcscfAddress,
             pcscfPreference = longs["pcscf_preference"]?.toInt()
                 ?: base.pcscfPreference,
             sosUrnRequired = booleans["sos_urn_required"]

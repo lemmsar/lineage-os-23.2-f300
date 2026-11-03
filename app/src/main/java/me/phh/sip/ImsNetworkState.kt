@@ -110,6 +110,12 @@ internal object ImsNetworkState {
      * ISIM EF_PCSCF entries already resolved by the caller, the manual
      * persist.ims.pcscf_fallback.
      */
+    // P-CSCF addresses the network gave in PCO (the LinkProperties of the IMS bearer).
+    fun hasNetworkPcscfs(lp: LinkProperties): Boolean =
+        (lp.javaClass.getMethod("getPcscfServers").invoke(lp) as List<*>)
+            .filterIsInstance<InetAddress>()
+            .isNotEmpty()
+
     fun getPcscfServers(
         lp: LinkProperties,
         ipVersionPolicy: SipIpVersionPolicy = SipIpVersionPolicy.ANY,

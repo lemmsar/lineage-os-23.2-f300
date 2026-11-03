@@ -1086,6 +1086,22 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         val pcscfs = getPcscfServers(lp)
         if (pcscfs.isEmpty()) return null
 
+        // persist.sys.phhims.pcscf always wins; the carrier policy address only when the
+        // network gave no P-CSCF in PCO (it then comes before the ISIM list).
+        val policyPcscf = carrierSettings.policy.pcscfAddress
+            .takeIf { it.isNotEmpty() && !ImsNetworkState.hasNetworkPcscfs(lp) }
+        (SipRegisterSwitches.pcscfOverride() ?: policyPcscf)?.let { wanted ->
+            val chosen = pcscfs.firstOrNull { it.hostAddress == wanted }
+                ?: wanted.takeIf { SipRegisterSwitches.isNumericAddress(it) }
+                    ?.let { InetAddress.getByName(it) }
+            Rlog.w(
+                TAG,
+                "P-CSCF ${if (wanted == policyPcscf) "carrier policy pcscf_address" else "override ${SipRegisterSwitches.PROP_PCSCF}"}=$wanted for $reason: " +
+                    "selected=${chosen?.hostAddress} advertised=${pcscfs.map { it.hostAddress }}",
+            )
+            if (chosen != null) return chosen
+        }
+
         val recoveryPolicy = carrierSettings.registrationRecoveryPolicy
         if (!recoveryPolicy.blockPcscfOnRegistrationFailure || pcscfs.size == 1) {
             return pcscfs.first()
