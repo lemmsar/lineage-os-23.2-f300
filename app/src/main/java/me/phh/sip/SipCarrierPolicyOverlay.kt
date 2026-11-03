@@ -213,6 +213,10 @@ internal data class SipCarrierPolicyOverlay(
                 ?.takeIf { it in 20L..1000L }
                 ?.toInt()
                 ?: base.sdpMaxptimeMs,
+            sdpBandwidthAsAmrWbKbps = longs["sdp_bandwidth_as_amr_wb_kbps"]
+                ?.takeIf { it in 30L..200L }
+                ?.toInt()
+                ?: base.sdpBandwidthAsAmrWbKbps,
             fallbackEmergencyDialStrings = stringArrays["fallback_emergency_dial_strings"]
                 ?.toSet() ?: base.fallbackEmergencyDialStrings,
             publicNumberNormalizationPolicy = publicNumberPolicy,

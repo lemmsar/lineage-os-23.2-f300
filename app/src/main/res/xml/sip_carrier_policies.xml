@@ -90,17 +90,17 @@
          registration_403_pcscf_policy=PERMANENT_STOP: as the stock profile (perm_stop), no
          retry timer after a 403; the next attempt comes with a new IMS bearer or the periodic
          REGISTER alarm.
-         registration_expires_seconds: ask for one hour instead of the profile's 600000 s,
-         so that a registration the stack can no longer refresh (crash, switched off without
-         de-REGISTER) lapses within an hour instead of keeping incoming calls on IMS for days.
-         The periodic REGISTER every 50 minutes refreshes it in time. Drop it if the network
-         answers 423 Interval Too Brief. -->
+         registration_expires_seconds and sdp_bandwidth_as_amr_wb_kbps: the values of the stock
+         F300S20m IMS client for SKT (600 s registrations, re-registered before they lapse;
+         b=AS:49 for AMR-WB, enough for 23.85 kbit/s octet-aligned over IPv6). A registration
+         the stack can no longer refresh lapses within ten minutes. -->
     <carrier mccmnc="450005" name="SK Telecom Korea">
         <boolean name="control_socket_udp" value="true" />
         <boolean name="subscribe_reg_event" value="false" />
         <string name="outgoing_pani_policy" value="LTE_CELL_IDENTITY" />
         <long name="sdp_maxptime_ms" value="120" />
-        <long name="registration_expires_seconds" value="3600" />
+        <long name="sdp_bandwidth_as_amr_wb_kbps" value="49" />
+        <long name="registration_expires_seconds" value="600" />
         <boolean name="ipsec_supported" value="false" />
         <boolean name="require_isim_identity" value="true" />
         <string name="registration_403_pcscf_policy" value="PERMANENT_STOP" />

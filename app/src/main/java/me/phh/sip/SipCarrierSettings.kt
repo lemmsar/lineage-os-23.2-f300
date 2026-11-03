@@ -280,6 +280,7 @@ data class SipCarrierPolicy(
     val audioCodecs: Set<String> = emptySet(),
     val evsEnabled: Boolean = false,
     val sdpMaxptimeMs: Int = DEFAULT_SDP_MAXPTIME_MS,
+    val sdpBandwidthAsAmrWbKbps: Int = DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS,
     val requireIsimIdentity: Boolean = false,
     val emergencyDomain: String? = null,
     val emergencyCsfbStatusRules: Set<String> = emptySet(),
@@ -498,6 +499,8 @@ data class SipCarrierPolicy(
 
         // a=maxptime of the audio offers this stack sends.
         const val DEFAULT_SDP_MAXPTIME_MS = 240
+        // b=AS of AMR-WB audio offers and answers.
+        const val DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS = 88
 
         private const val SINGTEL_HOME_REALM = "ims.mnc001.mcc525.3gppnetwork.org"
         private const val SINGTEL_STOCK_REALM = "ims.singtel.com"
@@ -554,6 +557,7 @@ data class SipCarrierSettings(
     val minSeSeconds: Int get() = policy.minSeSeconds
     val sessionExpiresSeconds: Int get() = policy.sessionExpiresSeconds
     val sdpMaxptimeMs: Int get() = policy.sdpMaxptimeMs
+    val sdpBandwidthAsAmrWbKbps: Int get() = policy.sdpBandwidthAsAmrWbKbps
 
     fun useUdpControlSocket(): Boolean = policy.useUdpControlSocket()
 

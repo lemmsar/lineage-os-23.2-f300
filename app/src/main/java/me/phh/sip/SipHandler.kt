@@ -118,6 +118,10 @@ class SipHandler(
         telephonyManager = subTelephonyManager,
         simOperator = homeOperatorForIms,
     )
+    init {
+        SipAudioCodecNegotiator.amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps
+    }
+
     private val mcc = carrierSettings.mcc
     private val mnc = carrierSettings.mnc
     private val imsi = subTelephonyManager.subscriberId
