@@ -189,7 +189,21 @@ class SipHandler(
      * failures can be correlated with the exact request/response sent.
      */
     private fun addCarrierRegisterNetworkHeaders(bytes: ByteArray): ByteArray {
-        val configuredHeaders = carrierSettings.registerExtraHeaders
+        // The serving LTE cell goes into the REGISTER too (TS 24.229 5.1.1.2.1): the network
+        // uses the access of the last registration to decide whether incoming calls can be
+        // delivered over IMS.
+        val accessNetworkHeaders = SipAccessNetworkHeaders.forOutgoingInvite(
+            logTag = TAG,
+            telephonyManager = subTelephonyManager,
+            registrationTech = imsRegistrationTech,
+            policy = carrierSettings.policy.outgoingPaniPolicy,
+            visitedNetworkPolicy = carrierSettings.policy.outgoingVisitedNetworkPolicy,
+            visitedNetworkId = realm,
+        )
+        val configuredHeaders = carrierSettings.registerExtraHeaders +
+            accessNetworkHeaders.filterKeys { name ->
+                carrierSettings.registerExtraHeaders.keys.none { it.equals(name, ignoreCase = true) }
+            }
         if (configuredHeaders.isEmpty()) return bytes
 
         val raw = bytes.toString(Charsets.US_ASCII)
