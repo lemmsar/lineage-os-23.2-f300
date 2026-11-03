@@ -1327,7 +1327,8 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         }
         val transientSipReconnect =
             lowerReason.contains("sip socket lost") ||
-                lowerReason.contains("sip transport lost")
+                lowerReason.contains("sip transport lost") ||
+                lowerReason.contains(PERIODIC_IPSEC_REREGISTRATION.lowercase())
         val imsAccessTechOnlyHandover =
             lowerReason.contains("ims link changed") &&
                 lowerReason.contains("techchanged=true") &&
@@ -1378,6 +1379,8 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         closeSipTransports(reason)
         closeIpsecResources(reason)
     }
+
+    private val PERIODIC_IPSEC_REREGISTRATION = "periodic re-registration on new IPsec SAs"
 
     fun shutdown(reason: String, notifyFramework: Boolean = true, deregister: Boolean = false) {
         clearImsReconnectSingleFlight("shutdown: $reason")
@@ -1907,6 +1910,26 @@ fun onWfcDisabled(reason: String) {
         imsReconnectSingleFlightReason.set(null)
     }
 
+
+    // Periodic refresh. With sec-agree a refresh on the current security associations needs new
+    // SPIs and a new protected client port (TS 33.203 re-registration), which this stack does
+    // not do: SKT answers a refresh that repeats the Security-Client with 500
+    // "ABSF-3/ARC:SPI DUPLICATED". Register again on new SAs instead, keeping the framework
+    // registration while the flow is replaced; during a call, after the call.
+    fun periodicRegister() {
+        if (imsReady && this::ipsecSettings.isInitialized && !ipsecResourcesClosed) {
+            val reason = PERIODIC_IPSEC_REREGISTRATION
+            if (hasActiveOrPendingCallForImsReconnectDeferral()) {
+                Rlog.w(TAG, "Deferring $reason: ${activeOrPendingCallSummaryForReconnectDeferral()}")
+                pendingImsReconnectAfterActiveCallReason = reason
+                return
+            }
+            Rlog.i(TAG, "Periodic REGISTER as $reason")
+            reconnectIms(reason, delayMs = 0L)
+            return
+        }
+        register()
+    }
 
     fun recoverAfterPeriodicRegisterFailure(t: Throwable) {
         val reason = "periodic REGISTER failed: ${t.javaClass.simpleName}"
