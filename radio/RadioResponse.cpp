@@ -123,28 +123,35 @@ Return<void> RadioResponse::getSignalStrengthResponse(const V1_0::RadioResponseI
 }
 
 // Registration states describe the serving cell: FixPlmn gives it the registered PLMN.
+// The type has to be set as well: telephony reads a CellIdentity of type NONE as no cell,
+// whatever the vectors hold (the legacy response leaves it NONE).
 void Init1_2CellIdentity(const V1_0::CellIdentity& legacyCI, V1_2::CellIdentity& newCI) {
     if(legacyCI.cellIdentityGsm.size() == 1){
+        newCI.cellInfoType = V1_0::CellInfoType::GSM;
         newCI.cellIdentityGsm.resize(1);
         newCI.cellIdentityGsm[0].base = legacyCI.cellIdentityGsm[0];
         FixPlmn(newCI.cellIdentityGsm[0].base.mcc, newCI.cellIdentityGsm[0].base.mnc, true);
     }
     else if(legacyCI.cellIdentityCdma.size() == 1){
+        newCI.cellInfoType = V1_0::CellInfoType::CDMA;
         newCI.cellIdentityCdma.resize(1);
         newCI.cellIdentityCdma[0].base = legacyCI.cellIdentityCdma[0];
     }
     else if(legacyCI.cellIdentityLte.size() == 1){
+        newCI.cellInfoType = V1_0::CellInfoType::LTE;
         newCI.cellIdentityLte.resize(1);
         newCI.cellIdentityLte[0].base = legacyCI.cellIdentityLte[0];
         newCI.cellIdentityLte[0].bandwidth = INT_MAX;
         FixPlmn(newCI.cellIdentityLte[0].base.mcc, newCI.cellIdentityLte[0].base.mnc, true);
     }
     else if(legacyCI.cellIdentityWcdma.size() == 1){
+        newCI.cellInfoType = V1_0::CellInfoType::WCDMA;
         newCI.cellIdentityWcdma.resize(1);
         newCI.cellIdentityWcdma[0].base = legacyCI.cellIdentityWcdma[0];
         FixPlmn(newCI.cellIdentityWcdma[0].base.mcc, newCI.cellIdentityWcdma[0].base.mnc, true);
     }
     else if(legacyCI.cellIdentityTdscdma.size() == 1){
+        newCI.cellInfoType = V1_0::CellInfoType::TD_SCDMA;
         newCI.cellIdentityTdscdma.resize(1);
         newCI.cellIdentityTdscdma[0].base = legacyCI.cellIdentityTdscdma[0];
         newCI.cellIdentityTdscdma[0].uarfcn = INT_MAX;
