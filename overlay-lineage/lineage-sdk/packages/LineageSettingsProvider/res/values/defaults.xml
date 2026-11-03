@@ -8,4 +8,7 @@
          Values of DeviceKeysConstants.Action: 1 menu, 2 recent apps. -->
     <integer name="def_key_menu_action">2</integer>
     <integer name="def_key_menu_long_press_action">1</integer>
+
+    <!-- Show the volume panel on the left side by default. -->
+    <bool name="def_volume_panel_on_left">true</bool>
 </resources>
