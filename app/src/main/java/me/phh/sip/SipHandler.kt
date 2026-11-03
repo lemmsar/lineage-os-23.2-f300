@@ -3542,6 +3542,9 @@ fun onWfcDisabled(reason: String) {
         )
         val registerBytesWithNetworkHeaders = addCarrierRegisterNetworkHeaders(msg.toByteArray())
         Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
+        if (SipIpsecDebug.enabled()) {
+            logRegisterHeaders("REGISTER out cseq=$registerCounter", msg.headers)
+        }
         lastRegisterBytes = registerBytesWithNetworkHeaders
         if (!writeSipBytesWithFlush(writer, "REGISTER", registerBytesWithNetworkHeaders)) {
             reconnectIms("REGISTER write failed")
@@ -3590,7 +3593,25 @@ fun onWfcDisabled(reason: String) {
         }
     }
 
+    // ipsec_debug >= 1: headers of REGISTER requests and of their non-2xx answers, with the
+    // digest response left out.
+    private fun logRegisterHeaders(label: String, headers: SipHeadersMap) {
+        headers.forEach { (name, values) ->
+            values.forEach { value ->
+                val shown = if (name == "authorization") {
+                    value.toString().replace(Regex("response=\"[^\"]*\""), "response=\"...\"")
+                } else {
+                    value.toString()
+                }
+                Rlog.d(TAG, "$label $name: $shown")
+            }
+        }
+    }
+
     fun registerCallback(response: SipResponse): Boolean {
+        if (SipIpsecDebug.enabled() && response.statusCode >= 300) {
+            logRegisterHeaders("REGISTER answer ${response.statusCode}", response.headers)
+        }
         when (
             SipRegisterRefreshResponsePolicy.action(
                 statusCode = response.statusCode,
