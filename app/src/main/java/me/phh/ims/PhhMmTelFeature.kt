@@ -671,7 +671,7 @@ class PhhMmTelFeature(
         ) {
             Rlog.w(TAG, "$slotId deregistering: framework disabled IMS for subId=$sipHandlerSubId")
             // notifyFramework: report the deregistration to telephony.
-            sipHandler.shutdown("framework disabled IMS", notifyFramework = true)
+            sipHandler.shutdown("framework disabled IMS", notifyFramework = true, deregister = true)
         }
         sipHandlerSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
         sipRegistrationReadyForCapabilities = false

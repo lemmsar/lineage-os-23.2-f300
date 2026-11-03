@@ -1363,15 +1363,19 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         closeIpsecResources(reason)
     }
 
-    fun shutdown(reason: String, notifyFramework: Boolean = true) {
+    fun shutdown(reason: String, notifyFramework: Boolean = true, deregister: Boolean = false) {
         clearImsReconnectSingleFlight("shutdown: $reason")
 
         myHandler.post {
             Rlog.w(
                 TAG,
                 "Shutting down SipHandler for slotId=$slotId subId=$subId: " +
-                    "$reason notifyFramework=$notifyFramework"
+                    "$reason notifyFramework=$notifyFramework deregister=$deregister"
             )
+
+            if (deregister) {
+                sendDeregister(reason)
+            }
 
             if (!notifyFramework) {
                 imsFailureCallback = null
@@ -3528,6 +3532,46 @@ fun onWfcDisabled(reason: String) {
             return
         }
         registerCounter += 1
+    }
+
+    // Best effort de-REGISTER (Expires 0) when IMS is switched off: without it the registrar
+    // keeps the binding until it expires and routes incoming calls to it (they ring nowhere and
+    // end in voicemail) instead of falling back to CS. The response is not awaited; the
+    // transports close right after.
+    private fun sendDeregister(reason: String) {
+        if (!imsReady || !this::socket.isInitialized || registerContact.isEmpty()) return
+        try {
+            val writer = mainSipWriterForOutbound("de-REGISTER")
+            val msg = SipRegisterRequestBuilder.build(
+                realm = registerTargetRealm,
+                registerHeaders = registerHeaders,
+                registerCounter = registerCounter,
+                contact = registerContact.replace(Regex(";expires=[0-9]+"), ";expires=0"),
+                akaDigest = akaDigest,
+                ipsecSettings = ipsecSettings,
+                clientPort = socket.gLocalPort(),
+                serverPort = serverSocket.localPort,
+                securityClientOverride = registerSecurityClientOverride,
+                securityClientAlgs = carrierSettings.registerSecurityClientAlgs(realm, registerTargetRealm),
+                securityClientEalgs = carrierSettings.registerSecurityClientEalgs(realm, registerTargetRealm),
+                stripSecurityVerifyQ = false,
+                useSelectedSecurityClient = registerTargetRealm != realm,
+                forceSecurityAgreementNullEalg = false,
+                supportGruu = carrierSettings.registerGruuSupported,
+                supportSecurityAgreement = carrierSettings.ipsecSupported,
+                registrationExpiresSeconds = 0,
+                sendExpiresHeader = true,
+            )
+            val bytes = addCarrierRegisterNetworkHeaders(msg.toByteArray())
+            Rlog.w(TAG, "Sending de-REGISTER before shutdown: $reason")
+            if (writeSipBytesWithFlush(writer, "de-REGISTER", bytes)) {
+                registerCounter += 1
+                // Let the datagram or the TCP segment leave before the sockets close.
+                Thread.sleep(300)
+            }
+        } catch (t: Throwable) {
+            Rlog.w(TAG, "de-REGISTER failed: $reason", t)
+        }
     }
 
     fun registerCallback(response: SipResponse): Boolean {
