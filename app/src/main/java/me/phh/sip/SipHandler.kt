@@ -3701,6 +3701,7 @@ fun onWfcDisabled(reason: String) {
                 Rlog.d(TAG, SipAckHandling.incomingMediaAlreadyStartedLog())
             }
 
+            markVolteCallConnected("incoming call confirmed by ACK: callId=$callId")
             onIncomingCallConnected?.invoke(
                 Object(),
                 mapOf("call-id" to callId) + SipAudioCodecNegotiator.audioCodecExtras(call.audioCodec),
@@ -4669,8 +4670,41 @@ fun onWfcDisabled(reason: String) {
         }
     }
 
+    // VoLTE call state for the modem (VolteCallStateProperty): set when a call is
+    // reported connected, cleared once no call is left.
+    @Volatile private var volteCallConnected = false
+
     var currentCall: Call? = null
+        set(value) {
+            field = value
+            refreshVolteCallState()
+        }
     private var heldForegroundCall: Call? = null
+        set(value) {
+            field = value
+            refreshVolteCallState()
+        }
+
+    private fun hasCallInAnySlot(): Boolean =
+        currentCall != null || heldForegroundCall != null || pendingSwapHeldActiveCall != null
+
+    private fun markVolteCallConnected(reason: String) {
+        volteCallConnected = true
+        refreshVolteCallState(reason)
+    }
+
+    private fun refreshVolteCallState(reason: String = "call slots changed") {
+        VolteCallStateProperty.update(
+            active = volteCallConnected && hasCallInAnySlot(),
+            reason = reason,
+            stillIdle = {
+                val idle = !hasCallInAnySlot()
+                if (idle) volteCallConnected = false
+                idle
+            },
+        )
+    }
+
     private var pendingSwapHeldActiveCall: Call? = null
     private var pendingOutgoingInvite: PendingOutgoingInvite? = null
     private var pendingWaitingInvite: PendingWaitingInvite? = null
@@ -4720,6 +4754,7 @@ fun onWfcDisabled(reason: String) {
         }
 
         Rlog.d(TAG, SipOutgoingCallConnectionLogs.connectedAfterRemoteRtpLog(callId, reason))
+        markVolteCallConnected("outgoing call connected: callId=$callId reason=$reason")
         onOutgoingCallConnected?.invoke(
             Object(),
             mapOf("call-id" to callId, "connectedReason" to reason) +

@@ -25,6 +25,7 @@ import android.telephony.ims.stub.ImsUtImplBase
 import java.util.concurrent.Executors
 import java.lang.Object
 import me.phh.sip.SipHandler
+import me.phh.sip.VolteCallStateProperty
 import me.phh.sip.randomBytes
 import me.phh.sip.toHex
 import android.telephony.AccessNetworkConstants
@@ -1157,6 +1158,7 @@ class PhhMmTelFeature(
         val imsService = PhhImsService.Companion.instance!!
         sipHandlerSubId = subId
         sipHandler = SipHandler(imsService, slotId, subId)
+        VolteCallStateProperty.reset("IMS start: slotId=$slotId subId=$subId")
 sipHandler.imsFailureCallback = {
             sipRegistrationReadyForCapabilities = false
             imsService.getRegistrationForSubscription(slotId, subId).onDeregistered(null)
