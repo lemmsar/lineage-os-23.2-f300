@@ -466,6 +466,7 @@ void get_seccomp_filter(struct task_struct *tsk)
 static inline void seccomp_filter_free(struct seccomp_filter *filter)
 {
 	if (filter) {
+		bpf_prog_free(filter->prog);
 		kfree(filter);
 	}
 }
@@ -478,7 +479,6 @@ void put_seccomp_filter(struct task_struct *tsk)
 	while (orig && atomic_dec_and_test(&orig->usage)) {
 		struct seccomp_filter *freeme = orig;
 		orig = orig->prev;
-		bpf_prog_free(freeme->prog);
 		seccomp_filter_free(freeme);
 	}
 }

@@ -1551,14 +1551,14 @@ static int ep_poll2(struct eventpoll *ep, struct epoll_event __user *events,
 	wait_queue_t wait;
 	ktime_t expires, *to = NULL;
 
-	if (has_timeout) {
+	if (has_timeout && (timeout.tv_sec || timeout.tv_nsec)) {
 		struct timespec end_time, now;
 		ktime_get_ts(&now);
 		end_time = timespec_add_safe(now, timeout);
 		slack = select_estimate_accuracy(&end_time);
 		to = &expires;
 		*to = timespec_to_ktime(end_time);
-	} else if (!has_timeout) {
+	} else if (has_timeout) {
 		/*
 		 * Avoid the unnecessary trip to the wait queue loop, if the
 		 * caller specified a non blocking operation.
@@ -2014,7 +2014,9 @@ int get_timespec(struct timespec *ts,
 	if (ret)
 		return -EFAULT;
 
-	ts->tv_sec = (long)kts.tv_sec;
+	if (kts.tv_sec < 0 || kts.tv_nsec < 0 || kts.tv_nsec >= NSEC_PER_SEC)
+		return -EINVAL;
+	ts->tv_sec = kts.tv_sec > LONG_MAX ? LONG_MAX : (long)kts.tv_sec;
 	ts->tv_nsec = (long)kts.tv_nsec;
 
 	return 0;
@@ -2077,8 +2079,9 @@ SYSCALL_DEFINE6(epoll_pwait2, int, epfd, struct epoll_event __user *, events,
 	struct timespec ts;
 
 	if (timeout) {
-		if (get_timespec(&ts, timeout))
-			return -EFAULT;
+		error = get_timespec(&ts, timeout);
+		if (error)
+			return error;
 	}
 
 	/*

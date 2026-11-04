@@ -968,11 +968,13 @@ first_try:
 		/* Fire the request */
 		struct usb_request *req;
  		if (io_data->aio) {
- 			req = usb_ep_alloc_request(ep->ep, GFP_KERNEL);
- 			if (unlikely(!req))
- 				goto error;
+ 			req = usb_ep_alloc_request(ep->ep, GFP_ATOMIC);
+			if (unlikely(!req)) {
+				ret = -ENOMEM;
+				goto error_lock;
+			}
  			req->buf      = data;
- 			req->length   = io_data->len;
+ 			req->length   = buffer_len;
 
 			io_data->buf = data;
  			io_data->ep = ep->ep;
@@ -984,7 +986,7 @@ first_try:
  			if (unlikely(ret)) {
 				io_data->req = NULL;
  				usb_ep_free_request(ep->ep, req);
- 				goto error;
+ 				goto error_lock;
  			}
  			ret = -EIOCBQUEUED;
 			spin_unlock_irq(&epfile->ffs->eps_lock);
@@ -993,7 +995,7 @@ first_try:
 			DECLARE_COMPLETION_ONSTACK(done);
  			req = ep->req;
  			req->buf      = data;
- 			req->length   = io_data->len;
+ 			req->length   = buffer_len;
  			req->context  = &done;
  			req->complete = ffs_epfile_io_complete;
  			ret = usb_ep_queue(ep->ep, req, GFP_ATOMIC);
@@ -1029,6 +1031,10 @@ first_try:
 
 	mutex_unlock(&epfile->mutex);
 	return ret;
+
+error_lock:
+	spin_unlock_irq(&epfile->ffs->eps_lock);
+	mutex_unlock(&epfile->mutex);
 error:
 	kfree(data);
 	return ret;
@@ -1103,6 +1109,7 @@ static ssize_t ffs_epfile_aio_write(struct kiocb *kiocb,
 				    unsigned long nr_segs, loff_t loff)
 {
 	struct ffs_io_data *io_data;
+	ssize_t res;
 	ENTER();
 	io_data = kmalloc(sizeof(*io_data), GFP_KERNEL);
 	if (unlikely(!io_data))
@@ -1116,7 +1123,10 @@ static ssize_t ffs_epfile_aio_write(struct kiocb *kiocb,
 	io_data->mm = current->mm;
 	kiocb->private = io_data;
 	kiocb->ki_cancel = ffs_aio_cancel;
-	return ffs_epfile_io(kiocb->ki_filp, io_data);
+	res = ffs_epfile_io(kiocb->ki_filp, io_data);
+	if (res != -EIOCBQUEUED)
+		kfree(io_data);
+	return res;
 }
 static ssize_t ffs_epfile_aio_read(struct kiocb *kiocb,
 				   const struct iovec *iovec,
@@ -1124,6 +1134,7 @@ static ssize_t ffs_epfile_aio_read(struct kiocb *kiocb,
 {
 	struct ffs_io_data *io_data;
 	struct iovec *iovec_copy;
+	ssize_t res;
 	ENTER();
 	iovec_copy = kmalloc_array(nr_segs, sizeof(*iovec_copy), GFP_KERNEL);
 	if (unlikely(!iovec_copy))
@@ -1143,7 +1154,12 @@ static ssize_t ffs_epfile_aio_read(struct kiocb *kiocb,
 	io_data->mm = current->mm;
 	kiocb->private = io_data;
 	kiocb->ki_cancel = ffs_aio_cancel;
-	return ffs_epfile_io(kiocb->ki_filp, io_data);
+	res = ffs_epfile_io(kiocb->ki_filp, io_data);
+	if (res != -EIOCBQUEUED) {
+		kfree(io_data);
+		kfree(iovec_copy);
+	}
+	return res;
 }
 
 static int
