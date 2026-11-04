@@ -1,13 +1,15 @@
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <!-- Applied after the carrier's own CarrierConfig file. -->
 <carrier_config_list>
+    <!-- Emergency calls over CS: PhhIms has no IMS emergency calls and the device no SRVCC. -->
+    <carrier_config>
+        <boolean name="carrier_use_ims_first_for_emergency_bool" value="false" />
+    </carrier_config>
     <!-- SK Telecom
          - The network requires the User-Agent of the Korean TTA VoLTE profile.
-         - Emergency calls over CS: PhhIms has no IMS emergency calls and the device no SRVCC.
          - SUPL server of the stock firmware; supl.google.com is not verified with this modem. -->
     <carrier_config mcc="450" mnc="05">
         <string name="ims.ims_user_agent_string">TTA-VoLTE/3.0 LG-F300S/F300S20m Device-Type/Android_Phone SKT</string>
-        <boolean name="carrier_use_ims_first_for_emergency_bool" value="false" />
         <boolean name="editable_enhanced_4g_lte_bool" value="true" />
         <boolean name="hide_enhanced_4g_lte_bool" value="false" />
         <boolean name="enhanced_4g_lte_on_by_default_bool" value="true" />
