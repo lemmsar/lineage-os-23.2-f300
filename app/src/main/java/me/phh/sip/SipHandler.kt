@@ -689,6 +689,12 @@ private val smsHandler = SipSmsHandler(
 
         val deferredReconnectReason = pendingImsReconnectAfterActiveCallReason ?: return
         pendingImsReconnectAfterActiveCallReason = null
+        if (deferredReconnectReason == PERIODIC_IPSEC_REREGISTRATION) {
+            // A transient reconnect keeps the framework registration; a retry would drop it.
+            Rlog.i(TAG, "Periodic REGISTER as $deferredReconnectReason after call: $reason")
+            reconnectIms(deferredReconnectReason)
+            return
+        }
 
         Rlog.w(
             TAG,
@@ -1087,8 +1093,6 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
 
     private fun selectPcscfForRegistration(lp: LinkProperties, reason: String): InetAddress? {
         val pcscfs = getPcscfServers(lp)
-        if (pcscfs.isEmpty()) return null
-
         SipPcscfPreference.choose(
             override = SipRegisterSwitches.pcscfOverride(),
             policyAddress = carrierSettings.policy.pcscfAddress,
@@ -1101,6 +1105,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
             )
             choice.address?.let { return it }
         }
+        if (pcscfs.isEmpty()) return null
 
         val recoveryPolicy = carrierSettings.registrationRecoveryPolicy
         if (!recoveryPolicy.blockPcscfOnRegistrationFailure || pcscfs.size == 1) {
@@ -1919,9 +1924,10 @@ fun onWfcDisabled(reason: String) {
 
     // Re-registration on new SAs keeps the framework registration while the flow is replaced.
     fun periodicRegister() {
-        val ipsecActive = imsReady && this::ipsecSettings.isInitialized && !ipsecResourcesClosed
+        val secAgree = imsReady && ipsecServerFlowActive()
         val reason = PERIODIC_IPSEC_REREGISTRATION
-        when (SipPeriodicRefresh.of(ipsecActive, ipsecActive && hasActiveOrPendingCallForImsReconnectDeferral())) {
+        when (SipPeriodicRefresh.of(imsReady, secAgree, secAgree && hasActiveOrPendingCallForImsReconnectDeferral())) {
+            SipPeriodicRefresh.RECONNECT -> reconnectIms("periodic REGISTER while not registered", delayMs = 0L)
             SipPeriodicRefresh.REFRESH -> register()
             SipPeriodicRefresh.REREGISTER_AFTER_CALL -> {
                 Rlog.w(TAG, "Deferring $reason: ${activeOrPendingCallSummaryForReconnectDeferral()}")

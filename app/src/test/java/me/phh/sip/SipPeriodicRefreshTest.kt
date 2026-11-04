@@ -6,14 +6,20 @@ import org.junit.Test
 
 class SipPeriodicRefreshTest {
     @Test
+    fun `without a registration it connects again`() {
+        assertEquals(SipPeriodicRefresh.RECONNECT, SipPeriodicRefresh.of(false, false, false))
+        assertEquals(SipPeriodicRefresh.RECONNECT, SipPeriodicRefresh.of(false, true, true))
+    }
+
+    @Test
     fun `without sec-agree the registration is refreshed in place`() {
-        assertEquals(SipPeriodicRefresh.REFRESH, SipPeriodicRefresh.of(false, false))
-        assertEquals(SipPeriodicRefresh.REFRESH, SipPeriodicRefresh.of(false, true))
+        assertEquals(SipPeriodicRefresh.REFRESH, SipPeriodicRefresh.of(true, false, false))
+        assertEquals(SipPeriodicRefresh.REFRESH, SipPeriodicRefresh.of(true, false, true))
     }
 
     @Test
     fun `with sec-agree it registers again on new SAs, after any call`() {
-        assertEquals(SipPeriodicRefresh.REREGISTER_ON_NEW_SAS, SipPeriodicRefresh.of(true, false))
-        assertEquals(SipPeriodicRefresh.REREGISTER_AFTER_CALL, SipPeriodicRefresh.of(true, true))
+        assertEquals(SipPeriodicRefresh.REREGISTER_ON_NEW_SAS, SipPeriodicRefresh.of(true, true, false))
+        assertEquals(SipPeriodicRefresh.REREGISTER_AFTER_CALL, SipPeriodicRefresh.of(true, true, true))
     }
 }

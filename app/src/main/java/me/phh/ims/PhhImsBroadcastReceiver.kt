@@ -49,7 +49,7 @@ class PhhImsBroadcastReceiver : BroadcastReceiver() {
             sipHandlers.forEach { sipHandler ->
                 try {
                     sipHandler.periodicRegister()
-                } catch (e: IOException) {
+                } catch (e: Exception) {
                     Rlog.w(TAG, "Periodic REGISTER failed; requesting controlled reconnect", e)
                     sipHandler.recoverAfterPeriodicRegisterFailure(e)
                 }
