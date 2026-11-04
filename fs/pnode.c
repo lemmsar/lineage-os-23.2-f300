@@ -354,6 +354,18 @@ int propagate_mount_busy(struct mount *mnt, int refcnt)
 	return ret;
 }
 
+static bool propagated_from(struct mount *child, struct mount *mnt)
+{
+	struct mount *m;
+
+	if (child->mnt_group_id && child->mnt_group_id == mnt->mnt_group_id)
+		return true;
+	for (m = child->mnt_master; m; m = m->mnt_master)
+		if (m == mnt || (mnt->mnt_group_id && m->mnt_group_id == mnt->mnt_group_id))
+			return true;
+	return false;
+}
+
 /*
  * NOTE: unmounting 'mnt' naturally propagates to all other mounts its
  * parent propagates to.
@@ -370,6 +382,7 @@ static void __propagate_umount(struct mount *mnt)
 
 		struct mount *child = __lookup_mnt(&m->mnt,
 					mnt->mnt_mountpoint, 0);
+		struct mount *next;
 		/*
 		 * umount the child only if the child has no
 		 * other children
@@ -377,6 +390,13 @@ static void __propagate_umount(struct mount *mnt)
 		if (child && list_empty(&child->mnt_mounts)) {
 			list_del_init(&child->mnt_child);
 			list_move_tail(&child->mnt_hash, &mnt->mnt_hash);
+		}
+		list_for_each_entry_safe(child, next, &m->mnt_mounts, mnt_child) {
+			if (child->mnt_mountpoint == mnt->mnt_mountpoint &&
+			    list_empty(&child->mnt_mounts) && propagated_from(child, mnt)) {
+				list_del_init(&child->mnt_child);
+				list_move_tail(&child->mnt_hash, &mnt->mnt_hash);
+			}
 		}
 	}
 }
