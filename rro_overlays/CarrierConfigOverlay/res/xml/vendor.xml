@@ -1,13 +1,17 @@
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
 <!-- Applied after the carrier's own CarrierConfig file. -->
 <carrier_config_list>
-    <!-- Emergency calls over CS: PhhIms has no IMS emergency calls and the device no SRVCC. -->
+    <!-- Every carrier
+         - Emergency calls over CS: PhhIms has no IMS emergency calls and the device no SRVCC.
+         - SUPL: the modem opens SUPL sessions without TLS, which supl.google.com serves on port
+           7276 (7275 is TLS only and gives this modem no assistance). -->
     <carrier_config>
         <boolean name="carrier_use_ims_first_for_emergency_bool" value="false" />
+        <string name="gps.supl_port">7276</string>
     </carrier_config>
     <!-- SK Telecom
          - The network requires the User-Agent of the Korean TTA VoLTE profile.
-         - SUPL server of the stock firmware; supl.google.com is not verified with this modem. -->
+         - SUPL server of the stock firmware (no TLS): faster first fixes than supl.google.com. -->
     <carrier_config mcc="450" mnc="05">
         <string name="ims.ims_user_agent_string">TTA-VoLTE/3.0 LG-F300S/F300S20m Device-Type/Android_Phone SKT</string>
         <boolean name="editable_enhanced_4g_lte_bool" value="true" />
@@ -16,5 +20,6 @@
         <boolean name="carrier_vt_available_bool" value="false" />
         <boolean name="carrier_wfc_ims_available_bool" value="false" />
         <string name="gps.supl_host">wpde.nate.com</string>
+        <string name="gps.supl_port">7275</string>
     </carrier_config>
 </carrier_config_list>
