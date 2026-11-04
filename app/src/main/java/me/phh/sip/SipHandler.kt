@@ -418,32 +418,37 @@ class SipHandler(
                 .orEmpty()
 
             val protectedClient = protectedUdpClient
-            // UDP control: the protected control flow itself is the client flow.
-            val protectedControl = if (protectedClient == null) protectedUdpControlFlow() else null
-            val useProtectedClientFlow =
-                carrierSettings.policy.udpResponseFlowPolicy ==
-                    SipUdpResponseFlowPolicy.PROTECTED_CLIENT &&
-                    (protectedClient != null || protectedControl != null)
+            val protectedControl = protectedUdpControlFlow()
+            val flow = SipUdpAnswerFlow.of(
+                carrierSettings.policy.udpResponseFlowPolicy,
+                hasProtectedClient = protectedClient != null,
+                hasProtectedControl = protectedControl != null,
+            )
             val actualDestinationAddress: InetAddress
             val actualDestinationPort: Int
-            val sent = if (useProtectedClientFlow && protectedClient != null) {
-                actualDestinationAddress = protectedClient.remoteAddr
-                actualDestinationPort = protectedClient.remotePort()
-                protectedClient.send(routedBytes)
-            } else if (useProtectedClientFlow) {
-                val control = checkNotNull(protectedControl)
-                actualDestinationAddress = control.remoteAddr
-                actualDestinationPort = control.remotePort
-                control.gWriter().write(routedBytes)
-                routedBytes.size
-            } else {
-                actualDestinationAddress = destinationAddress
-                actualDestinationPort = destinationPort
-                serverSocketUdp.send(
-                    routedBytes,
-                    destinationAddress,
-                    destinationPort,
-                )
+            val sent = when (flow) {
+                SipUdpAnswerFlow.PROTECTED_CLIENT -> {
+                    val client = checkNotNull(protectedClient)
+                    actualDestinationAddress = client.remoteAddr
+                    actualDestinationPort = client.remotePort()
+                    client.send(routedBytes)
+                }
+                SipUdpAnswerFlow.PROTECTED_CONTROL -> {
+                    val control = checkNotNull(protectedControl)
+                    actualDestinationAddress = control.remoteAddr
+                    actualDestinationPort = control.remotePort
+                    control.gWriter().write(routedBytes)
+                    routedBytes.size
+                }
+                SipUdpAnswerFlow.VIA -> {
+                    actualDestinationAddress = destinationAddress
+                    actualDestinationPort = destinationPort
+                    serverSocketUdp.send(
+                        routedBytes,
+                        destinationAddress,
+                        destinationPort,
+                    )
+                }
             }
             if (sent != routedBytes.size) {
                 Rlog.w(
@@ -460,7 +465,7 @@ class SipHandler(
                     "target=$actualDestinationAddress:$actualDestinationPort " +
                     "packetSource=$remoteAddress:$remotePort " +
                     "route=${route?.diagnostic ?: "request-passthrough"} " +
-                    "flow=${if (useProtectedClientFlow) "3gpp-client" else "server"} " +
+                    "flow=$flow " +
                     "firstLine=$firstLine",
             )
         }
@@ -1084,20 +1089,17 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         val pcscfs = getPcscfServers(lp)
         if (pcscfs.isEmpty()) return null
 
-        // persist.sys.phhims.pcscf always wins; the carrier policy address only when the
-        // network gave no P-CSCF in PCO (it then comes before the ISIM list).
-        val policyPcscf = carrierSettings.policy.pcscfAddress
-            .takeIf { it.isNotEmpty() && !ImsNetworkState.hasNetworkPcscfs(lp) }
-        (SipRegisterSwitches.pcscfOverride() ?: policyPcscf)?.let { wanted ->
-            val chosen = pcscfs.firstOrNull { it.hostAddress == wanted }
-                ?: wanted.takeIf { SipRegisterSwitches.isNumericAddress(it) }
-                    ?.let { InetAddress.getByName(it) }
+        SipPcscfPreference.choose(
+            override = SipRegisterSwitches.pcscfOverride(),
+            policyAddress = carrierSettings.policy.pcscfAddress,
+            networkGavePcscfs = ImsNetworkState.hasNetworkPcscfs(lp),
+        )?.let { choice ->
             Rlog.w(
                 TAG,
-                "P-CSCF ${if (wanted == policyPcscf) "carrier policy pcscf_address" else "override ${SipRegisterSwitches.PROP_PCSCF}"}=$wanted for $reason: " +
-                    "selected=${chosen?.hostAddress} advertised=${pcscfs.map { it.hostAddress }}",
+                "P-CSCF ${choice.source} ${choice.wanted} for $reason: " +
+                    "selected=${choice.address?.hostAddress} advertised=${pcscfs.map { it.hostAddress }}",
             )
-            if (chosen != null) return chosen
+            choice.address?.let { return it }
         }
 
         val recoveryPolicy = carrierSettings.registrationRecoveryPolicy
@@ -1292,7 +1294,6 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         this::ipsecSettings.isInitialized && !ipsecResourcesClosed &&
             ipsecSettings.serverInTransform != null
 
-    // UDP control with sec-agree: the protected client flow, our port-c to the P-CSCF port-s.
     private fun protectedUdpControlFlow(): SipConnectionUdp? =
         if (ipsecServerFlowActive() && this::socket.isInitialized) socket as? SipConnectionUdp else null
 
@@ -1916,22 +1917,21 @@ fun onWfcDisabled(reason: String) {
     }
 
 
-    // With sec-agree a refresh on the current security associations would need new SPIs and a
-    // new protected client port (TS 33.203), and repeated SPIs are rejected. Register again on
-    // new SAs instead, keeping the framework registration; during a call, after the call.
+    // Re-registration on new SAs keeps the framework registration while the flow is replaced.
     fun periodicRegister() {
-        if (imsReady && this::ipsecSettings.isInitialized && !ipsecResourcesClosed) {
-            val reason = PERIODIC_IPSEC_REREGISTRATION
-            if (hasActiveOrPendingCallForImsReconnectDeferral()) {
+        val ipsecActive = imsReady && this::ipsecSettings.isInitialized && !ipsecResourcesClosed
+        val reason = PERIODIC_IPSEC_REREGISTRATION
+        when (SipPeriodicRefresh.of(ipsecActive, ipsecActive && hasActiveOrPendingCallForImsReconnectDeferral())) {
+            SipPeriodicRefresh.REFRESH -> register()
+            SipPeriodicRefresh.REREGISTER_AFTER_CALL -> {
                 Rlog.w(TAG, "Deferring $reason: ${activeOrPendingCallSummaryForReconnectDeferral()}")
                 pendingImsReconnectAfterActiveCallReason = reason
-                return
             }
-            Rlog.i(TAG, "Periodic REGISTER as $reason")
-            reconnectIms(reason, delayMs = 0L)
-            return
+            SipPeriodicRefresh.REREGISTER_ON_NEW_SAS -> {
+                Rlog.i(TAG, "Periodic REGISTER as $reason")
+                reconnectIms(reason, delayMs = 0L)
+            }
         }
-        register()
     }
 
     fun recoverAfterPeriodicRegisterFailure(t: Throwable) {

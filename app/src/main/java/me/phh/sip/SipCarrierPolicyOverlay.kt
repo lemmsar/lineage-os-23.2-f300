@@ -193,7 +193,7 @@ internal data class SipCarrierPolicyOverlay(
             mssSize = longs["mss_size"]?.toInt() ?: base.mssSize,
             pcscfAddress = strings["pcscf_address"]
                 ?.trim()
-                ?.takeIf { SipRegisterSwitches.isNumericAddress(it) }
+                ?.takeIf { SipPcscfPreference.isNumericAddress(it) }
                 ?: base.pcscfAddress,
             pcscfPreference = longs["pcscf_preference"]?.toInt()
                 ?: base.pcscfPreference,

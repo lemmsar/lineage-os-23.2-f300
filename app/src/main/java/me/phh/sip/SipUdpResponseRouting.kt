@@ -16,6 +16,32 @@ enum class SipUdpResponseFlowPolicy {
     PROTECTED_CLIENT,
 }
 
+/** The flow that carries a UDP answer to a request from the P-CSCF. */
+internal enum class SipUdpAnswerFlow {
+    /** The server socket, to the target of the request's Via. */
+    VIA,
+
+    /** The protected client socket, our port-c to the P-CSCF port-s. */
+    PROTECTED_CLIENT,
+
+    /** With UDP control the protected control flow is the client flow. */
+    PROTECTED_CONTROL,
+    ;
+
+    companion object {
+        fun of(
+            policy: SipUdpResponseFlowPolicy,
+            hasProtectedClient: Boolean,
+            hasProtectedControl: Boolean,
+        ): SipUdpAnswerFlow = when {
+            policy != SipUdpResponseFlowPolicy.PROTECTED_CLIENT -> VIA
+            hasProtectedClient -> PROTECTED_CLIENT
+            hasProtectedControl -> PROTECTED_CONTROL
+            else -> VIA
+        }
+    }
+}
+
 internal object SipUdpResponseRouting {
     private const val DEFAULT_SIP_PORT = 5060
 

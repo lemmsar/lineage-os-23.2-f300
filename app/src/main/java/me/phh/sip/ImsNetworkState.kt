@@ -105,17 +105,17 @@ internal object ImsNetworkState {
             }
     }
 
-    /*
-     * P-CSCF candidates, in order: the network (PCO, link properties), the
-     * ISIM EF_PCSCF entries already resolved by the caller, the manual
-     * persist.ims.pcscf_fallback.
-     */
     // P-CSCF addresses the network gave in PCO (the LinkProperties of the IMS bearer).
     fun hasNetworkPcscfs(lp: LinkProperties): Boolean =
         (lp.javaClass.getMethod("getPcscfServers").invoke(lp) as List<*>)
             .filterIsInstance<InetAddress>()
             .isNotEmpty()
 
+    /*
+     * P-CSCF candidates, in order: the network (PCO, link properties), the
+     * ISIM EF_PCSCF entries already resolved by the caller, the manual
+     * persist.ims.pcscf_fallback.
+     */
     fun getPcscfServers(
         lp: LinkProperties,
         ipVersionPolicy: SipIpVersionPolicy = SipIpVersionPolicy.ANY,

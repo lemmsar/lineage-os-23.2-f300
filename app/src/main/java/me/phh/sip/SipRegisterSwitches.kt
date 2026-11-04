@@ -15,11 +15,6 @@ internal object SipRegisterSwitches {
     fun pcscfOverride(): String? =
         SystemProperties.get(PROP_PCSCF, "").trim().takeIf { it.isNotEmpty() }
 
-    // A literal address, so that InetAddress.getByName() does no DNS lookup.
-    fun isNumericAddress(value: String): Boolean =
-        Regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$").matches(value) ||
-            (value.contains(':') && Regex("^[0-9a-fA-F:.]+$").matches(value))
-
     fun ipsecOverride(): Boolean? =
         when (SystemProperties.get(PROP_IPSEC, "").trim()) {
             "0" -> false
