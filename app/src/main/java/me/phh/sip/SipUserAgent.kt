@@ -10,11 +10,9 @@ import android.telephony.TelephonyManager
 /**
  * User-Agent header of the SIP messages this stack sends.
  *
- * The carrier sets it through CarrierConfig ims.ims_user_agent_string, a
- * template with #TOKEN# placeholders (CarrierConfigManager.Ims). When the
- * carrier does not set it (empty, or left at the platform default template)
- * the stack keeps sending the string it always sent, which the carriers it was
- * tested on accept.
+ * The carrier sets it through CarrierConfig ims.ims_user_agent_string, a template with #TOKEN#
+ * placeholders (CarrierConfigManager.Ims); without one (empty or the platform default) the stack
+ * keeps its own string.
  *
  * Tokens, whitespace stripped from every value:
  *   #MANUFACTURER#  ro.product.manufacturer

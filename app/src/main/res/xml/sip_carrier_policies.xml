@@ -70,52 +70,14 @@
         <boolean name="require_nonsess_aka" value="true" />
     </carrier>
 
-    <!-- AOSP canonical carrierId 1891. PLMN-scoped to 45005, the code SK Telecom
-         SIMs and the LTE network use.
-         Bring-up values for an LG Vu 3 (F300S) on SKT LTE, not yet checked
-         against a trace of the stock IMS stack: UDP control socket (the
-         database profile already selects UDP), no reg-event SUBSCRIBE, an LTE
-         cell identity in P-Access-Network-Info, and the 120 ms maxptime of the
-         Korean TTA VoLTE profile.
-         pcscf_address=172.28.109.141 and ipsec_supported=true: sec-agree with that P-CSCF.
-         The network gives no P-CSCF in PCO (the F300 qcril asks for none), and the ISIM
-         lists mss.nate.com (220.103.220.10) and abc.sktelecom.com (220.103.220.200).
-         220.103.220.10 registers in clear but never answers ESP, and it delivers incoming
-         calls only while the UE has just sent on the registered flow (latching): after a
-         minute of silence incoming INVITEs come from 172.28.109.141 instead (Record-Route
-         "ABCM7_IPSEC-abc-...") and our answers to them get no ACK. 220.103.220.200 does not
-         answer on the IMS bearer. 172.28.109.141 accepts sec-agree (hmac-sha-1-96, aes-cbc,
-         its ports 5062/5061): REGISTER, de-REGISTER, outgoing and incoming calls over ESP
-         work without keep-alives, tested 2026-11-04 (incoming after hours of idle).
-         udp_response_flow_policy=PROTECTED_CLIENT: this P-CSCF sends its requests (INVITE,
-         BYE) from its port-c to our port-s but takes our answers only on the protected client
-         flow (our port-c to its port-s); answers from our port-s, to its port-c or to the
-         port-s of its Via, are dropped (the INVITE is retransmitted, no ACK).
-         require_nonsess_aka stays at the profile (AKAv1-MD5 with qop when the challenge
-         offers it; SKT sends none).
-         enable_service_smsip=false: SMS over CS (SGs), as the stock client (its Contact had no
-         +g.3gpp.smsip). SKT answers a SIP MESSAGE with 500 and delivers incoming SMS over SGs
-         even to a contact with +g.3gpp.smsip (tested 2026-11-04).
-         require_isim_identity: the network answers 403 (Cx "DIAMETER RESULT ERROR") to the
-         IMSI-derived identity; register only with the ISIM identity (telephony records, card
-         read or cache).
-         registration_403_pcscf_policy=PERMANENT_STOP: as the stock profile (perm_stop), no
-         retry timer after a 403; the next attempt comes with a new IMS bearer or the periodic
-         REGISTER alarm.
-         registration_expires_seconds=3600: one hour, refreshed by the 50 minute periodic
-         REGISTER alarm of PhhImsService. The stock F300S20m client asks for 600 s, but this
-         stack re-registers only on that alarm, so a 600 s registration lapses after ten
-         minutes and calls get 403 "INVALID UNREG SERV" (tested 2026-11-04).
-         sdp_bandwidth_as_amr_wb_kbps: the value of the stock client for SKT (b=AS:49 for
-         AMR-WB, enough for 23.85 kbit/s octet-aligned over IPv6).
-         register_contact_profile and sip_local_port stay at their defaults (this stack's
-         Contact, ephemeral ports). Tested 2026-11-03 with the REGISTER of the stock client
-         (Contact <sip:user@address:5060>;audio;video;MMTEL icsi-ref;v_cc;expires=600, all SIP
-         on UDP/TCP 5060), the stock and the TTA User-Agent and P-Access-Network-Info: SKT
-         accepted every variant and outgoing calls worked, but incoming calls still came over
-         CS without any SIP request reaching the phone, so the network does not decide on the
-         REGISTER content. persist.sys.phhims.contact_profile=skt_stock and
-         persist.sys.phhims.local_port=5060 bring the stock form back for tests. -->
+    <!-- AOSP canonical carrierId 1891.
+         - The network gives no P-CSCF in PCO. Of the ISIM P-CSCFs one does not answer and the
+           other delivers incoming calls only on a recently used flow; the IPsec P-CSCF works
+           without keep-alives and takes answers only on the protected client flow.
+         - SIP MESSAGE is rejected: SMS over SGs.
+         - Only the ISIM identity is accepted; a 403 stops retries, as the stock profile.
+         - Expires 3600 outlasts the 50 minute periodic REGISTER alarm.
+         - maxptime and b=AS as the Korean TTA VoLTE profile and the stock client. -->
     <carrier mccmnc="450005" name="SK Telecom Korea">
         <boolean name="control_socket_udp" value="true" />
         <boolean name="subscribe_reg_event" value="false" />

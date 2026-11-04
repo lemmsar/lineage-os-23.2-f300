@@ -363,10 +363,9 @@ class PhhMmTelFeature(
     }
 
     /*
-     * The audio of our calls is played and recorded by this app, so Telecom
-     * must put the audio HAL in MODE_IN_COMMUNICATION (VoIP), not MODE_IN_CALL,
-     * which routes to the modem voice path. Telephony applies this to the
-     * foreground call, else the background, else the ringing call.
+     * This app plays and records the call audio, so Telecom must use MODE_IN_COMMUNICATION:
+     * MODE_IN_CALL routes to the modem voice path. Telephony applies this to the foreground
+     * call, else the background, else the ringing call.
      */
     private fun useAndroidCallAudioHandler(reason: String) {
         try {

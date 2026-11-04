@@ -152,10 +152,9 @@ class SipHandler(
     val isControlSocketUdp = carrierSettings.useUdpControlSocket()
     val requireNonsessAka = carrierSettings.requireNonsessAka
 
-    // Home domain, private and public identity: from the ISIM when its records
-    // are readable, else derived from the IMSI. Resolved again before every
-    // connect, as the ISIM records can be loaded later than the USIM ones; the
-    // direct card read only happens there, on the connect thread.
+    // Home domain, private and public identity: from the ISIM, else derived from the IMSI.
+    // Resolved again before every connect, as the ISIM records can load after the USIM ones;
+    // the direct card read happens only there, on the connect thread.
     @Volatile private var imsIdentity = SipImsIdentity.resolve(
         TAG, ctxt, subTelephonyManager, imsi, mcc, mnc, readCard = false,
     )
@@ -1203,9 +1202,8 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         currentCall = null
         pendingSwapHeldActiveCall = null
         val droppedHeldCall = clearHeldForegroundCall(reason = "IMS reconnect")
-        // The SIP state of these calls is gone with the connection: end them in telephony too,
-        // or an incoming call stays ringing there and blocks answering the next one. Outgoing
-        // calls are left to the outgoing setup failure paths (CS retry).
+        // The SIP state of these calls is gone: end the incoming ones in telephony too, or one
+        // stays ringing and blocks answering the next. Outgoing calls fall back to CS on their own.
         listOfNotNull(droppedCall, droppedHeldCall)
             .filter { !it.outgoing }
             .mapNotNull { it.callIdOrNull() }
@@ -1295,8 +1293,6 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
             ipsecSettings.serverInTransform != null
 
     // UDP control with sec-agree: the protected client flow, our port-c to the P-CSCF port-s.
-    // SKT (P-CSCF 172.28.109.141) takes the answers to its requests only on this flow: answers
-    // from our port-s to its port-c or port-s are dropped (INVITE retransmitted, no ACK).
     private fun protectedUdpControlFlow(): SipConnectionUdp? =
         if (ipsecServerFlowActive() && this::socket.isInitialized) socket as? SipConnectionUdp else null
 
@@ -1920,11 +1916,9 @@ fun onWfcDisabled(reason: String) {
     }
 
 
-    // Periodic refresh. With sec-agree a refresh on the current security associations needs new
-    // SPIs and a new protected client port (TS 33.203 re-registration), which this stack does
-    // not do: SKT answers a refresh that repeats the Security-Client with 500
-    // "ABSF-3/ARC:SPI DUPLICATED". Register again on new SAs instead, keeping the framework
-    // registration while the flow is replaced; during a call, after the call.
+    // With sec-agree a refresh on the current security associations would need new SPIs and a
+    // new protected client port (TS 33.203), and repeated SPIs are rejected. Register again on
+    // new SAs instead, keeping the framework registration; during a call, after the call.
     fun periodicRegister() {
         if (imsReady && this::ipsecSettings.isInitialized && !ipsecResourcesClosed) {
             val reason = PERIODIC_IPSEC_REREGISTRATION
@@ -2251,8 +2245,7 @@ fun onWfcDisabled(reason: String) {
             simPcscfs = simPcscfAddrs,
         )
         if (carrierSettings.policy.requireIsimIdentity && !imsIdentity.fromIsim) {
-            // The carrier rejects the IMSI-derived identity (SK Telecom: 403 on the first
-            // REGISTER); wait for the ISIM instead of sending a REGISTER that will fail.
+            // The carrier rejects the IMSI-derived identity: wait for the ISIM.
             failConnectAndRetry(
                 "No ISIM identity (telephony, card read and cache all failed) and the carrier " +
                     "does not accept the IMSI-derived one",
@@ -3460,10 +3453,8 @@ fun onWfcDisabled(reason: String) {
         registerCounter += 1
     }
 
-    // Best effort de-REGISTER (Expires 0) when IMS is switched off: without it the registrar
-    // keeps the binding until it expires and routes incoming calls to it (they ring nowhere and
-    // end in voicemail) instead of falling back to CS. The response is not awaited; the
-    // transports close right after.
+    // Best effort de-REGISTER when IMS is switched off: otherwise the registrar routes incoming
+    // calls to the binding until it expires instead of to CS. The answer is not awaited.
     private fun sendDeregister(reason: String) {
         if (!imsReady || !this::socket.isInitialized || contact.isEmpty()) return
         try {
@@ -4500,11 +4491,7 @@ fun onWfcDisabled(reason: String) {
     // AMR-NB speech payload sizes in bits for FT 0..8.
     // Codec input for Android's audio/3gpp decoder is one AMR storage frame:
     //   [frame header: 0 | FT(4) | Q | 00] + speech bits octet padded.
-    // The RTP payloads used here are RFC 4867 single-frame packets in the
-    // call's format (SipAmrRtpFraming): bandwidth-efficient
-    //   CMR(4), F(1), FT(4), Q(1), speech bits...
-    // or octet-aligned
-    //   CMR(4) R(4), F(1) FT(4) Q(1) P(2), speech octets.
+    // The RTP payloads are RFC 4867 single-frame packets in the call's format (SipAmrRtpFraming).
 
     private fun sendUplinkSilencePacketForCall(
         fallbackCall: Call,
@@ -7033,11 +7020,8 @@ fun onWfcDisabled(reason: String) {
             }
         }
 
-        // Check RTP payload type and convert RFC 4867 AMR/AMR-WB RTP payloads
-        // (bandwidth-efficient or octet-aligned, one or more frames) into
-        // generic AMR storage frames for MediaCodec.  The old code only decoded
-        // FT=7, which made calls silent whenever the network switched to a
-        // lower AMR mode such as FT=2.
+        // Check the RTP payload type and convert RFC 4867 AMR/AMR-WB payloads (either format,
+        // one or more frames) into AMR storage frames for MediaCodec.
         val pt = SipRtpPacketParser.payloadType(dgramBuf)
         val amrFrames = receiveCall.amrFraming.storageFramesFromRtp(
             logTag = TAG,

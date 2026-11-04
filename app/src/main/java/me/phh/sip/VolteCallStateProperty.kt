@@ -7,14 +7,8 @@ import android.os.SystemProperties
 import android.telephony.Rlog
 
 /**
- * Publishes whether a VoLTE call exists in sys.phhims.volte_call ("1" or "0").
- *
- * The stock firmware of the LG F300S (SK Telecom) told the modem with
- * RIL_REQUEST_SET_MODEM_INFO, item LGE_MODEM_INFO_SKT_VTCALL_STATE: "1" when the
- * first VoLTE call became active, "0" when the last one ended and "0" when IMS
- * started, and only on changes. The device starts a vendor helper on every change
- * of this property, and the helper sends the value to the modem. Without such a
- * helper the property has no effect.
+ * Publishes whether a VoLTE call exists in sys.phhims.volte_call ("1" or "0"), for a device
+ * helper that passes it to the modem; without one the property has no effect.
  */
 internal object VolteCallStateProperty {
     private const val TAG = "PHH VolteCallState"

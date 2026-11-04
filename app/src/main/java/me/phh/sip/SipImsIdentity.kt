@@ -24,17 +24,13 @@ internal enum class SipImsIdentitySource {
 /**
  * IMS identities used to register.
  *
- * With a readable ISIM (TS 31.103), the private identity, the home network
- * domain and the public identities come from EF_IMPI, EF_DOMAIN and EF_IMPU,
- * and EF_PCSCF may list P-CSCF names or addresses. Without one they are
- * derived from the IMSI as in TS 23.003 13.3/13.4B: IMSI@ims.mncMNC.mccMCC.
- * 3gppnetwork.org, and the temporary public identity sip:<private identity>.
+ * With a readable ISIM (TS 31.103) the private identity, home domain and public identities come
+ * from EF_IMPI, EF_DOMAIN and EF_IMPU, and EF_PCSCF may list P-CSCFs. Otherwise they are derived
+ * from the IMSI (TS 23.003 13.3/13.4B).
  *
- * Sources, in order: the ISIM records of telephony (after waking the ISIM
- * application if telephony left it DETECTED, see wakeIsim); the ISIM files read
- * directly (SipIsimCardReader), when telephony has not loaded them; the last
- * ISIM identity seen for this subscriber (device-protected app storage, keyed
- * by a hash of the IMSI); the IMSI.
+ * Sources, in order: telephony's ISIM records (after waking the ISIM, see wakeIsim); the ISIM
+ * files read directly (SipIsimCardReader); the last ISIM identity cached for this subscriber;
+ * the IMSI.
  */
 internal data class SipImsIdentity(
     val privateIdentity: String,
@@ -126,12 +122,10 @@ internal data class SipImsIdentity(
         }
 
         /*
-         * Telephony loads the ISIM records only once the ISIM application is READY in the card
-         * status. The F300 qcril leaves the ISIM in DETECTED until something opens a session on
-         * it; an ISIM AUTHENTICATE does (the qcril opens a non-provisioning session for it), the
-         * application turns READY and telephony loads IsimUiccRecords. Send one, with an all-zero
-         * RAND/AUTN that the card rejects (MAC failure, its sequence number does not change), at
-         * most every five minutes. Returns whether one was sent now (then wait for the records).
+         * Telephony loads the ISIM records only once the ISIM application is READY. Some RILs
+         * leave it DETECTED until a session opens on it, which an ISIM AUTHENTICATE does. Send
+         * one with an all-zero RAND/AUTN, which the card rejects without advancing its sequence
+         * number, at most every five minutes. Returns whether one was sent now.
          */
         private fun wakeIsim(tag: String, telephonyManager: TelephonyManager): Boolean {
             val hasIsim = try {
@@ -316,12 +310,10 @@ internal data class SipImsIdentity(
         }
 
         /*
-         * An EF_PCSCF record value (TS 31.103 4.2.8) starts with the address type: 0x00 FQDN,
-         * 0x01 IPv4, 0x02 IPv6. Telephony hands the value over as a UTF-8 string with that
-         * octet still in front, e.g. "\u0000pcscf.example.com"; SipIsimCardReader keeps one
-         * character per octet. IP addresses may be stored as text or in binary; binary
-         * octets that the UTF-8 decoding of telephony replaced are lost, and such a record is
-         * dropped.
+         * An EF_PCSCF value (TS 31.103 4.2.8) starts with the address type: 0x00 FQDN, 0x01 IPv4,
+         * 0x02 IPv6. Telephony passes it as a UTF-8 string with that octet in front;
+         * SipIsimCardReader keeps one character per octet. A binary address that the UTF-8
+         * decoding damaged is dropped.
          */
         internal fun decodeIsimPcscf(raw: String): String? {
             if (raw.isEmpty()) return null

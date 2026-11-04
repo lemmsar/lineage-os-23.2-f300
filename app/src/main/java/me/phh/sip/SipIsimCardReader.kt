@@ -6,17 +6,9 @@ import android.telephony.Rlog
 import android.telephony.TelephonyManager
 
 /**
- * Reads the ISIM identity files straight from the card, for when telephony has
- * not loaded the ISIM records.
- *
- * Telephony only loads EF_IMPI/EF_DOMAIN/EF_IMPU/EF_PCSCF once the ISIM
- * application is READY in the card status. Some RILs (the LG F300 qcril) leave
- * the ISIM application in DETECTED, so the records never load. This opens a
- * logical channel on the ISIM application, SELECTs each EF (TS 31.103 4.2) and
- * READs it, then closes the channel.
- *
- * The partial AID A0000000871004 (RID + ISIM application code) selects the
- * card's ISIM.
+ * Reads the ISIM identity files from the card when telephony has not loaded the ISIM records
+ * (some RILs leave the ISIM application DETECTED). Opens a logical channel on the partial AID
+ * A0000000871004 (the ISIM), SELECTs and READs each EF (TS 31.103 4.2), then closes the channel.
  */
 internal object SipIsimCardReader {
     private const val PARTIAL_ISIM_AID = "A0000000871004"
