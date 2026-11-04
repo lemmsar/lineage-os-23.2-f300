@@ -14,6 +14,13 @@ internal class ImsNetworkRequestRestarter(
 ) {
     private val scheduled = AtomicBoolean(false)
     private val generation = AtomicInteger(0)
+    @Volatile private var stopped = false
+
+    /** The owner is gone: drop pending restarts and refuse new ones. */
+    fun stop(reason: String) {
+        stopped = true
+        invalidate(reason)
+    }
 
     fun invalidate(reason: String) {
         val newGeneration = generation.incrementAndGet()
@@ -26,6 +33,10 @@ internal class ImsNetworkRequestRestarter(
     }
 
     fun schedule(reason: String, initialDelayMs: Long = 12_000L) {
+        if (stopped) {
+            Rlog.w(tag, "Not scheduling an IMS network request after stop: $reason")
+            return
+        }
         if (!scheduled.compareAndSet(false, true)) {
             Rlog.w(tag, "IMS network request restart already scheduled, ignore: $reason")
             return
@@ -44,7 +55,7 @@ internal class ImsNetworkRequestRestarter(
                     )
                     Thread.sleep(delayMs)
 
-                    if (requestGeneration != generation.get()) {
+                    if (stopped || requestGeneration != generation.get()) {
                         Rlog.w(
                             tag,
                             "Skipping stale IMS network request restart: $reason " +

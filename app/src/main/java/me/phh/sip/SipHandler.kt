@@ -498,6 +498,9 @@ class SipHandler(
         java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     ) 
     private var imsReady = false
+
+    // Set by shutdown(): a connect still running must not register or request the IMS network.
+    @Volatile private var shutDown = false
     @Volatile
     private var mmtelVoiceEnabled = true
     private fun carrierAllowsCurrentRoaming(): Boolean =
@@ -1394,6 +1397,8 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
     private val PERIODIC_IPSEC_REREGISTRATION = "periodic re-registration on new IPsec SAs"
 
     fun shutdown(reason: String, notifyFramework: Boolean = true, deregister: Boolean = false) {
+        shutDown = true
+        imsNetworkRequestRestarter.stop("SipHandler shutdown: $reason")
         clearImsReconnectSingleFlight("shutdown: $reason")
 
         myHandler.post {
@@ -1413,7 +1418,6 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
 
             reconnectController.shutdown("SipHandler shutdown: $reason")
             pendingImsReconnectAfterActiveCallReason = null
-            imsNetworkRequestRestarter.invalidate("SipHandler shutdown: $reason")
             dropImsConnection("SipHandler shutdown: $reason")
             unregisterImsNetworkCallback("SipHandler shutdown: $reason")
             wfcSubscriptionSettingMonitor.stop()
@@ -2223,6 +2227,10 @@ fun onWfcDisabled(reason: String) {
     private fun prepareImsEndpointForConnect(): Boolean {
         abandonnedBecauseOfNoPcscf = false
         refreshImsIdentity()
+        if (shutDown) {
+            Rlog.w(TAG, "Not connecting: the SipHandler is shut down")
+            return false
+        }
         resetRegistrationStateForConnect()
         SipUserAgent.refresh(TAG, ctxt, subId, subTelephonyManager)
         Rlog.d(TAG, "Trying to connect to SIP server ${imsDualSimDebugContext()}")
@@ -3365,6 +3373,10 @@ fun onWfcDisabled(reason: String) {
     fun getVolteNetwork() {
         // TODO add something similar for VoWifi ipsec tunnel?
         Rlog.d(TAG, "Requesting IMS network ${imsDualSimDebugContext()}")
+        if (shutDown) {
+            Rlog.w(TAG, "Not requesting the IMS network: the SipHandler is shut down")
+            return
+        }
         if (!carrierSettings.imsEnabled()) {
             Rlog.w(TAG, "Carrier database disables IMS; not requesting an IMS bearer")
             imsFailureCallback?.invoke()
