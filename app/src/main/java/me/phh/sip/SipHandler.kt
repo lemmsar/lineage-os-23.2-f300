@@ -1206,6 +1206,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
     }
 
     private fun clearCallAndCallbackStateForReconnect() {
+        val waitingCallId = pendingWaitingInvite?.callId
         stopCallRuntime("IMS reconnect")
         incomingFinalResponseSent.set(false)
         incomingAcceptedAwaitingAck.set(false)
@@ -1215,14 +1216,15 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         currentCall = null
         pendingSwapHeldActiveCall = null
         val droppedHeldCall = clearHeldForegroundCall(reason = "IMS reconnect")
-        // The SIP state of these calls is gone: end the incoming ones in telephony too, or one
-        // stays ringing and blocks answering the next. Outgoing calls fall back to CS on their own.
-        listOfNotNull(droppedCall, droppedHeldCall)
-            .filter { !it.outgoing }
-            .mapNotNull { it.callIdOrNull() }
-            .distinct()
-            .forEach { callId ->
-                Rlog.w(TAG, "Ending incoming call in telephony: IMS connection dropped callId=$callId")
+        // The SIP state of these calls is gone: end them in telephony too, or a ringing or active
+        // call stays there and blocks the next one. Outgoing calls still being set up fall back
+        // to CS on their own.
+        val endedCallIds = listOfNotNull(droppedCall, droppedHeldCall)
+            .filter { !it.outgoing || it.outgoingConnectedNotified.get() }
+            .mapNotNull { call -> call.callIdOrNull()?.let { it to call } }
+            .distinctBy { it.first }
+            .map { (callId, call) ->
+                Rlog.w(TAG, "Ending call in telephony: IMS connection dropped callId=$callId")
                 onCancelledCall?.invoke(
                     Object(),
                     "IMS connection dropped",
@@ -1230,11 +1232,20 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
                         logTag = TAG,
                         callId = callId,
                         isBye = true,
-                        isOutgoingCall = false,
-                        outgoingConnectedNotified = false,
+                        isOutgoingCall = call.outgoing,
+                        outgoingConnectedNotified = call.outgoingConnectedNotified.get(),
                     ),
                 )
+                callId
             }
+        waitingCallId?.takeIf { it !in endedCallIds }?.let { callId ->
+            Rlog.w(TAG, "Ending waiting call in telephony: IMS connection dropped callId=$callId")
+            onCancelledCall?.invoke(
+                Object(),
+                "IMS connection dropped",
+                SipRemoteDialogTermination.remoteCancelCancellationExtras(callId),
+            )
+        }
         clearPendingWaitingInvite(reason = "IMS reconnect")
         clearPendingOutgoingInvite(closeRtpSocket = true, reason = "IMS reconnect")
         callGeneration.incrementAndGet()
