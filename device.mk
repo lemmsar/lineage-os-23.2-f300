@@ -103,6 +103,11 @@ PRODUCT_COPY_FILES += \
     frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml:system/vendor/etc/r_submix_audio_policy_configuration.xml \
     frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:system/vendor/etc/usb_audio_policy_configuration.xml
 
+# Media volume in 30 steps instead of 15: the music stream is scaled in software along the volume
+# curve, so the steps are real (about 1.4 dB each near the top instead of 2.8 dB).
+PRODUCT_SYSTEM_PROPERTIES += \
+    ro.config.media_vol_steps=30
+
 # Bluetooth
 PRODUCT_PACKAGES += \
     hwaddrs \
