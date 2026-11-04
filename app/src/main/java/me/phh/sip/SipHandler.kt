@@ -522,6 +522,9 @@ class SipHandler(
     private fun effectiveSmsIpEnabled(): Boolean =
         carrierSettings.smsIpEnabled(imsRegistrationTech) &&
             carrierAllowsCurrentRoaming()
+
+    // Whether SMS goes over IMS at all (MMTEL SMS capability).
+    fun smsOverIpEnabled(): Boolean = effectiveSmsIpEnabled()
     var imsReadyCallback: (() -> Unit)? = null
     var imsFailureCallback: (() -> Unit)? = null
     var imsRegisteringCallback: ((Int) -> Unit)? = null

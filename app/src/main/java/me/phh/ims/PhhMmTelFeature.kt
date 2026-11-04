@@ -157,7 +157,11 @@ class PhhMmTelFeature(
             0
         } else {
             configuredCapabilities or
-                if (sipRegistrationReadyForCapabilities) {
+                // No SMS capability when the carrier policy turns SMS over IP off: telephony
+                // then sends over CS at once instead of failing over IMS first.
+                if (sipRegistrationReadyForCapabilities &&
+                    (!this::sipHandler.isInitialized || sipHandler.smsOverIpEnabled())
+                ) {
                     MmTelCapabilities.CAPABILITY_TYPE_SMS
                 } else {
                     0
