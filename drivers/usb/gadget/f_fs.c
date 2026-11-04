@@ -822,6 +822,7 @@ static void ffs_user_copy_worker(struct work_struct *work)
  {
  	struct ffs_io_data *io_data = container_of(work, struct ffs_io_data,
  						   work);
+	struct ffs_epfile *epfile = io_data->kiocb->ki_filp->private_data;
  	int ret = io_data->req->status ? io_data->req->status :
  					 io_data->req->actual;
  	if (io_data->read && ret > 0) {
@@ -839,7 +840,11 @@ static void ffs_user_copy_worker(struct work_struct *work)
  		}
  		unuse_mm(io_data->mm);
  	}
- 	aio_complete(io_data->kiocb, ret, ret);
+	/* ffs_aio_cancel() must not find io_data once it is freed */
+	spin_lock_irq(&epfile->ffs->eps_lock);
+	io_data->kiocb->private = NULL;
+	spin_unlock_irq(&epfile->ffs->eps_lock);
+	aio_complete(io_data->kiocb, ret, ret);
  	usb_ep_free_request(io_data->ep, io_data->req);
  	if (io_data->read)
 		kfree(io_data->iovec);
@@ -1090,11 +1095,12 @@ ffs_epfile_open(struct inode *inode, struct file *file)
 
 static int ffs_aio_cancel(struct kiocb *kiocb, struct io_event *e)
 {
-	struct ffs_io_data *io_data = kiocb->private;
 	struct ffs_epfile *epfile = kiocb->ki_filp->private_data;
+	struct ffs_io_data *io_data;
 	int value;
 	ENTER();
 	spin_lock_irq(&epfile->ffs->eps_lock);
+	io_data = kiocb->private;
 	if (likely(io_data && io_data->ep && io_data->req))
 		value = usb_ep_dequeue(io_data->ep, io_data->req);
 	else
