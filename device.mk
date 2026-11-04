@@ -19,11 +19,6 @@ $(call inherit-product-if-exists, vendor/lge/f300/f300-vendor.mk)
 
 COMMON_PATH := device/lge/g2-common
 
-# cpuset and memory are optional v1 controllers: mpdecision owns the CPUs and the kernel has no
-# memcg.
-PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/configs/cgroups.json:$(TARGET_COPY_OUT_VENDOR)/etc/cgroups.json
-
 # Overlays
 DEVICE_PACKAGE_OVERLAYS += \
     $(LOCAL_PATH)/overlay \
@@ -71,9 +66,26 @@ TARGET_BOOTANIMATION_HALF_RES := true
 TARGET_SCREEN_HEIGHT := 1280
 TARGET_SCREEN_WIDTH := 960
 
-# APEX
+# Shipping API level (for CTS backward compatibility)
+PRODUCT_SHIPPING_API_LEVEL := 17
+
+# Partitions: non-A/B
+$(call inherit-product, $(SRC_TARGET_DIR)/product/non_ab_device.mk)
+
+# Non-A/B OTA packaging needs the recovery fstab, although BoardConfig.mk sets no recovery size.
+PRODUCT_BUILD_RECOVERY_IMAGE := true
+
+# APEX: uncompressed, because decompressed APEXes on /data need dm-verity, which kernel 3.4 lacks.
+PRODUCT_COMPRESSED_APEX := false
+
 PRODUCT_COPY_FILES += \
     $(COMMON_PATH)/configs/ld.config.txt:$(TARGET_COPY_OUT_SYSTEM)/etc/swcodec/ld.config.txt
+
+# ADB from the first boot of debuggable builds; keys are still required.
+ifneq ($(TARGET_BUILD_VARIANT),user)
+PRODUCT_SYSTEM_PROPERTIES += \
+    persist.sys.usb.config=adb
+endif
 
 # Audio
 PRODUCT_PACKAGES += \
@@ -120,27 +132,6 @@ PRODUCT_SOONG_NAMESPACES += \
 
 $(call soong_config_set,brcm_libbt,custom_bt_config,:f300_libbt_vnd_vu3)
 $(call soong_config_set,brcm_libbt,bdroid_buildcfg_include_dir,device/lge/f300/bluetooth)
-
-# Binder support symbols
-PRODUCT_PACKAGES += \
-    libshim_binder
-
-# ConfigStore: unused by surfaceflinger, and the service aborts without a manifest entry.
-PRODUCT_PACKAGES += \
-    disable_configstore
-
-# The vendor linker namespace is isolated: the blobs need vendor variants of these libraries.
-PRODUCT_PACKAGES += \
-    libnetutils.vendor \
-    libpower.vendor \
-    libsqlite.vendor \
-    libstdc++_vendor \
-    libstdc++_vendor_link
-
-# EVP_Seal*/EVP_Open* for libmmqjpeg_codec.
-PRODUCT_PACKAGES += \
-    libboringssl-compat \
-    libboringssl-compat.vendor
 
 # Camera
 PRODUCT_PACKAGES += \
@@ -200,17 +191,9 @@ PRODUCT_PACKAGES += \
     android.hardware.health-service.qti \
     android.hardware.health-service.qti_recovery
 
-# HIDL: the VINTF manifest is enforced; HALs the platform matrices dropped are declared in the
-# device matrix.
-
-# Init
+# Charging control (LineageOS health HAL)
 PRODUCT_PACKAGES += \
-    fstab.g2 \
-    init.g2.rc \
-    init.g2.power.rc \
-    init.g2.usb.rc \
-    set_baseband.sh \
-    ueventd.g2.rc
+    vendor.lineage.health-service.default
 
 # IMS: PhhIms provides VoLTE; persist.sys.phhims.enabled=false disables it.
 PRODUCT_PACKAGES += \
@@ -223,6 +206,20 @@ PRODUCT_COPY_FILES += \
 # Reports the VoLTE call state to the modem through LG VSS, as the stock RIL did.
 PRODUCT_PACKAGES += \
     vss_volte_state
+
+# Init
+PRODUCT_PACKAGES += \
+    fstab.g2 \
+    init.g2.rc \
+    init.g2.power.rc \
+    init.g2.usb.rc \
+    set_baseband.sh \
+    ueventd.g2.rc
+
+# cpuset and memory are optional v1 controllers: mpdecision owns the CPUs and the kernel has no
+# memcg.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/cgroups.json:$(TARGET_COPY_OUT_VENDOR)/etc/cgroups.json
 
 # IRDA
 PRODUCT_PACKAGES += \
@@ -248,6 +245,21 @@ PRODUCT_PACKAGES += \
 
 $(call soong_config_set_bool,livedisplay_sysfs,enable_dcc,true)
 
+# Navigation: buttons only
+PRODUCT_PACKAGES += \
+    RemoveGestureNavigation
+
+# NFC
+$(call inherit-product, device/lge/g2-common/nfc.mk)
+PRODUCT_PACKAGES += \
+    android.hardware.nfc@1.0-service \
+    Tag \
+    com.android.nfc_extras
+
+PRODUCT_COPY_FILES += \
+    $(COMMON_PATH)/nfc/libnfc-nci.conf:system/vendor/etc/libnfc-nci.conf \
+    $(COMMON_PATH)/nfc/nfcee_access.xml:system/etc/nfcee_access.xml
+
 # Offmode Charging
 PRODUCT_PACKAGES += \
     charger_res_images
@@ -267,17 +279,6 @@ PRODUCT_COPY_FILES += \
     frameworks/av/media/libstagefright/data/media_codecs_google_telephony.xml:system/vendor/etc/media_codecs_google_telephony.xml \
     frameworks/av/media/libstagefright/data/media_codecs_google_video.xml:system/vendor/etc/media_codecs_google_video.xml
 
-# NFC
-$(call inherit-product, device/lge/g2-common/nfc.mk)
-PRODUCT_PACKAGES += \
-    android.hardware.nfc@1.0-service \
-    Tag \
-    com.android.nfc_extras
-
-PRODUCT_COPY_FILES += \
-    $(COMMON_PATH)/nfc/libnfc-nci.conf:system/vendor/etc/libnfc-nci.conf \
-    $(COMMON_PATH)/nfc/nfcee_access.xml:system/etc/nfcee_access.xml
-
 # Power
 PRODUCT_PACKAGES += \
     android.hardware.power-service-qti
@@ -287,6 +288,27 @@ PRODUCT_PACKAGES += \
     libshim_audiosystem \
     librmnetctl \
     libxml2
+
+# Binder support symbols
+PRODUCT_PACKAGES += \
+    libshim_binder
+
+# ConfigStore: unused by surfaceflinger, and the service aborts without a manifest entry.
+PRODUCT_PACKAGES += \
+    disable_configstore
+
+# The vendor linker namespace is isolated: the blobs need vendor variants of these libraries.
+PRODUCT_PACKAGES += \
+    libnetutils.vendor \
+    libpower.vendor \
+    libsqlite.vendor \
+    libstdc++_vendor \
+    libstdc++_vendor_link
+
+# EVP_Seal*/EVP_Open* for libmmqjpeg_codec.
+PRODUCT_PACKAGES += \
+    libboringssl-compat \
+    libboringssl-compat.vendor
 
 # RIL: the g2-common wrapper serves IRadio 1.4 on top of rild (IRadio 1.1).
 PRODUCT_PACKAGES += \
@@ -315,20 +337,9 @@ PRODUCT_PACKAGES += \
     android.hardware.sensors@1.0-impl \
     android.hardware.sensors@1.0-service
 
-# APEX: uncompressed, because decompressed APEXes on /data need dm-verity, which kernel 3.4 lacks.
-PRODUCT_COMPRESSED_APEX := false
-
-# ADB from the first boot of debuggable builds; keys are still required.
-ifneq ($(TARGET_BUILD_VARIANT),user)
-PRODUCT_SYSTEM_PROPERTIES += \
-    persist.sys.usb.config=adb
-endif
-
-# Partitions: non-A/B
-$(call inherit-product, $(SRC_TARGET_DIR)/product/non_ab_device.mk)
-
-# Shipping API level (for CTS backward compatibility)
-PRODUCT_SHIPPING_API_LEVEL := 17
+# Tethering
+PRODUCT_PACKAGES += \
+    TetheringConfigOverlayF300
 
 # Thermal
 PRODUCT_COPY_FILES += \
@@ -342,15 +353,15 @@ PRODUCT_PACKAGES += \
     timekeep \
     TimeKeep
 
-# Vibrator
-PRODUCT_PACKAGES += \
-    android.hardware.vibrator-service.g2
-
-# Touchscreen
+# Input
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/keylayout/gpio-keys.kl:system/vendor/usr/keylayout/gpio-keys.kl \
     $(LOCAL_PATH)/keylayout/lgps11-keypad.kl:system/vendor/usr/keylayout/lgps11-keypad.kl \
     $(LOCAL_PATH)/keylayout/touch_dev.idc:system/vendor/usr/idc/touch_dev.idc
+
+# Vibrator
+PRODUCT_PACKAGES += \
+    android.hardware.vibrator-service.g2
 
 # Wifi
 PRODUCT_PACKAGES += \
@@ -365,18 +376,3 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/bcmdhd.cal:system/vendor/etc/wifi/bcmdhd.cal \
     $(COMMON_PATH)/configs/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf \
     $(COMMON_PATH)/configs/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf
-
-# Tethering
-PRODUCT_PACKAGES += \
-    TetheringConfigOverlayF300
-
-# Non-A/B OTA packaging needs the recovery fstab, although BoardConfig.mk sets no recovery size.
-PRODUCT_BUILD_RECOVERY_IMAGE := true
-
-# Charging control (LineageOS health HAL)
-PRODUCT_PACKAGES += \
-    vendor.lineage.health-service.default
-
-# Navigation: buttons only
-PRODUCT_PACKAGES += \
-    RemoveGestureNavigation
