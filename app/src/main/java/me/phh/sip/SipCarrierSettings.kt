@@ -296,8 +296,6 @@ data class SipCarrierPolicy(
     val sessionExpiresSeconds: Int = 1800,
     val registrationExpiresSeconds: Int = 7200,
     val mssSize: Int = 1500,
-    // Local SIP port, 0 for ephemeral ports (see SipLocalPortPlan).
-    val sipLocalPort: Int = 0,
     // Numeric P-CSCF address used when the network gives none in PCO (before the ISIM list).
     val pcscfAddress: String = "",
     val pcscfPreference: Int = 0,
@@ -567,9 +565,6 @@ data class SipCarrierSettings(
         get() = SipRegisterSwitches.ipsecOverride() ?: policy.ipsecSupported
     val registrationExpiresSeconds: Int get() = policy.registrationExpiresSeconds
     val mssSize: Int get() = policy.mssSize
-    // persist.sys.phhims.local_port (SipRegisterSwitches) replaces the policy value.
-    val sipLocalPort: Int
-        get() = SipRegisterSwitches.localPortOverride() ?: policy.sipLocalPort
     val requireNonsessAka: Boolean get() = policy.requireNonsessAka
     val registerExtraHeaders: SipHeadersMap get() = policy.registerExtraHeaders
     val subscribeRegEvent: Boolean get() = policy.subscribeRegEvent
@@ -630,7 +625,7 @@ data class SipCarrierSettings(
             "contactProfile=${policy.registerContactProfile} " +
             "regExpires=${policy.registrationExpiresSeconds} " +
             "sessionExpires=${policy.sessionExpiresSeconds} minSe=${policy.minSeSeconds} " +
-            "mss=${policy.mssSize} localPort=${policy.sipLocalPort} " +
+            "mss=${policy.mssSize} " +
             "pcscfAddress=${policy.pcscfAddress.ifEmpty { "-" }} " +
             "codecs=${policy.audioCodecs} evs=${policy.evsEnabled} " +
             "maxptime=${policy.sdpMaxptimeMs} requireIsim=${policy.requireIsimIdentity} " +
