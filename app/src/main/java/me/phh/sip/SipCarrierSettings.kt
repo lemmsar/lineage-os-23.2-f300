@@ -535,8 +535,7 @@ data class SipCarrierSettings(
     val mccMnc: String get() = policy.mccMnc
     val isControlSocketUdp: Boolean get() = policy.isControlSocketUdp
     val transportPolicy: SipTransportPolicy get() = policy.transportPolicy
-    val ipVersionPolicy: SipIpVersionPolicy
-        get() = SipRegisterSwitches.ipVersionOverride() ?: policy.ipVersionPolicy
+    val ipVersionPolicy: SipIpVersionPolicy get() = policy.ipVersionPolicy
     val ipsecSupported: Boolean
         get() = SipRegisterSwitches.ipsecOverride() ?: policy.ipsecSupported
     val registrationExpiresSeconds: Int get() = policy.registrationExpiresSeconds
@@ -642,12 +641,11 @@ data class SipCarrierSettings(
     fun useSingTelStockPolicy(realm: String, registerTargetRealm: String = realm): Boolean =
         policy.useSingTelStockPolicy(realm, registerTargetRealm)
 
-    // persist.sys.phhims.sec_client_algs/_ealgs (SipIpsecDebug) replace the policy offer.
     fun registerSecurityClientAlgs(realm: String, registerTargetRealm: String = realm): List<String> =
-        SipIpsecDebug.algsOverride() ?: policy.registerSecurityClientAlgs(realm, registerTargetRealm)
+        policy.registerSecurityClientAlgs(realm, registerTargetRealm)
 
     fun registerSecurityClientEalgs(realm: String, registerTargetRealm: String = realm): List<String> =
-        SipIpsecDebug.ealgsOverride() ?: policy.registerSecurityClientEalgs(realm, registerTargetRealm)
+        policy.registerSecurityClientEalgs(realm, registerTargetRealm)
 
     fun singtelPublicSipUri(number: String): String =
         policy.singtelPublicSipUri(number)

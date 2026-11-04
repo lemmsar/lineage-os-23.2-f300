@@ -4,7 +4,6 @@ package me.phh.sip
 import android.content.Context
 import android.net.InetAddresses
 import android.os.SystemClock
-import android.os.SystemProperties
 import android.telephony.Rlog
 import android.telephony.TelephonyManager
 import android.util.Base64
@@ -35,8 +34,7 @@ internal enum class SipImsIdentitySource {
  * application if telephony left it DETECTED, see wakeIsim); the ISIM files read
  * directly (SipIsimCardReader), when telephony has not loaded them; the last
  * ISIM identity seen for this subscriber (device-protected app storage, keyed
- * by a hash of the IMSI); the IMSI. persist.sys.phhims.use_isim=false skips the
- * three ISIM sources.
+ * by a hash of the IMSI); the IMSI.
  */
 internal data class SipImsIdentity(
     val privateIdentity: String,
@@ -52,7 +50,6 @@ internal data class SipImsIdentity(
             "publicScheme=${publicIdentity.substringBefore(':')} isimPcscfs=$pcscfs"
 
     companion object {
-        const val PROP_USE_ISIM = "persist.sys.phhims.use_isim"
         private const val CACHE_NAME = "isim_identity"
         private const val ISIM_WAKE_INTERVAL_MS = 5 * 60_000L
         private const val ISIM_RECORDS_WAIT_MS = 15_000L
@@ -87,10 +84,6 @@ internal data class SipImsIdentity(
             readCard: Boolean,
         ): SipImsIdentity {
             val derived = derivedFromImsi(imsi, mcc, mnc)
-            if (!SystemProperties.getBoolean(PROP_USE_ISIM, true)) {
-                return derived
-            }
-
             val impi = readIsim(tag, "IMPI") { telephonyManager.isimImpi }
             val domain = readIsim(tag, "DOMAIN") { telephonyManager.isimDomain }
             val impus = readIsim(tag, "IMPU") { telephonyManager.isimImpu?.toList() }.orEmpty()

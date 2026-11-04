@@ -28,16 +28,9 @@ object SipCommonHeaderBuilder {
             smsIpEnabled = smsIpEnabled,
             expiresSeconds = expiresSeconds,
         )
-        // Via sent-by: the protected server port (TS 24.229), or the source port when
-        // persist.sys.phhims.via_port=c.
-        val viaLocal = if (SipRegisterSwitches.viaClientPort()) {
-            SipContactHeaders.localEndpoint(socket, socket.gLocalPort())
-        } else {
-            local
-        }
         return SipCommonHeaderUpdate(
             contact = contact,
-            headers = SipContactHeaders.viaHeaders(socket, viaLocal),
+            headers = SipContactHeaders.viaHeaders(socket, local),
         )
     }
 }

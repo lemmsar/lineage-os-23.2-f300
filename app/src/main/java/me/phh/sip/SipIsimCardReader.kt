@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 package me.phh.sip
 
-import android.os.SystemProperties
 import android.telephony.IccOpenLogicalChannelResponse
 import android.telephony.Rlog
 import android.telephony.TelephonyManager
@@ -16,12 +15,10 @@ import android.telephony.TelephonyManager
  * logical channel on the ISIM application, SELECTs each EF (TS 31.103 4.2) and
  * READs it, then closes the channel.
  *
- * The ISIM AID is taken from persist.sys.phhims.isim_aid when set, else the
- * partial AID A0000000871004 (RID + ISIM application code), which a UICC
- * resolves to its ISIM.
+ * The partial AID A0000000871004 (RID + ISIM application code) selects the
+ * card's ISIM.
  */
 internal object SipIsimCardReader {
-    const val PROP_ISIM_AID = "persist.sys.phhims.isim_aid"
     private const val PARTIAL_ISIM_AID = "A0000000871004"
 
     private const val EF_IMPI = 0x6F02
@@ -49,7 +46,7 @@ internal object SipIsimCardReader {
     private class FileInfo(val size: Int, val recordLength: Int, val records: Int)
 
     fun read(tag: String, telephonyManager: TelephonyManager): Records? {
-        val aid = SystemProperties.get(PROP_ISIM_AID, "").trim().ifEmpty { PARTIAL_ISIM_AID }
+        val aid = PARTIAL_ISIM_AID
         val open: IccOpenLogicalChannelResponse? = try {
             telephonyManager.iccOpenLogicalChannel(aid, 0x00)
         } catch (t: Throwable) {
