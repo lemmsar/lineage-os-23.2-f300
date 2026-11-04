@@ -1048,8 +1048,11 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
     }
 
     private fun refreshImsIdentity() {
+        // Waking the ISIM and reading the card block the connect: only for carriers that
+        // require the ISIM identity.
         val identity = SipImsIdentity.resolve(
-            TAG, ctxt, subTelephonyManager, imsi, mcc, mnc, readCard = true,
+            TAG, ctxt, subTelephonyManager, imsi, mcc, mnc,
+            readCard = carrierSettings.policy.requireIsimIdentity,
         )
         Rlog.i(TAG, "IMS identity ${identity.logSummary()}")
         imsIdentity = identity
