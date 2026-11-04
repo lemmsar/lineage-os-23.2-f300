@@ -372,3 +372,6 @@ source "net/nfc/Kconfig"
 
 
 endif   # if NET
+
+config HAVE_EBPF_JIT
+	bool
