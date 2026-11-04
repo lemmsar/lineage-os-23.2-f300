@@ -19,8 +19,8 @@ $(call inherit-product-if-exists, vendor/lge/f300/f300-vendor.mk)
 
 COMMON_PATH := device/lge/g2-common
 
-# Platform cgroup layout; cpuset (CPUSETS is off for mpdecision) and memory (no memcg) are
-# optional v1 controllers, as on 21.0.
+# cpuset and memory are optional v1 controllers: mpdecision owns the CPUs and the kernel has no
+# memcg.
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/cgroups.json:$(TARGET_COPY_OUT_VENDOR)/etc/cgroups.json
 
@@ -103,8 +103,7 @@ PRODUCT_COPY_FILES += \
     frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml:system/vendor/etc/r_submix_audio_policy_configuration.xml \
     frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:system/vendor/etc/usb_audio_policy_configuration.xml
 
-# Media volume in 30 steps instead of 15: the music stream is scaled in software along the volume
-# curve, so the steps are real (about 1.4 dB each near the top instead of 2.8 dB).
+# The music stream is attenuated in software, so finer steps are effective.
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.config.media_vol_steps=30
 
@@ -115,8 +114,7 @@ PRODUCT_PACKAGES += \
     android.hardware.bluetooth@1.0-impl \
     android.hardware.bluetooth@1.0-service
 
-# libbt-vendor is a namespaced blueprint module; vnd_vu3.txt carries the UART, LPM and the
-# SCO PCM setup at firmware load (BTHW_FW_EXTENDED_CONFIGURATION)
+# vnd_vu3.txt holds the UART, LPM and SCO PCM setup applied at firmware load.
 PRODUCT_SOONG_NAMESPACES += \
     hardware/broadcom/libbt
 
@@ -127,14 +125,11 @@ $(call soong_config_set,brcm_libbt,bdroid_buildcfg_include_dir,device/lge/f300/b
 PRODUCT_PACKAGES += \
     libshim_binder
 
-# ConfigStore: base_vendor.mk installs the HIDL configstore service, which Android 16
-# surfaceflinger no longer uses and which aborts because the manifest does not declare it
+# ConfigStore: unused by surfaceflinger, and the service aborts without a manifest entry.
 PRODUCT_PACKAGES += \
     disable_configstore
 
-# Vendor variants of the platform libraries the blobs link: Android 16 always isolates the vendor
-# linker namespace (libstdc++ for most blobs, libsqlite for the RIL, libnetutils for netmgrd,
-# libpower for the sensors HAL)
+# The vendor linker namespace is isolated: the blobs need vendor variants of these libraries.
 PRODUCT_PACKAGES += \
     libnetutils.vendor \
     libpower.vendor \
@@ -142,7 +137,7 @@ PRODUCT_PACKAGES += \
     libstdc++_vendor \
     libstdc++_vendor_link
 
-# BoringSSL compatability wrapper (EVP_Seal*/EVP_Open* for libmmqjpeg_codec via libqomx_jpegenc)
+# EVP_Seal*/EVP_Open* for libmmqjpeg_codec.
 PRODUCT_PACKAGES += \
     libboringssl-compat \
     libboringssl-compat.vendor
@@ -173,9 +168,7 @@ PRODUCT_PACKAGES += \
     android.hardware.drm@1.0-impl \
     android.hardware.drm@1.0-service
 
-# Fonts: Spoqa Han Sans Neo as the system UI font. fonts/fonts_customization.xml takes the place
-# of vendor/lineage's, which is left out with the GoogleSansFlex font; the family names stay the
-# same, so FontGoogleSansFlexOverlay stays.
+# Fonts: Spoqa Han Sans Neo under the Google Sans Flex family names, so the font overlay applies.
 TARGET_PROVIDES_FONTS_CUSTOMIZATION := true
 
 PRODUCT_PACKAGES += \
@@ -207,8 +200,8 @@ PRODUCT_PACKAGES += \
     android.hardware.health-service.qti \
     android.hardware.health-service.qti_recovery
 
-# HIDL: Android 16 always enforces the VINTF manifest (g2-common configs/manifest.xml, target-level
-# 5); HALs the platform matrices no longer list are in DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE.
+# HIDL: the VINTF manifest is enforced; HALs the platform matrices dropped are declared in the
+# device matrix.
 
 # Init
 PRODUCT_PACKAGES += \
@@ -219,9 +212,7 @@ PRODUCT_PACKAGES += \
     set_baseband.sh \
     ueventd.g2.rc
 
-# IMS: PhhIms, an open-source IMS service (SIP, IPsec and RTP in the app) for VoLTE. It does
-# nothing until persist.sys.phhims.enabled=1; the CarrierConfig overlay sets the SK Telecom
-# values (User-Agent, CS emergency calls, VoLTE switch off by default).
+# IMS: PhhIms provides VoLTE; persist.sys.phhims.enabled=false disables it.
 PRODUCT_PACKAGES += \
     CarrierConfigOverlayF300 \
     PhhIms
@@ -229,8 +220,7 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/permissions/privapp-permissions-me.phh.ims.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/privapp-permissions-me.phh.ims.xml
 
-# The stock SKT RIL told the modem whether a VoLTE call is active (LG VSS QMI,
-# LGE_MODEM_INFO_SKT_VTCALL_STATE); vss_volte_state does it for PhhIms.
+# Reports the VoLTE call state to the modem through LG VSS, as the stock RIL did.
 PRODUCT_PACKAGES += \
     vss_volte_state
 
@@ -252,7 +242,7 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     android.hardware.light@2.0-service.vu3
 
-# LiveDisplay: color calibration through /sys/class/graphics/fb0/rgb (kcal)
+# LiveDisplay: color calibration through kcal.
 PRODUCT_PACKAGES += \
     vendor.lineage.livedisplay-service.sysfs
 
@@ -298,7 +288,7 @@ PRODUCT_PACKAGES += \
     librmnetctl \
     libxml2
 
-# RIL: Android 16 needs IRadio 1.4; the g2-common wrapper serves it on top of rild (IRadio 1.1)
+# RIL: the g2-common wrapper serves IRadio 1.4 on top of rild (IRadio 1.1).
 PRODUCT_PACKAGES += \
     android.hardware.radio@1.4-service.g2
 
@@ -325,14 +315,10 @@ PRODUCT_PACKAGES += \
     android.hardware.sensors@1.0-impl \
     android.hardware.sensors@1.0-service
 
-# APEX: pre-installed APEXes must be uncompressed. apexd mounts .apex files on /system straight
-# from a loop device; compressed ones are decompressed to /data and then need dm-verity, which
-# kernel 3.4 does not have (every .capex failed with "verity: unknown target type", among them
-# tethering, so NetBpfLoad was missing and init rebooted).
+# APEX: uncompressed, because decompressed APEXes on /data need dm-verity, which kernel 3.4 lacks.
 PRODUCT_COMPRESSED_APEX := false
 
-# ADB on USB from the first boot of userdebug/eng builds (keys are still required: ro.adb.secure=1).
-# The build adds persist.sys.usb.config=adb only when ro.adb.secure=0.
+# ADB from the first boot of debuggable builds; keys are still required.
 ifneq ($(TARGET_BUILD_VARIANT),user)
 PRODUCT_SYSTEM_PROPERTIES += \
     persist.sys.usb.config=adb
@@ -384,8 +370,7 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PACKAGES += \
     TetheringConfigOverlayF300
 
-# Build the recovery image although BoardConfig.mk sets no size for it: non-A/B OTA packaging
-# needs its fstab.
+# Non-A/B OTA packaging needs the recovery fstab, although BoardConfig.mk sets no recovery size.
 PRODUCT_BUILD_RECOVERY_IMAGE := true
 
 # Charging control (LineageOS health HAL)

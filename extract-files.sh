@@ -58,7 +58,7 @@ function blob_fixup() {
             "${PATCHELF}" --add-needed libshims_thermal.so "${2}"
             "${PATCHELF}" --remove-needed libpowermanager.so "${2}"
             ;;
-        # Shims (23.2 has no TARGET_LD_SHIM_LIBS)
+        # Shims as DT_NEEDED entries
         vendor/lib/libqomx_jpegenc.so|vendor/lib/libmmqjpeg_codec.so)
             "${PATCHELF}" --add-needed libboringssl-compat.so "${2}"
             ;;

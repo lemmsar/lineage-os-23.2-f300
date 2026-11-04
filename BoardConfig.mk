@@ -66,10 +66,10 @@ AUDIO_FEATURE_ENABLED_NEW_SAMPLE_RATE := true
 AUDIO_FEATURE_ENABLED_PROXY_DEVICE := true
 BOARD_USES_ALSA_AUDIO := true
 
-# Bluetooth (libbt-vendor configuration: brcm_libbt soong config in device.mk)
+# Bluetooth
 BOARD_HAVE_BLUETOOTH := true
 
-# Camera: the LG HAL is HALv1; cameraserver builds its HALv1 client with this
+# Camera: the LG HAL is HALv1.
 $(call soong_config_set,camera,legacy_hal1,true)
 
 # Display
@@ -90,11 +90,10 @@ BOARD_BOOTIMAGE_PARTITION_SIZE := 16777216 # 16.7M
 BOARD_CACHEIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_CACHEIMAGE_PARTITION_SIZE := 838860800 # 830M
 BOARD_PERSISTIMAGE_PARTITION_SIZE := 33554432 # 33.6M
-# No BOARD_RECOVERYIMAGE_PARTITION_SIZE: the Android 14 recovery does not fit the 16 MB
-# partition. It is never flashed (TWRP stays the recovery); see PRODUCT_BUILD_RECOVERY_IMAGE.
+# No recovery image size: the LineageOS recovery does not fit the partition, which keeps TWRP.
 BOARD_SYSTEMIMAGE_PARTITION_SIZE := 2684354560 # 2.5G (actually 2.75, but leave room for model variation)
 BOARD_USERDATAIMAGE_PARTITION_SIZE := 13725837312 # 12.8G (its much larger, but this is enough for now)
-# metadata: mount point for the tmpfs that holds the aconfig storage (no metadata partition)
+# metadata: tmpfs mount point for the aconfig storage; there is no metadata partition.
 BOARD_ROOT_EXTRA_FOLDERS := firmware metadata mpt persist persist-lg sns
 
 # Power (android.hardware.power-service-qti)
@@ -104,8 +103,7 @@ $(call soong_config_set_bool,qtipower,interaction_boost,true)
 # Qualcomm support
 BOARD_USES_QCOM_HARDWARE := true
 
-# OTA: non-A/B. Android 16 defaults AB_OTA_UPDATER to true and then rejects
-# TARGET_RECOVERY_UPDATER_LIBS.
+# OTA: non-A/B; the A/B default rejects TARGET_RECOVERY_UPDATER_LIBS.
 AB_OTA_UPDATER := false
 
 # Recovery
@@ -129,8 +127,7 @@ BOARD_SEPOLICY_DIRS += \
 
 SELINUX_IGNORE_NEVERALLOWS := true
 
-# Shims: 23.2 bionic has no TARGET_LD_SHIM_LIBS; the blobs in vendor/lge/f300 carry the shims as
-# DT_NEEDED entries (see blob_fixup in extract-files.sh)
+# Shims are DT_NEEDED entries of the blobs (blob_fixup in extract-files.sh).
 
 # Wi-Fi
 BOARD_WPA_SUPPLICANT_DRIVER := NL80211
@@ -143,10 +140,8 @@ WIFI_DRIVER_FW_PATH_PARAM   := "/sys/module/bcmdhd/parameters/firmware_path"
 WIFI_DRIVER_FW_PATH_STA     := "/system/vendor/firmware/fw_bcmdhd.bin"
 WIFI_DRIVER_FW_PATH_AP      := "/system/vendor/firmware/fw_bcmdhd_apsta.bin"
 
-# Charging control: pause charging with at_charge, so the charger keeps powering the phone
-# (bypass); charging_enabled=0 would run it on battery.
-# vendor.lineage.health-service.default reads these soong config variables (23.2 no longer maps
-# the TARGET_HEALTH_CHARGING_CONTROL_* variables).
+# Charging control pauses charging with at_charge, so the charger keeps powering the phone;
+# charging_enabled=0 would run it on battery.
 $(call soong_config_set,lineage_health,charging_control_charging_path,/sys/devices/qpnp-charger-14/at_charge)
 $(call soong_config_set,lineage_health,charging_control_charging_enabled,1)
 $(call soong_config_set,lineage_health,charging_control_charging_disabled,0)

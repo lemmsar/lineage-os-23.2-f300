@@ -2,25 +2,20 @@
 /*
  * vss_volte_state - tell the modem whether a VoLTE call is active
  *
- * The stock F300S firmware (SK Telecom) sent RIL_REQUEST_SET_MODEM_INFO with
- * item LGE_MODEM_INFO_SKT_VTCALL_STATE (0x0006002D) and the value "1" when the
- * first VoLTE call became active and "0" when the last one ended (and "0" when
- * IMS started). Its qcril turned that into the LG VSS QMI request 0x0609
- * (set modem info). The CAF qcril we use has no VSS client, so this helper
- * sends the same QMI request itself through QCCI (libqmi_cci, IPC router).
+ * The stock SKT RIL sent LGE_MODEM_INFO_SKT_VTCALL_STATE through the LG VSS QMI
+ * request 0x0609 (set modem info): "1" while a VoLTE call is active, "0" otherwise.
+ * The CAF qcril has no VSS client, so this helper sends the request through QCCI
+ * (libqmi_cci, IPC router).
  *
  * Usage: vss_volte_state [options] 1|0
  *        vss_volte_state -p          list the VSS services the modem offers
  *
- * The LG VSS service id differs between firmware families: the F300S KitKat
- * stack uses 500 (0x1F4), the libvss_common_idl.so in our vendor tree says 700
- * (0x2BC). The request 0x0609 is encoded identically in both IDL libraries, so
- * the helper copies the IDL service object from libvss_common_idl.so, sets the
- * service id it found on the modem and lets QCCI encode the message (-r sends
- * hand-built TLVs instead).
+ * The VSS service id differs between firmware families (500 on the F300S modem,
+ * 700 in our libvss_common_idl.so) while request 0x0609 is encoded the same: the
+ * helper copies the IDL service object, sets the id found on the modem and lets
+ * QCCI encode the message (-r sends hand-built TLVs instead).
  *
- * Needs root or the net_raw group (IPC router sockets); runs from /vendor/bin
- * as a oneshot init service or from /data/local/tmp for tests.
+ * Needs root or the net_raw group (IPC router sockets).
  */
 
 #include <dlfcn.h>
@@ -50,10 +45,7 @@
 #define QMI_IDL_REQUEST 0
 #define QMI_IDL_RESPONSE 1
 
-/*
- * struct qmi_idl_service_object (qmi_idl_lib_internal.h). Layout checked
- * against the stock and our libvss_common_idl.so (48-byte object).
- */
+/* struct qmi_idl_service_object (qmi_idl_lib_internal.h), 48 bytes in libvss_common_idl.so */
 struct qmi_idl_service_object {
     uint32_t library_version;
     uint32_t idl_version;

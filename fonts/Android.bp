@@ -1,13 +1,6 @@
-//
-// Spoqa Han Sans Neo, the full "Original" static fonts (not the subset), unmodified, from
-// https://github.com/spoqa/spoqa-han-sans (branch main, commit 6473330b,
-// Original/SpoqaHanSansNeo/; version 1.100). SIL Open Font License 1.1 with the Reserved
-// Font Name "Spoqa Han Sans Neo", see LICENSE.
-//
-// fonts_customization.xml re-points the system UI font families of vendor/lineage
-// (google-sans-flex and the others) to these files. device.mk sets
-// TARGET_PROVIDES_FONTS_CUSTOMIZATION, so vendor/lineage's own file is not installed.
-//
+// Spoqa Han Sans Neo 1.100, the unmodified "Original" static fonts from
+// https://github.com/spoqa/spoqa-han-sans (commit 6473330b). SIL Open Font License 1.1 with the
+// Reserved Font Name "Spoqa Han Sans Neo", see LICENSE.
 
 package {
     default_applicable_licenses: ["device_lge_f300_fonts_license"],
@@ -48,8 +41,7 @@ prebuilt_font {
     product_specific: true,
 }
 
-// /product/etc/fonts_customization.xml, in place of vendor/lineage's module
-// "fonts_customization.xml" (packages/overlays/Lineage/fonts/etc), from which it is derived.
+// Replaces vendor/lineage's fonts_customization.xml (TARGET_PROVIDES_FONTS_CUSTOMIZATION).
 prebuilt_etc {
     name: "fonts_customization.xml.f300",
     src: "fonts_customization.xml",

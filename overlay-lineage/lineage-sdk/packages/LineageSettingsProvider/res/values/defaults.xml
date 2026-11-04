@@ -4,11 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <!-- Hardware keys without an app switch key: menu opens recent apps, a long press the menu.
-         Values of DeviceKeysConstants.Action: 1 menu, 2 recent apps. -->
+    <!-- No app switch key: menu opens recent apps (2), a long press the menu (1). -->
     <integer name="def_key_menu_action">2</integer>
     <integer name="def_key_menu_long_press_action">1</integer>
 
-    <!-- Show the volume panel on the left side by default. -->
+    <!-- The volume keys are on the left edge. -->
     <bool name="def_volume_panel_on_left">true</bool>
 </resources>

@@ -4,19 +4,10 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <!--
-     LG Vu 3 (F300): vendor/lineage's fonts_customization.xml with every family re-pointed
-     from GoogleSansFlex-Regular.ttf to Spoqa Han Sans Neo (device/lge/f300/fonts).
-
-     The family and alias names are unchanged, so FontGoogleSansFlexOverlay
-     (google-sans-flex, google-sans-flex-medium, google-sans-flex-clock) and the apps and
-     SystemUI styles that ask for google-sans*, google-sans-text* or variable-* get Spoqa
-     Han Sans Neo.
-
-     Spoqa Han Sans Neo comes in static weights, not as a variable font: each <font> takes
-     the file for its weight (100-300 Light, 400 Regular, 500-600 Medium, 700-900 Bold; Thin
-     is not used), fonts without a weight (the clocks) take Regular, and the Google Sans
-     Flex <axis> settings are dropped. There are no italic files: italic entries use the
-     upright ones.
+     vendor/lineage's fonts_customization.xml with the files of Spoqa Han Sans Neo. Family and
+     alias names stay, so everything that asks for google-sans* or variable-* gets it.
+     The font has static weights only: 100-300 Light, 400 Regular, 500-600 Medium, 700-900 Bold;
+     no weight (clocks) is Regular; no italic files; no <axis> settings.
 -->
 <fonts-modification version="1">
     <family customizationType="new-named-family" name="google-sans">

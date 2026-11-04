@@ -1,19 +1,10 @@
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
-<!-- Replaces res/xml/vendor.xml of CarrierConfig: values read after the carrier's own file,
-     filtered by the attributes of each carrier_config (DefaultCarrierConfigService). -->
+<!-- Applied after the carrier's own CarrierConfig file. -->
 <carrier_config_list>
-    <!-- SK Telecom (450 05), VoLTE through PhhIms.
-         - User-Agent of the Korean TTA VoLTE profile; F300S20m is the stock software version
-           of the build fingerprint.
-         - Emergency calls stay on CS: PhhIms does not implement IMS emergency calls, and the
-           device has no SRVCC.
-         - The VoLTE switch is shown and on by default (registration on the SKT network works
-           since 2026-11-03, without sec-agree); turned off, telephony keeps IMS disabled
-           (disableIms) and calls stay on CS.
-         - No video calling, no Wi-Fi calling.
-         - SUPL server of the stock firmware: the modem cannot use supl.google.com (the SUPL
-           connection opens and closes without assistance; cold start over 100 s), with the
-           SKT server a cold start takes about 9 s. Other carriers keep the global default. -->
+    <!-- SK Telecom
+         - The network requires the User-Agent of the Korean TTA VoLTE profile.
+         - Emergency calls over CS: PhhIms has no IMS emergency calls and the device no SRVCC.
+         - SUPL server of the stock firmware; supl.google.com is not verified with this modem. -->
     <carrier_config mcc="450" mnc="05">
         <string name="ims.ims_user_agent_string">TTA-VoLTE/3.0 LG-F300S/F300S20m Device-Type/Android_Phone SKT</string>
         <boolean name="carrier_use_ims_first_for_emergency_bool" value="false" />

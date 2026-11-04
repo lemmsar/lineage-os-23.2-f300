@@ -3,7 +3,6 @@ runtime_resource_overlay {
     resource_dirs: ["res"],
     vendor: true,
     sdk_version: "current",
-    // As CarrierConfig itself: keep the attribute strings of vendor.xml, else aapt2 stores
-    // mnc="05" as the integer 5 and the filter no longer matches the MNC "05".
+    // Keep attributes as strings: aapt2 would store mnc="05" as 5, which no longer matches.
     aaptflags: ["--keep-raw-values"],
 }

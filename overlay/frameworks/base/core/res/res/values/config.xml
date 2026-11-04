@@ -275,18 +275,15 @@
     <!-- 2 GB of RAM and no cgroup v2 freezer on kernel 3.4: keep fewer cached processes. -->
     <integer name="config_customizedMaxCachedProcesses">16</integer>
 
-    <!-- Wake kswapd earlier (kernel 3.4 has extra_free_kbytes, not watermark_scale_factor):
-         about 3% of RAM between the min and low watermarks, so background reclaim to zram starts
-         before allocations have to reclaim directly. The framework default for this screen would
-         be about 14 MB. -->
+    <!-- About 3% of RAM between the min and low watermarks, so kswapd reclaims to zram before
+         allocations stall. Kernel 3.4 has extra_free_kbytes, not watermark_scale_factor. -->
     <integer name="config_extraFreeKbytesAbsolute">57344</integer>
 
     <!-- Store task snapshots (Recents, starting windows) in RGB565 to save memory -->
     <bool name="config_use16BitTaskSnapshotPixelFormat">true</bool>
 
-    <!-- IMS: PhhIms provides voice (and SMS) over LTE; no video calling, no Wi-Fi calling.
-         The app plays and records the call audio itself, so IMS calls use the VoIP audio
-         mode (MODE_IN_COMMUNICATION); MODE_IN_CALL would route the audio to the modem. -->
+    <!-- PhhIms plays and records the call audio itself: MODE_IN_CALL would route it to the
+         modem. -->
     <bool name="config_device_volte_available">true</bool>
     <bool name="config_device_vt_available">false</bool>
     <bool name="config_device_wfc_ims_available">false</bool>
