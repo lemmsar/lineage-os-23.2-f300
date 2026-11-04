@@ -69,10 +69,8 @@ TARGET_SCREEN_WIDTH := 960
 # Shipping API level (for CTS backward compatibility)
 PRODUCT_SHIPPING_API_LEVEL := 17
 
-# Partitions: non-A/B
-$(call inherit-product, $(SRC_TARGET_DIR)/product/non_ab_device.mk)
-
 # Non-A/B OTA packaging needs the recovery fstab, although BoardConfig.mk sets no recovery size.
+# applypatch (non_ab_device.mk) is left out: its service would write that recovery over TWRP.
 PRODUCT_BUILD_RECOVERY_IMAGE := true
 
 # APEX: uncompressed, because decompressed APEXes on /data need dm-verity, which kernel 3.4 lacks.
