@@ -113,8 +113,7 @@ object SipRegisterRequestBuilder {
         registerCounter: Int,
         contact: String,
         akaDigest: String,
-        // Only read with sec-agree.
-        ipsecSettings: SipIpsecSettings?,
+        ipsecSettings: SipIpsecSettings,
         clientPort: Int,
         serverPort: Int,
         securityClientOverride: String? = null,
@@ -126,15 +125,13 @@ object SipRegisterRequestBuilder {
         supportGruu: Boolean = true,
         supportSecurityAgreement: Boolean = true,
         registrationExpiresSeconds: Int = 7200,
-        // false: the registration time is only the expires parameter of the Contact.
-        sendExpiresHeader: Boolean = true,
     ): SipRequest {
         val defaultSecClientLine = if (
             supportSecurityAgreement &&
             (registerCounter == 1 || akaDigest.isNotBlank())
         ) {
             SipSecurityClientHeader.build(
-                ipsecSettings = checkNotNull(ipsecSettings) { "sec-agree REGISTER without IPsec settings" },
+                ipsecSettings = ipsecSettings,
                 clientPort = clientPort,
                 serverPort = serverPort,
                 algs = securityClientAlgs,
@@ -145,7 +142,6 @@ object SipRegisterRequestBuilder {
         }
         val effectiveRegisterHeaders = registerHeaders
         val authLine = authorizationLine(akaDigest)
-        val expiresLine = if (sendExpiresHeader) "Expires: $registrationExpiresSeconds" else ""
         val baseSecClientLine = securityClientOverride ?: defaultSecClientLine
         val effectiveSecClientLine = baseSecClientLine
         val secClientLine = if (useSelectedSecurityClient) {
@@ -175,7 +171,7 @@ object SipRegisterRequestBuilder {
             // "sip:lte-lguplus.co.kr",
             effectiveRegisterHeaders +
                 """
-                $expiresLine
+                Expires: $registrationExpiresSeconds
                 Cseq: $registerCounter REGISTER
                 Contact: $contact
                 Supported: $supported

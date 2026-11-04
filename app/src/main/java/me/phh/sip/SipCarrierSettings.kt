@@ -77,29 +77,6 @@ enum class SipTransportPolicy {
     }
 }
 
-/**
- * Shape of the REGISTER Contact (carrier policy register_contact_profile).
- *
- * DEFAULT: this stack's Contact (transport parameter, +sip.instance, service tags) and an
- * Expires header. SKT_STOCK: the Contact of the stock SK Telecom client (see
- * [SipContactHeaders.sktStockRegistrationContact]) and no Expires header.
- */
-enum class SipRegisterContactProfile {
-    DEFAULT,
-    SKT_STOCK;
-
-    val sendsExpiresHeader: Boolean get() = this == DEFAULT
-
-    companion object {
-        // "" and "default" select DEFAULT; null for an unknown value.
-        fun fromValue(raw: String): SipRegisterContactProfile? = when (raw.trim().lowercase()) {
-            "", "default" -> DEFAULT
-            "skt_stock" -> SKT_STOCK
-            else -> null
-        }
-    }
-}
-
 data class SipPreconditionPolicy(
     val cellular: Boolean = true,
     val iwlan: Boolean = false,
@@ -279,7 +256,6 @@ data class SipCarrierPolicy(
     val registerExtraHeaders: SipHeadersMap = emptyMap(),
     val subscribeRegEvent: Boolean = true,
     val registerGruuSupported: Boolean = true,
-    val registerContactProfile: SipRegisterContactProfile = SipRegisterContactProfile.DEFAULT,
     val forceCsfbDialStrings: Set<String> = emptySet(),
     val plainTelShortCodes: Set<String> = emptySet(),
     val plainTelAllLocalShortCodes: Boolean = false,
@@ -569,9 +545,6 @@ data class SipCarrierSettings(
     val registerExtraHeaders: SipHeadersMap get() = policy.registerExtraHeaders
     val subscribeRegEvent: Boolean get() = policy.subscribeRegEvent
     val registerGruuSupported: Boolean get() = policy.registerGruuSupported
-    // persist.sys.phhims.contact_profile (SipRegisterSwitches) replaces the policy value.
-    val registerContactProfile: SipRegisterContactProfile
-        get() = SipRegisterSwitches.contactProfileOverride() ?: policy.registerContactProfile
     val registrationRecoveryPolicy: SipRegistrationRecoveryPolicy get() = policy.registrationRecoveryPolicy
     val smsPolicy: SipSmsPolicy get() = policy.smsPolicy
     val callSignalingKeepAlivePolicy: SipCallSignalingKeepAlivePolicy
@@ -622,7 +595,6 @@ data class SipCarrierSettings(
             "pani=${policy.outgoingPaniPolicy} " +
             "visitedNetwork=${policy.outgoingVisitedNetworkPolicy} " +
             "subscribe=${policy.subscribeRegEvent} gruu=${policy.registerGruuSupported} " +
-            "contactProfile=${policy.registerContactProfile} " +
             "regExpires=${policy.registrationExpiresSeconds} " +
             "sessionExpires=${policy.sessionExpiresSeconds} minSe=${policy.minSeSeconds} " +
             "mss=${policy.mssSize} " +
