@@ -30,6 +30,8 @@
 #define LOG_TAG "LocSvc_LocApiBase"
 
 #include <dlfcn.h>
+#include <string.h>
+#include <GpsWeekRollover.h>
 #include <LocApiBase.h>
 #include <LocAdapterBase.h>
 #include <log_util.h>
@@ -244,10 +246,7 @@ void LocApiBase::reportPosition(UlpLocation &location,
              location.gpsLocation.timestamp, location.rawDataSize,
              location.rawData, status, loc_technology_mask);
 
-    if (location.gpsLocation.timestamp > 0 && location.gpsLocation.timestamp < 1580000000000) {
-       location.gpsLocation.timestamp += 619315200000; /* 1024 * 7 * 24 * 60 * 60 * 1000 */
-       LOC_LOGV("week rollover fixed, timestamp: %lld.", location.gpsLocation.timestamp);
-    }
+    location.gpsLocation.timestamp = correctGpsWeekRollover(location.gpsLocation.timestamp);
 
     // loop through adapters, and deliver to all adapters.
     TO_ALL_LOCADAPTERS(
@@ -293,6 +292,13 @@ void LocApiBase::reportStatus(GpsStatusValue status)
 
 void LocApiBase::reportNmea(const char* nmea, int length)
 {
+    char sentence[256];
+    if (nmea != NULL && length > 0 && length < (int)sizeof(sentence)) {
+        memcpy(sentence, nmea, length);
+        sentence[length] = '\0';
+        if (correctNmeaDate(sentence))
+            nmea = sentence;
+    }
     // loop through adapters, and deliver to all adapters.
     TO_ALL_LOCADAPTERS(mLocAdapters[i]->reportNmea(nmea, length));
 }

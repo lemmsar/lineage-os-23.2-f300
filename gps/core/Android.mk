@@ -17,6 +17,7 @@ LOCAL_SHARED_LIBRARIES := \
     libhardware
 
 LOCAL_SRC_FILES += \
+    GpsWeekRollover.cpp \
     LocApiBase.cpp \
     LocAdapterBase.cpp \
     ContextBase.cpp \
