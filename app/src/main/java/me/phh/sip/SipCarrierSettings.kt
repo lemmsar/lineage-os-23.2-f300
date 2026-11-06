@@ -272,7 +272,6 @@ data class SipCarrierPolicy(
     val sessionExpiresSeconds: Int = 1800,
     val registrationExpiresSeconds: Int = 7200,
     val mssSize: Int = 1500,
-    // Numeric P-CSCF address used when the network gives none in PCO (before the ISIM list).
     val pcscfAddress: String = "",
     val pcscfPreference: Int = 0,
     val sosUrnRequired: Boolean = false,
@@ -499,9 +498,7 @@ data class SipCarrierPolicy(
         val DEFAULT_SECURITY_CLIENT_ALGS = listOf("hmac-sha-1-96", "hmac-md5-96")
         val DEFAULT_SECURITY_CLIENT_EALGS = listOf("null", "aes-cbc")
 
-        // a=maxptime of the audio offers this stack sends.
         const val DEFAULT_SDP_MAXPTIME_MS = 240
-        // b=AS of AMR-WB audio offers and answers.
         const val DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS = 88
 
         private const val SINGTEL_HOME_REALM = "ims.mnc001.mcc525.3gppnetwork.org"

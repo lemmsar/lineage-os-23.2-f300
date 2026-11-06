@@ -25,7 +25,6 @@ internal class ImsReconnectController(
 
     private val reconnecting = AtomicBoolean(false)
     private val reconnectRetryScheduled = AtomicBoolean(false)
-    // The latest scheduled retry; a successful registration moves it on.
     private val retryToken = AtomicInteger(0)
     private val failureCount = AtomicInteger(0)
     private val generation = AtomicInteger(0)
@@ -37,8 +36,7 @@ internal class ImsReconnectController(
 
     fun markConnected() {
         failureCount.set(0)
-        // A retry scheduled by an earlier failed attempt must not tear this
-        // registration down when its timer fires; a later failure schedules anew.
+        // A pending retry from an earlier failure must not tear this registration down.
         retryToken.incrementAndGet()
         reconnectRetryScheduled.set(false)
     }
@@ -48,11 +46,6 @@ internal class ImsReconnectController(
         Rlog.d(tag, "Invalidated pending IMS reconnects: $reason generation=$newGeneration")
     }
 
-    /**
-     * The owner is gone for good (IMS disabled, subscription retired). Drop the
-     * pending reconnects and retries and refuse new ones: a failure still in
-     * flight must not bring this registration back next to its successor's.
-     */
     fun shutdown(reason: String) {
         stopped = true
         invalidatePendingReconnects(reason)
@@ -107,7 +100,6 @@ internal class ImsReconnectController(
             } catch (t: Throwable) {
                 Rlog.e(tag, "IMS reconnect retry failed to start: $reason", t)
             } finally {
-                // Leave the flag of a newer retry alone.
                 if (retryToken.get() == token) {
                     reconnectRetryScheduled.set(false)
                 }

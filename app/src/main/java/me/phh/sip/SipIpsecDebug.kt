@@ -3,11 +3,6 @@ package me.phh.sip
 
 import android.os.SystemProperties
 
-/**
- * persist.sys.phhims.ipsec_debug: 1 logs the security associations, the AKA response layout,
- * key lengths and REGISTER headers; 2 also logs RES, CK and IK in full. The keys are secrets of
- * the registration: use 2 on test SIMs only.
- */
 internal object SipIpsecDebug {
     const val PROP_DEBUG = "persist.sys.phhims.ipsec_debug"
 
@@ -15,6 +10,7 @@ internal object SipIpsecDebug {
 
     fun enabled(): Boolean = level() >= 1
 
+    // Level 2 logs RES, CK and IK in full: registration secrets, for test SIMs only.
     fun fullKeys(): Boolean = level() >= 2
 
     fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }

@@ -75,9 +75,7 @@ private fun udpReceivePacket() =
 private fun receiveSipDatagram(socket: DatagramSocket, packet: DatagramPacket): ByteArray =
     synchronized(packet) {
         select(listOf(socket.channel))
-        // The channel's socket adaptor receives at most the packet's current length
-        // and then shrinks that length to the datagram it got: without this reset every
-        // datagram is cut to the smallest one received before it.
+        // The socket adaptor shrinks packet.length to each datagram: reset it or later ones get cut.
         packet.length = packet.data.size
         socket.receive(packet)
         packet.data.copyOf(packet.length)
@@ -483,7 +481,6 @@ class SipConnectionUdp(
         return writer
     }
 
-    // One reader per message: it receives the next datagram on its first read.
     override fun gReader(): SipReader {
         return sipDatagramReader { receiveSipDatagram(socket, receivePacket) }
     }
@@ -677,7 +674,6 @@ class SipConnectionUdpProtectedClient(
     }
 }
 
-// timeoutMs 0: wait without limit. Returns the index of a readable channel, -1 on timeout.
 fun select(channels: List<SelectableChannel>, timeoutMs: Long = 0L): Int {
     var returnValue = -1
     Selector.open().use { selector ->

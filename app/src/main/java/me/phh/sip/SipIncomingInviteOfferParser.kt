@@ -149,8 +149,6 @@ internal object SipIncomingInviteMediaSelector {
                         // For AMR, do not prefer an rtpmap-only payload when valid fmtp payloads exist.
                         codec.startsWith("AMR") && fmtp.isEmpty() -> 100
 
-                        // Prefer bandwidth-efficient AMR when both payload formats are
-                        // offered; octet-align=1 is used when it is the only one.
                         notAdditional.isNotEmpty() && fmtp.contains(notAdditional) -> 90
 
                         // Optional positive preference for codecs/callers where we have one.

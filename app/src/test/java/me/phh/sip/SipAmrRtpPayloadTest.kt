@@ -48,7 +48,6 @@ internal object AmrTestFrames {
         return List(count) { random.nextInt(2) }
     }
 
-    // AMR storage frame: [0][FT(4)][Q][00] + speech bits MSB first, zero padded.
     fun storageFrame(ft: Int, q: Int, speech: List<Int>): ByteArray =
         AmrTestBits().put(0, 1).put(ft, 4).put(q, 1).put(0, 2).put(speech).toBytes()
 
@@ -214,7 +213,6 @@ class SipAmrRtpPayloadTest {
 
     @Test
     fun `reserved frame types discard the packet`() {
-        // AMR-WB FT 10..13 and AMR FT 9..14 (RFC 4867 4.3.2).
         val wbReserved = AmrTestFrames.Frame(11, 1, emptyList())
         assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.octetAligned(15, listOf(wbReserved))), true))
         assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.bandwidthEfficient(15, listOf(wbReserved))), false))
@@ -277,7 +275,6 @@ class SipAmrRtpPayloadTest {
         assertTrue(framing.octetAligned)
         assertFalse(framing.negotiatedOctetAligned)
 
-        // Same negotiated value keeps what was seen from the remote.
         assertTrue(framing.renegotiated(false) === framing)
         val renegotiated = framing.renegotiated(true)
         assertTrue(renegotiated.negotiatedOctetAligned)
@@ -338,7 +335,6 @@ class SipAmrRtpPayloadTest {
 
     @Test
     fun `packetizer keeps the RTP header and zeroes octet-aligned padding bits`() {
-        // AMR-WB 12.65: 253 speech bits, 3 padding bits in the last octet.
         val storage = AmrTestFrames.storageFrame(2, 1, AmrTestFrames.speech(253, 500))
         storage[storage.size - 1] = (storage[storage.size - 1].toInt() or 0x07).toByte()
 

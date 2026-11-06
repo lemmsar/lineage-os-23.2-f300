@@ -29,9 +29,6 @@ class PhhImsService : ImsService() {
     private val stateLock = Any()
 
     private val mmTelFeaturesBySlot = mutableMapOf<Int, PhhMmTelFeature>()
-    // Last enableIms/disableIms decision of the framework per slot. Telephony
-    // sends it after the carrier config of the subscription is loaded, and
-    // again whenever the user toggles VoLTE.
     private val frameworkImsEnabledBySlot = mutableMapOf<Int, Boolean>()
     private val configsBySlot = mutableMapOf<Int, PhhImsConfig>()
     private val imsRegistrationsBySlot = mutableMapOf<Int, ImsRegistrationImplBase>()

@@ -3,14 +3,9 @@ package me.phh.sip
 
 import java.net.InetAddress
 
-/**
- * A configured P-CSCF that takes precedence over the advertised ones: the test override always,
- * the carrier policy address only when the network gave no P-CSCF in PCO.
- */
 internal object SipPcscfPreference {
     enum class Source { OVERRIDE, CARRIER_POLICY }
 
-    /** [address] is null when [wanted] is not a numeric address. */
     data class Choice(val wanted: String, val source: Source, val address: InetAddress?)
 
     fun choose(override: String?, policyAddress: String, networkGavePcscfs: Boolean): Choice? {

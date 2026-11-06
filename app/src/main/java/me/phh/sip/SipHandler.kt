@@ -39,7 +39,6 @@ class SipHandler(
         private const val INCOMING_ACCEPT_IMS_ACCESS_CHANGE_GUARD_MS = 1_200L
         private const val REGISTER_REFRESH_RETRY_RESPONSE_TIMEOUT_MS = 15_000L
         private const val REGISTER_REFRESH_RETRY_WAKE_LOCK_GRACE_MS = 1_000L
-        // RFC 3261 timers T1 and T2, for retransmitting the REGISTER over UDP.
         private const val SIP_T1_MS = 500L
         private const val SIP_T2_MS = 4_000L
     }
@@ -152,16 +151,12 @@ class SipHandler(
     val isControlSocketUdp = carrierSettings.useUdpControlSocket()
     val requireNonsessAka = carrierSettings.requireNonsessAka
 
-    // Home domain, private and public identity: from the ISIM, else derived from the IMSI.
-    // Resolved again before every connect, as the ISIM records can load after the USIM ones;
-    // the direct card read happens only there, on the connect thread.
     @Volatile private var imsIdentity = SipImsIdentity.resolve(
         TAG, ctxt, subTelephonyManager, imsi, mcc, mnc, readCard = false,
     )
     @Volatile private var realm = imsIdentity.homeDomain
     @Volatile private var user = imsIdentity.privateIdentity
     @Volatile private var registerPublicIdentity = imsIdentity.publicIdentity
-    // ISIM P-CSCF entries resolved on the current IMS network.
     @Volatile private var simPcscfAddrs: List<InetAddress> = emptyList()
     private var registerTargetRealm = realm
     private var akaDigest = ""
@@ -189,9 +184,7 @@ class SipHandler(
      * failures can be correlated with the exact request/response sent.
      */
     private fun addCarrierRegisterNetworkHeaders(bytes: ByteArray): ByteArray {
-        // The serving LTE cell goes into the REGISTER too (TS 24.229 5.1.1.2.1): the network
-        // uses the access of the last registration to decide whether incoming calls can be
-        // delivered over IMS.
+        // The network decides IMS delivery of incoming calls from the access in the REGISTER (TS 24.229).
         val accessNetworkHeaders = SipAccessNetworkHeaders.forOutgoingInvite(
             logTag = TAG,
             telephonyManager = subTelephonyManager,
@@ -259,7 +252,6 @@ class SipHandler(
 
 
     private var registerCounter = 1
-    // Last REGISTER sent, for retransmission over UDP.
     @Volatile private var lastRegisterBytes: ByteArray? = null
     private val registerRefreshRetryAttempted = AtomicBoolean(false)
     private val registerRefreshRetryGeneration = AtomicInteger(0)
@@ -499,7 +491,6 @@ class SipHandler(
     ) 
     private var imsReady = false
 
-    // Set by shutdown(): a connect still running must not register or request the IMS network.
     @Volatile private var shutDown = false
     @Volatile
     private var mmtelVoiceEnabled = true
@@ -520,7 +511,6 @@ class SipHandler(
         carrierSettings.smsIpEnabled(imsRegistrationTech) &&
             carrierAllowsCurrentRoaming()
 
-    // Whether SMS goes over IMS at all (MMTEL SMS capability).
     fun smsOverIpEnabled(): Boolean = effectiveSmsIpEnabled()
     var imsReadyCallback: (() -> Unit)? = null
     var imsFailureCallback: (() -> Unit)? = null
@@ -1048,8 +1038,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
     }
 
     private fun refreshImsIdentity() {
-        // Waking the ISIM and reading the card block the connect: only for carriers that
-        // require the ISIM identity.
+        // The card read blocks the connect: only for carriers that require the ISIM identity.
         val identity = SipImsIdentity.resolve(
             TAG, ctxt, subTelephonyManager, imsi, mcc, mnc,
             readCard = carrierSettings.policy.requireIsimIdentity,
@@ -1216,9 +1205,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         currentCall = null
         pendingSwapHeldActiveCall = null
         val droppedHeldCall = clearHeldForegroundCall(reason = "IMS reconnect")
-        // The SIP state of these calls is gone: end them in telephony too, or a ringing or active
-        // call stays there and blocks the next one. Outgoing calls still being set up fall back
-        // to CS on their own.
+        // Outgoing calls still being set up fall back to CS on their own; end the rest in telephony.
         val endedCallIds = listOfNotNull(droppedCall, droppedHeldCall)
             .filter { !it.outgoing || it.outgoingConnectedNotified.get() }
             .mapNotNull { call -> call.callIdOrNull()?.let { it to call } }
@@ -1939,8 +1926,6 @@ fun onWfcDisabled(reason: String) {
         imsReconnectSingleFlightReason.set(null)
     }
 
-
-    // Re-registration on new SAs keeps the framework registration while the flow is replaced.
     fun periodicRegister() {
         val secAgree = imsReady && ipsecServerFlowActive()
         val reason = PERIODIC_IPSEC_REREGISTRATION
@@ -2273,7 +2258,6 @@ fun onWfcDisabled(reason: String) {
             simPcscfs = simPcscfAddrs,
         )
         if (carrierSettings.policy.requireIsimIdentity && !imsIdentity.fromIsim) {
-            // The carrier rejects the IMSI-derived identity: wait for the ISIM.
             failConnectAndRetry(
                 "No ISIM identity (telephony, card read and cache all failed) and the carrier " +
                     "does not accept the IMSI-derived one",
@@ -2409,14 +2393,11 @@ fun onWfcDisabled(reason: String) {
         return if (socket is SipConnectionTcp) {
             socket.gReader().parseMessage()
         } else if (socket is SipConnectionUdp) {
-            // The P-CSCF answers to the Via port (port-s) or, with rport or as TS 33.203 has
-            // it for UDP, to the source port (port-c): wait on both. Over UDP the request is
-            // sent again while no answer comes (RFC 3261 timer E: T1 doubling up to T2).
+            // The P-CSCF answers on port-s (Via) or port-c (rport; TS 33.203 over UDP): wait on both.
             val channels = listOf(serverSocketUdp.getChannel(), socket.getChannel())
             var interval = SIP_T1_MS
             var ready = select(channels, interval)
             while (ready == -1) {
-                // Interrupted by the read timeout: the transports are being closed.
                 if (Thread.currentThread().isInterrupted) return null
                 val bytes = lastRegisterBytes
                 if (bytes != null) {
@@ -2757,7 +2738,6 @@ fun onWfcDisabled(reason: String) {
                     "with a new IMS bearer or the periodic REGISTER alarm",
             )
             dropImsConnection(reason)
-            // Undo the registering state reported when the connect started.
             imsFailureCallback?.invoke()
             return
         }
@@ -2970,8 +2950,7 @@ fun onWfcDisabled(reason: String) {
             try {
                 while (true) {
                     val keepReading = parseMessage(mainConnection.gReader(), mainConnection.gWriter())
-                    // Over UDP a datagram that is no valid message is just dropped
-                    // (RFC 3261 18.3); only a socket error ends that flow.
+                    // UDP: an invalid datagram is dropped (RFC 3261 18.3), not the end of the flow.
                     if (!keepReading && mainConnection !is SipConnectionUdp) break
                 }
                 cleanStreamEnd = true
@@ -3046,7 +3025,6 @@ fun onWfcDisabled(reason: String) {
                     val baIs = ByteArrayInputStream(dgramPacketIn.data, dgramPacketIn.offset, dgramPacketIn.length)
                     val reader = baIs.sipDatagramReader()
                     val writer = UdpSipDialogWriter(dgramPacketIn.address, dgramPacketIn.port)
-                    // RFC 3261 18.3: a datagram carries exactly one message.
                     parseMessage(reader, writer)
 
                     writer.flush()
@@ -3485,8 +3463,7 @@ fun onWfcDisabled(reason: String) {
         registerCounter += 1
     }
 
-    // Best effort de-REGISTER when IMS is switched off: otherwise the registrar routes incoming
-    // calls to the binding until it expires instead of to CS. The answer is not awaited.
+    // Without it the registrar routes incoming calls to this binding instead of CS until it expires.
     private fun sendDeregister(reason: String) {
         if (!imsReady || !this::socket.isInitialized || contact.isEmpty()) return
         try {
@@ -3522,8 +3499,6 @@ fun onWfcDisabled(reason: String) {
         }
     }
 
-    // ipsec_debug >= 1: headers of REGISTER requests and of their non-2xx answers, with the
-    // digest response left out.
     private fun logRegisterHeaders(label: String, headers: SipHeadersMap) {
         headers.forEach { (name, values) ->
             values.forEach { value ->
@@ -4520,11 +4495,6 @@ fun onWfcDisabled(reason: String) {
         return true
     }
 
-    // AMR-NB speech payload sizes in bits for FT 0..8.
-    // Codec input for Android's audio/3gpp decoder is one AMR storage frame:
-    //   [frame header: 0 | FT(4) | Q | 00] + speech bits octet padded.
-    // The RTP payloads are RFC 4867 single-frame packets in the call's format (SipAmrRtpFraming).
-
     private fun sendUplinkSilencePacketForCall(
         fallbackCall: Call,
         callId: String,
@@ -4772,8 +4742,6 @@ fun onWfcDisabled(reason: String) {
         }
     }
 
-    // VoLTE call state for the modem (VolteCallStateProperty): set when a call is
-    // reported connected, cleared once no call is left.
     @Volatile private var volteCallConnected = false
 
     var currentCall: Call? = null
@@ -5208,8 +5176,6 @@ fun onWfcDisabled(reason: String) {
         return true
     }
 
-    // RFC 3261 17.1.1.3: ACK a 300-699 final response to one of our INVITEs, also
-    // after CANCEL cleared the pending INVITE, and again for each retransmission.
     private fun ackInviteNonSuccessResponse(response: SipResponse) {
         val ack = inviteNonSuccessAcks.ackFor(response) ?: return
         Rlog.d(TAG, "Sending ${ack.safeLogSummary()} for INVITE final response ${response.statusCode}")
@@ -6385,8 +6351,6 @@ fun onWfcDisabled(reason: String) {
             audioCodec = answer.dialogAudioCodec,
             amrTrack = answer.dialogAmrTrack,
             amrTrackDesc = answer.dialogAmrTrackDesc,
-            // Keep the payload format seen on this dialog's RTP across
-            // 183/200/UPDATE answers that negotiate the same one.
             amrFraming = currentCall
                 ?.takeIf { it.outgoing && it.callIdOrEmpty() == response.callIdOrEmpty() }
                 ?.amrFraming
@@ -7052,8 +7016,6 @@ fun onWfcDisabled(reason: String) {
             }
         }
 
-        // Check the RTP payload type and convert RFC 4867 AMR/AMR-WB payloads (either format,
-        // one or more frames) into AMR storage frames for MediaCodec.
         val pt = SipRtpPacketParser.payloadType(dgramBuf)
         val amrFrames = receiveCall.amrFraming.storageFramesFromRtp(
             logTag = TAG,

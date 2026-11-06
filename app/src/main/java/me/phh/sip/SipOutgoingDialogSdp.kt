@@ -370,9 +370,6 @@ internal object SipOutgoingDialogSdp {
                 val track = m.split("[: ]+".toRegex()).getOrNull(1)?.toIntOrNull()
                 if (track != null && offeredPayloads.contains(track)) Pair(track, m) else null
             }
-            // Bandwidth-efficient first when the answer keeps both payload
-            // formats; an octet-aligned payload type is used when it is the
-            // only one.
             val sorted = matches.sortedBy { m ->
                 val fmtp = responseTrackRequirements(m.first).orEmpty()
                 when {

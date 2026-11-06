@@ -3,11 +3,6 @@ package me.phh.sip
 
 import android.os.SystemProperties
 
-/**
- * Registration overrides for tests, read at every connect:
- * persist.sys.phhims.ipsec 0 or 1 replaces the carrier policy's sec-agree setting;
- * persist.sys.phhims.pcscf (a numeric address) replaces the P-CSCF selection.
- */
 internal object SipRegisterSwitches {
     const val PROP_IPSEC = "persist.sys.phhims.ipsec"
     const val PROP_PCSCF = "persist.sys.phhims.pcscf"

@@ -82,10 +82,7 @@ internal object ImsNetworkState {
         }
     }
 
-    /*
-     * Resolve on the IMS network when it is known: P-CSCF and IMS core names
-     * are often only in the DNS of the IMS APN, not of the default network.
-     */
+    // P-CSCF and IMS core names are often only in the IMS APN DNS, not the default network one.
     private fun lookup(network: Network?, host: String): Array<InetAddress> =
         network?.getAllByName(host) ?: InetAddress.getAllByName(host)
 
@@ -105,17 +102,11 @@ internal object ImsNetworkState {
             }
     }
 
-    // P-CSCF addresses the network gave in PCO (the LinkProperties of the IMS bearer).
     fun hasNetworkPcscfs(lp: LinkProperties): Boolean =
         (lp.javaClass.getMethod("getPcscfServers").invoke(lp) as List<*>)
             .filterIsInstance<InetAddress>()
             .isNotEmpty()
 
-    /*
-     * P-CSCF candidates, in order: the network (PCO, link properties), the
-     * ISIM EF_PCSCF entries already resolved by the caller, the manual
-     * persist.ims.pcscf_fallback.
-     */
     fun getPcscfServers(
         lp: LinkProperties,
         ipVersionPolicy: SipIpVersionPolicy = SipIpVersionPolicy.ANY,

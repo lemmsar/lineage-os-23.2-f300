@@ -20,10 +20,6 @@ private fun quoteDigestOpaque(opaque: String?): String {
     return ",opaque=\"$escaped\""
 }
 
-/*
- * Tag and length bytes of an AUTHENTICATE response, without the values (TS 31.102 7.1.2.1:
- * 'DB' L RES L CK L IK [L Kc] on success, 'DC' L AUTS on a synchronisation failure).
- */
 private fun akaResponseLayout(response: ByteArray): String {
     val parts = mutableListOf("total=${response.size}", "tag=0x%02x".format(response[0].toInt() and 0xff))
     val names = if ((response[0].toInt() and 0xff) == 0xdc) listOf("AUTS") else listOf("RES", "CK", "IK", "Kc")

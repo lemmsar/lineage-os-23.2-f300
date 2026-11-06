@@ -18,8 +18,6 @@ import kotlin.concurrent.withLock
  */
 internal class SipDispatcher(
     private val tag: String,
-    // Sees every response before its callback, if any: the transaction layer
-    // (ACK of non-2xx INVITE final responses) does not depend on call state.
     private val onResponse: (SipResponse) -> Unit = {},
 ) {
     private val lock = ReentrantLock()

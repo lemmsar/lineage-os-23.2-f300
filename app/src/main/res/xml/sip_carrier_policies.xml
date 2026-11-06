@@ -70,26 +70,23 @@
         <boolean name="require_nonsess_aka" value="true" />
     </carrier>
 
-    <!-- AOSP canonical carrierId 1891.
-         - The network gives no P-CSCF in PCO. Of the ISIM P-CSCFs one does not answer and the
-           other delivers incoming calls only on a recently used flow; the IPsec P-CSCF works
-           without keep-alives and takes answers only on the protected client flow.
-         - SIP MESSAGE is rejected: SMS over SGs.
-         - Only the ISIM identity is accepted; a 403 stops retries, as the stock profile.
-         - Expires 3600 outlasts the 50 minute periodic REGISTER alarm.
-         - maxptime and b=AS as the Korean TTA VoLTE profile and the stock client. -->
+    <!-- AOSP canonical carrierId 1891; no P-CSCF in PCO and the ISIM ones are unreliable. -->
     <carrier mccmnc="450005" name="SK Telecom Korea">
         <boolean name="control_socket_udp" value="true" />
         <boolean name="subscribe_reg_event" value="false" />
+        <!-- The P-CSCF takes answers only on the protected client flow. -->
         <string name="udp_response_flow_policy" value="PROTECTED_CLIENT" />
         <string name="outgoing_pani_policy" value="LTE_CELL_IDENTITY" />
         <long name="sdp_maxptime_ms" value="120" />
         <long name="sdp_bandwidth_as_amr_wb_kbps" value="49" />
+        <!-- Must outlast the 50 minute periodic REGISTER alarm (600 s lapsed: 403 on calls). -->
         <long name="registration_expires_seconds" value="3600" />
         <string name="pcscf_address" value="172.28.109.141" />
         <boolean name="ipsec_supported" value="true" />
+        <!-- SIP MESSAGE is rejected: SMS goes over SGs. -->
         <boolean name="enable_service_smsip" value="false" />
         <boolean name="require_isim_identity" value="true" />
+        <!-- A 403 stops retries, as the stock profile does. -->
         <string name="registration_403_pcscf_policy" value="PERMANENT_STOP" />
     </carrier>
 

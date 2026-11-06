@@ -5,11 +5,6 @@ import android.telephony.IccOpenLogicalChannelResponse
 import android.telephony.Rlog
 import android.telephony.TelephonyManager
 
-/**
- * Reads the ISIM identity files from the card when telephony has not loaded the ISIM records
- * (some RILs leave the ISIM application DETECTED). Opens a logical channel on the partial AID
- * A0000000871004 (the ISIM), SELECTs and READs each EF (TS 31.103 4.2), then closes the channel.
- */
 internal object SipIsimCardReader {
     private const val PARTIAL_ISIM_AID = "A0000000871004"
 
@@ -86,7 +81,6 @@ internal object SipIsimCardReader {
         }
     }
 
-    // ISO 7816-4 interindustry class byte with the logical channel number.
     private fun classByte(channel: Int): Int =
         if (channel in 1..3) channel else 0x40 or ((channel - 4) and 0x0f)
 
@@ -104,7 +98,6 @@ internal object SipIsimCardReader {
             telephonyManager.iccTransmitApduLogicalChannel(channel, cla, ins, p1, p2, p3, data),
         )
         if (response.sw1 == 0x6C) {
-            // Wrong Le: repeat with the length the card asks for.
             response = parse(
                 telephonyManager.iccTransmitApduLogicalChannel(
                     channel, cla, ins, p1, p2, response.sw2, data,
@@ -157,10 +150,6 @@ internal object SipIsimCardReader {
         }
     }
 
-    /*
-     * FCP template (TS 102 221 11.1.1.3): 0x82 file descriptor (byte 0 structure,
-     * bytes 2-3 record length, byte 4 number of records), 0x80 file size.
-     */
     private fun parseFcp(fcp: ByteArray): FileInfo? {
         if (fcp.size < 2 || (fcp[0].toInt() and 0xff) != 0x62) return null
         var size = -1
@@ -234,7 +223,6 @@ internal object SipIsimCardReader {
         }
     }
 
-    // Value of the first 0x80 TLV of a record (TS 31.103 4.2.2/4.2.3/4.2.4/4.2.8).
     private fun tlvValue(record: ByteArray): ByteArray? {
         if (record.size < 2 || (record[0].toInt() and 0xff) != 0x80) return null
         var length = record[1].toInt() and 0xff

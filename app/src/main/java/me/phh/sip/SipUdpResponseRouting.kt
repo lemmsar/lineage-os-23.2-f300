@@ -16,15 +16,9 @@ enum class SipUdpResponseFlowPolicy {
     PROTECTED_CLIENT,
 }
 
-/** The flow that carries a UDP answer to a request from the P-CSCF. */
 internal enum class SipUdpAnswerFlow {
-    /** The server socket, to the target of the request's Via. */
     VIA,
-
-    /** The protected client socket, our port-c to the P-CSCF port-s. */
     PROTECTED_CLIENT,
-
-    /** With UDP control the protected control flow is the client flow. */
     PROTECTED_CONTROL,
     ;
 

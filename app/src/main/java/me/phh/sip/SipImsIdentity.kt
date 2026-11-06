@@ -11,27 +11,12 @@ import java.net.InetAddress
 import java.security.MessageDigest
 
 internal enum class SipImsIdentitySource {
-    // ISIM records loaded by telephony.
     ISIM,
-    // ISIM files read by this app through a logical channel.
     ISIM_CARD,
-    // Last ISIM identity read for this subscriber.
     ISIM_CACHE,
-    // Derived from the IMSI.
     IMSI,
 }
 
-/**
- * IMS identities used to register.
- *
- * With a readable ISIM (TS 31.103) the private identity, home domain and public identities come
- * from EF_IMPI, EF_DOMAIN and EF_IMPU, and EF_PCSCF may list P-CSCFs. Otherwise they are derived
- * from the IMSI (TS 23.003 13.3/13.4B).
- *
- * Sources, in order: telephony's ISIM records (after waking the ISIM, see wakeIsim); the ISIM
- * files read directly (SipIsimCardReader); the last ISIM identity cached for this subscriber;
- * the IMSI.
- */
 internal data class SipImsIdentity(
     val privateIdentity: String,
     val publicIdentity: String,
@@ -65,11 +50,7 @@ internal data class SipImsIdentity(
             )
         }
 
-        /*
-         * readCard: allow the blocking steps (waking the ISIM and waiting up to 15 s for
-         * its records, the logical channel read); only from a worker thread (connect), not
-         * from the main thread.
-         */
+        // readCard = true blocks (ISIM wake-up, up to 15 s for its records): worker thread only.
         fun resolve(
             tag: String,
             context: Context,
@@ -121,12 +102,7 @@ internal data class SipImsIdentity(
             return derived.copy(pcscfs = telephonyPcscfs)
         }
 
-        /*
-         * Telephony loads the ISIM records only once the ISIM application is READY. Some RILs
-         * leave it DETECTED until a session opens on it, which an ISIM AUTHENTICATE does. Send
-         * one with an all-zero RAND/AUTN, which the card rejects without advancing its sequence
-         * number, at most every five minutes. Returns whether one was sent now.
-         */
+        // Some RILs leave the ISIM DETECTED until an AUTHENTICATE; all-zero RAND/AUTN keeps the SQN.
         private fun wakeIsim(tag: String, telephonyManager: TelephonyManager): Boolean {
             val hasIsim = try {
                 telephonyManager.isApplicationOnUicc(TelephonyManager.APPTYPE_ISIM)
@@ -166,11 +142,7 @@ internal data class SipImsIdentity(
             return true
         }
 
-        /*
-         * Telephony reads EF_PCSCF after IMPI/DOMAIN/IMPU, so right after the wake-up the
-         * identity can be there without the P-CSCFs: keep polling for them until the deadline,
-         * then go on with the identity alone (the caller fills the P-CSCFs from the cache).
-         */
+        // Telephony loads EF_PCSCF after IMPI/DOMAIN/IMPU: keep polling for it until the deadline.
         private fun waitForIsimRecords(tag: String, telephonyManager: TelephonyManager): SipImsIdentity? {
             val deadline = SystemClock.elapsedRealtime() + ISIM_RECORDS_WAIT_MS
             var withoutPcscfs: SipImsIdentity? = null
@@ -244,10 +216,6 @@ internal data class SipImsIdentity(
                 .joinToString("") { "%02x".format(it) }
         }
 
-        /*
-         * An identity read before telephony loaded EF_PCSCF has no P-CSCFs: take the ones cached
-         * for the same IMPI, so that neither this connect nor the cache loses them.
-         */
         private fun withCachedPcscfs(
             tag: String,
             context: Context,
@@ -309,17 +277,11 @@ internal data class SipImsIdentity(
             }
         }
 
-        /*
-         * An EF_PCSCF value (TS 31.103 4.2.8) starts with the address type: 0x00 FQDN, 0x01 IPv4,
-         * 0x02 IPv6. Telephony passes it as a UTF-8 string with that octet in front;
-         * SipIsimCardReader keeps one character per octet. A binary address that the UTF-8
-         * decoding damaged is dropped.
-         */
+        // Telephony keeps the EF_PCSCF address type octet (TS 31.103 4.2.8) in front of the value.
         internal fun decodeIsimPcscf(raw: String): String? {
             if (raw.isEmpty()) return null
             val type = raw[0].code
             if (type > 0x02) {
-                // No address type octet: take the value as it is.
                 return raw.trim().trimEnd('\u0000').ifEmpty { null }
             }
 

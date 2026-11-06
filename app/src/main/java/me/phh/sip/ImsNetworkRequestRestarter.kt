@@ -16,7 +16,6 @@ internal class ImsNetworkRequestRestarter(
     private val generation = AtomicInteger(0)
     @Volatile private var stopped = false
 
-    /** The owner is gone: drop pending restarts and refuse new ones. */
     fun stop(reason: String) {
         stopped = true
         invalidate(reason)

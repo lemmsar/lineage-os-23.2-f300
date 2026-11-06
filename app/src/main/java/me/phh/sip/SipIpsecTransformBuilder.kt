@@ -15,10 +15,7 @@ data class SipIpsecTransforms(
 )
 
 object SipIpsecTransformBuilder {
-    /*
-     * Keys as in TS 33.203 Annex I: HMAC-SHA-1-96 uses IK || 32 zero bits, HMAC-MD5-96 uses
-     * IK, AES-CBC uses CK (128 bits).
-     */
+    // TS 33.203 Annex I: HMAC-SHA-1-96 keys are IK || 32 zero bits; AES-CBC uses CK.
     fun build(
         tag: String,
         ctxt: Context,

@@ -44,7 +44,6 @@ object SipAudioCodecNegotiator {
         }
     }
 
-    // From the carrier policy (sdp_bandwidth_as_amr_wb_kbps); SipHandler sets it at start.
     @Volatile
     var amrWbBandwidthAsKbps: Int = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS
 
@@ -70,8 +69,6 @@ object SipAudioCodecNegotiator {
             it.codec == "TELEPHONE-EVENT" && it.rate == SipAudioCodecs.AMR_WB.rtpClockRate
         }
 
-        // Both RFC 4867 payload formats are implemented; the track matching
-        // prefers bandwidth-efficient when both are offered.
         val amrWbUsable =
             amrWbCandidate != null &&
             hasAmrWbTelephoneEvent
@@ -111,8 +108,6 @@ object SipAudioCodecNegotiator {
             it.codec == "TELEPHONE-EVENT" && it.rate == SipAudioCodecs.AMR_WB.rtpClockRate
         }
 
-        // Both RFC 4867 payload formats are implemented; the track matching
-        // prefers bandwidth-efficient when both are offered.
         val amrWbUsable =
             amrWbCandidate != null &&
             hasAmrWbTelephoneEvent

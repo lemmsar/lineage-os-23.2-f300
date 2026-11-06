@@ -50,8 +50,6 @@ internal object SipAudioCodecs {
 internal object SipAmrFmtp {
     private val octetAlignOn = Regex("(^|[\\s;])octet-align\\s*=\\s*1\\s*(;|$)", RegexOption.IGNORE_CASE)
 
-    // RFC 4867 8.1: octet-align=1 selects the octet-aligned payload format;
-    // absent or 0 means bandwidth-efficient.
     fun octetAligned(fmtp: String?): Boolean =
         fmtp != null && octetAlignOn.containsMatchIn(fmtp)
 }
@@ -178,7 +176,6 @@ internal object SipAudioCodecSdpLogger {
             }
             .minByOrNull { it.offeredOrder }
 
-    // Bandwidth-efficient first when both payload formats are offered.
     fun bestCurrentlyImplementedCandidate(sdp: List<String>): RemoteAudioCodecCandidate? =
         parseRemoteAudioCodecCandidates(sdp)
             .filter {

@@ -204,8 +204,7 @@ internal object SipUpdateSdpAnswerNegotiator {
             val fmtp = trackRequirements(attributes, m.first).orEmpty()
             when {
                 // SDP without octet-align defaults to octet-align=0, so prefer that
-                // over octet-align=1 when carriers offer both forms in UPDATE; an
-                // octet-aligned payload type alone is still used.
+                // over octet-align=1 when carriers offer both forms in UPDATE.
                 codec.startsWith("AMR") && fmtp.contains("octet-align=1", ignoreCase = true) -> 100
                 codec.startsWith("AMR") && fmtp.isEmpty() -> 0
                 notAdditional.isNotEmpty() && fmtp.contains(notAdditional, ignoreCase = true) -> 90

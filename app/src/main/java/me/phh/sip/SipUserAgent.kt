@@ -7,22 +7,6 @@ import android.telephony.CarrierConfigManager
 import android.telephony.Rlog
 import android.telephony.TelephonyManager
 
-/**
- * User-Agent header of the SIP messages this stack sends.
- *
- * The carrier sets it through CarrierConfig ims.ims_user_agent_string, a template with #TOKEN#
- * placeholders (CarrierConfigManager.Ims); without one (empty or the platform default) the stack
- * keeps its own string.
- *
- * Tokens, whitespace stripped from every value:
- *   #MANUFACTURER#  ro.product.manufacturer
- *   #MODEL#         ro.product.model
- *   #AV#            ro.build.version.release
- *   #BUILD#         ro.build.id
- *   #TYPE#          Android_Phone, or Android_Tablet on a device without voice
- *   #OPERATOR#      SIM service provider name, else the SIM MCC/MNC
- * Unknown tokens are left as they are.
- */
 object SipUserAgent {
     const val FALLBACK = "SM-A546B-YY Samsung IMS 7.0"
 

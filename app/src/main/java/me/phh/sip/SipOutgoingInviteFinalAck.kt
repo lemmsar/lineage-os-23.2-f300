@@ -49,14 +49,7 @@ internal object SipOutgoingInviteFinalAck {
     }
 }
 
-/**
- * ACK for a 300-699 final response to an INVITE we sent (RFC 3261 17.1.1.3).
- *
- * The INVITE client transaction sends this ACK itself, whatever the call state:
- * a 487 arrives after the local CANCEL already cleared the pending INVITE, and
- * the server retransmits its final response until it is ACKed. Keep the last
- * INVITEs sent so that every copy of such a response gets the ACK again.
- */
+// Sent whatever the call state: a 487 arrives after CANCEL cleared the call and repeats until ACKed.
 internal class SipOutgoingInviteNonSuccessAcks(private val capacity: Int = 8) {
     private data class SentInvite(val requestUri: String, val headers: SipHeadersMap)
 
@@ -77,12 +70,9 @@ internal class SipOutgoingInviteNonSuccessAcks(private val capacity: Int = 8) {
         if (!cseq.getOrNull(1).equals("INVITE", ignoreCase = true)) return null
         val invite = transactionKey(response.headers)?.let { sent[it] } ?: return null
         val topVia = invite.headers["via"]?.firstOrNull() ?: return null
-        // The response belongs to the INVITE transaction of its top Via branch (17.1.3).
         if (viaBranch(response.headers["via"]?.firstOrNull()) != viaBranch(topVia)) return null
         val to = response.headers["to"] ?: return null
 
-        // Request-URI, Call-ID, From and Route of the INVITE, its top Via only, the To
-        // of the response (with the remote tag) and the CSeq number of the INVITE.
         val headers = mapOf(
             "via" to listOf(topVia),
             "from" to invite.headers["from"].orEmpty(),

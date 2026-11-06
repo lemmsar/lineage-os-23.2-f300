@@ -292,8 +292,6 @@ class SipMessageTests {
     private fun datagram(raw: String, body: String = ""): ByteArray =
         (raw.trimIndent().trimEnd().replace("\n", "\r\n") + "\r\n\r\n" + body).toByteArray()
 
-    // A reliable 183 with SDP, then a CANCEL answer without Content-Length, as an
-    // IMS core sends them over UDP.
     private val sessionProgress = datagram(
         """
         SIP/2.0 183 Session Progress

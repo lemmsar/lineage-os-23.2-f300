@@ -10,14 +10,10 @@ internal data class SipAmrStorageFrame(
     val codecFrame: ByteArray,
 )
 
-// One RFC 4867 AMR/AMR-WB RTP payload taken apart for the decoder.
 internal data class SipAmrRtpFrames(
-    // Payload format the packet parsed as (exact length, valid FT values).
     val octetAligned: Boolean,
     val cmr: Int,
-    // FT of every ToC entry, NO_DATA and SPEECH_LOST included.
     val frameTypes: List<Int>,
-    // Speech and SID frames as AMR storage frames, in ToC order.
     val storageFrames: List<SipAmrStorageFrame>,
 )
 
@@ -57,9 +53,7 @@ internal object SipAmrRtpPayload {
     private const val FT_SPEECH_LOST = 14
     private const val FT_NO_DATA = 15
 
-    // Speech bits carried for a ToC entry: 0 for NO_DATA and AMR-WB
-    // SPEECH_LOST, null for FT values the receiver must discard the packet
-    // for (RFC 4867 4.3.2: 9..14 for AMR, 10..13 for AMR-WB).
+    // RFC 4867 4.3.2: null (discard the packet) for AMR FT 9..14 and AMR-WB FT 10..13.
     private fun tocSpeechBitsForFt(audioCodec: NegotiatedAudioCodec, ft: Int): Int? =
         when {
             ft == FT_NO_DATA -> 0
@@ -87,7 +81,6 @@ internal object SipAmrRtpPayload {
         return offset
     }
 
-    // End of the RTP payload: drops RTP padding (P bit, count in the last octet).
     private fun rtpPayloadEnd(packet: ByteArray, packetLength: Int, payloadOffset: Int): Int? {
         val hasPadding = (packet[0].toInt() and 0x20) != 0
         if (!hasPadding) return packetLength
@@ -235,9 +228,7 @@ internal object SipAmrRtpPayload {
         //   bytes 1..N = speech bits, MSB-first, octet padded.
         //
         // Build RFC 4867 bandwidth-efficient single-frame payload:
-        //   CMR(4), F(1), FT(4), Q(1), speech bits, zero padded to the next
-        //   octet. 10 header bits plus e.g. 40 SID bits need 7 octets, one
-        //   more than the storage frame.
+        //   CMR(4), F(1), FT(4), Q(1), speech bits...
         val ft = (storageFrame[0].toUByte().toInt() shr 3) and 0x0f
         val q = (storageFrame[0].toUByte().toInt() shr 2) and 0x01
         val speechBits = speechBitsForFt(audioCodec, ft) ?: return null
@@ -283,10 +274,6 @@ internal object SipAmrRtpPayload {
     ): ByteArray? {
         if (storageFrame.isEmpty()) return null
 
-        // RFC 4867 octet-aligned single-frame payload:
-        //   CMR(4) R(4), ToC F(1) FT(4) Q(1) P(2), speech bits zero padded
-        //   to the next octet. The ToC octet is the storage frame header
-        //   with F=0, the speech octets are the storage frame's.
         val ft = (storageFrame[0].toUByte().toInt() shr 3) and 0x0f
         val q = (storageFrame[0].toUByte().toInt() shr 2) and 0x01
         val speechBits = speechBitsForFt(audioCodec, ft) ?: return null
@@ -312,12 +299,6 @@ internal object SipAmrRtpPayload {
         ) + payload
     }
 
-    // RFC 4867 single-channel payload, no interleaving, CRC or robust sorting:
-    //   bandwidth-efficient: CMR(4), ToC entries F(1) FT(4) Q(1), speech bits
-    //     of all frames back to back, zero padded to the next octet;
-    //   octet-aligned: CMR(4) R(4), one octet per ToC entry F(1) FT(4) Q(1)
-    //     P(2), each frame's speech bits zero padded to the next octet.
-    // The payload must have exactly the length its ToC calls for.
     private fun framesFromPayload(
         audioCodec: NegotiatedAudioCodec,
         packet: ByteArray,
@@ -361,8 +342,6 @@ internal object SipAmrRtpPayload {
                 codecFrame = storage,
             )
         }
-        // Bandwidth-efficient pads to the next octet only; octet-aligned
-        // is already on an octet boundary here.
         if (reader.remainingBits() >= 8) return null
 
         return SipAmrRtpFrames(
@@ -373,10 +352,7 @@ internal object SipAmrRtpPayload {
         )
     }
 
-    // Parses with the expected payload format and, when the packet does not
-    // fit it, with the other one: some networks answer octet-align=0 and
-    // then send octet-aligned packets. SipAmrRtpFrames.octetAligned tells
-    // which one matched.
+    // Some networks answer octet-align=0 and then send octet-aligned packets: try both formats.
     fun storageFramesFromRtp(
         audioCodec: NegotiatedAudioCodec,
         packet: ByteArray,
@@ -392,9 +368,6 @@ internal object SipAmrRtpPayload {
     }
 }
 
-// AMR RTP payload format of one call, shared by the downlink receive loop
-// and the uplink sender. Starts from the negotiated octet-align value and
-// follows the format the remote really sends.
 class SipAmrRtpFraming(
     val negotiatedOctetAligned: Boolean = false,
 ) {
@@ -431,8 +404,7 @@ class SipAmrRtpFraming(
         return frames
     }
 
-    // Same object while the negotiated format is unchanged, so a format
-    // seen from the remote survives SDP updates of the dialog.
+    // Same object while unchanged, so the format learned from the remote survives SDP updates.
     fun renegotiated(octetAligned: Boolean): SipAmrRtpFraming =
         if (octetAligned == negotiatedOctetAligned) this else SipAmrRtpFraming(octetAligned)
 

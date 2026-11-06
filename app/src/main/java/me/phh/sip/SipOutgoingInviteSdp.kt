@@ -70,8 +70,6 @@ internal object SipOutgoingInviteSdp {
         logTag: String,
         amrWbMediaCodecAvailable: Boolean,
     ): OutgoingInviteSdpMediaOffer {
-        // Each AMR codec in both RFC 4867 payload formats, bandwidth-efficient
-        // first, as separate payload types (as Samsung phones on SKT do).
         val amrNbTrack = 97
         val amrNbOctetAlignedTrack = 96
         val amrWbTrack = 98

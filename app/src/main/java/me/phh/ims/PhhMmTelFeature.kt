@@ -153,12 +153,9 @@ class PhhMmTelFeature(
             }
         }
         val finalCapabilities = if (!frameworkImsEnabled) {
-            // disableIms: the ImsService reports every capability as unavailable.
             0
         } else {
             configuredCapabilities or
-                // No SMS capability when the carrier policy turns SMS over IP off: telephony
-                // then sends over CS at once instead of failing over IMS first.
                 if (sipRegistrationReadyForCapabilities &&
                     (!this::sipHandler.isInitialized || sipHandler.smsOverIpEnabled())
                 ) {
@@ -243,9 +240,7 @@ class PhhMmTelFeature(
     private var invalidSubscriptionGraceGeneration = 0
     private var featureInitialized = false
 
-    // SIP only runs while telephony has the MMTEL listener (onFeatureReady)
-    // and has enabled IMS for the subscription (enableImsForSubscription).
-    // Telephony disables IMS when the user turns VoLTE off.
+    // SIP runs only after both onFeatureReady and enableImsForSubscription.
     private val sipHandlerLifecycleLock = Any()
     @Volatile private var frameworkListenerReady = false
     @Volatile private var frameworkImsEnabled = false
@@ -362,11 +357,7 @@ class PhhMmTelFeature(
         }
     }
 
-    /*
-     * This app plays and records the call audio, so Telecom must use MODE_IN_COMMUNICATION:
-     * MODE_IN_CALL routes to the modem voice path. Telephony applies this to the foreground
-     * call, else the background, else the ringing call.
-     */
+    // The app plays the call audio itself: MODE_IN_CALL would route it to the modem voice path.
     private fun useAndroidCallAudioHandler(reason: String) {
         try {
             setCallAudioHandler(AUDIO_HANDLER_ANDROID)
@@ -673,7 +664,6 @@ class PhhMmTelFeature(
             SubscriptionManager.isValidSubscriptionId(sipHandlerSubId)
         ) {
             Rlog.w(TAG, "$slotId deregistering: framework disabled IMS for subId=$sipHandlerSubId")
-            // notifyFramework: report the deregistration to telephony.
             sipHandler.shutdown("framework disabled IMS", notifyFramework = true, deregister = true)
         }
         sipHandlerSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
