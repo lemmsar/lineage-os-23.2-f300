@@ -96,8 +96,6 @@ on fs
 
     setprop sys.usb.ffs.aio_compat 1
 
-    mount none /system/etc/gps.conf /system/etc/gps_debug.conf bind
-
 on post-fs-data
     # Start the sensors daemon before the sensors HAL (class hal): the HAL lists only the
     # sensors the daemon reports when it starts, and cannot be restarted later.
