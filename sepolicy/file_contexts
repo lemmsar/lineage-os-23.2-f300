@@ -14,5 +14,5 @@
 /sys/class/leds/button-backlight1/brightness                                         u:object_r:sysfs_leds:s0
 /sys/class/leds/button-backlight2/brightness                                         u:object_r:sysfs_leds:s0
 
-# VoLTE call state for the modem
+# VoLTE call state
 /(vendor|system/vendor)/bin/vss_volte_state                                           u:object_r:vss_volte_exec:s0

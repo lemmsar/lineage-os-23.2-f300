@@ -3,12 +3,7 @@
      SPDX-FileCopyrightText: The LineageOS Project
      SPDX-License-Identifier: Apache-2.0
 -->
-<!--
-     vendor/lineage's fonts_customization.xml with the files of Spoqa Han Sans Neo. Family and
-     alias names stay, so everything that asks for google-sans* or variable-* gets it.
-     The font has static weights only: 100-300 Light, 400 Regular, 500-600 Medium, 700-900 Bold;
-     no weight (clocks) is Regular; no italic files; no <axis> settings.
--->
+<!-- vendor/lineage's family and alias names: requests for them get Spoqa Han Sans Neo. -->
 <fonts-modification version="1">
     <family customizationType="new-named-family" name="google-sans">
         <font weight="400" style="normal">SpoqaHanSansNeo-Regular.ttf</font>

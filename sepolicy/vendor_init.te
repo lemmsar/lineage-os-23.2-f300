@@ -1,2 +1,1 @@
-# init.g2.rc hands at_charge to the charging control HAL
 allow vendor_init sysfs_charging_control:file { getattr setattr };

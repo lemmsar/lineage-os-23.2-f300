@@ -4,8 +4,7 @@ $(call inherit-product, vendor/lineage/config/common_full_phone.mk)
 # Inherit device configuration
 $(call inherit-product, device/lge/f300/f300.mk)
 
-# Keep userdebug debuggable (vendor/lineage turns it off). Empty rather than "false": any
-# non-empty value counts as true.
+# Empty, not "false": any non-empty value makes userdebug builds non-debuggable.
 PRODUCT_NOT_DEBUGGABLE_IN_USERDEBUG :=
 
 ## Device identifier. This must come after all inclusions

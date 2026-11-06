@@ -4,10 +4,9 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
-    <!-- No app switch key: menu opens recent apps (2), a long press the menu (1). -->
+    <!-- No app switch key: menu opens recent apps. -->
     <integer name="def_key_menu_action">2</integer>
     <integer name="def_key_menu_long_press_action">1</integer>
 
-    <!-- The volume keys are on the left edge. -->
     <bool name="def_volume_panel_on_left">true</bool>
 </resources>

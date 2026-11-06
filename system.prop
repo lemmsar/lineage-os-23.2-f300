@@ -8,24 +8,19 @@ ro.telephony.default_network=9
 # One user only (memory)
 fw.max_users=1
 
-# No A2DP offload on this SoC.
 persist.bluetooth.a2dp_offload.disabled=true
 ro.bluetooth.a2dp_offload.supported=false
 
 # HFP without codec negotiation: the controller's PCM interface is set up for CVSD only.
 bluetooth.hfp.hf_features.config=134503
 
-# EGL is loaded as libEGL_<ro.hardware.egl>.so.
 ro.hardware.egl=adreno
-# The Adreno 330 has no Vulkan driver: report that, so apps that try Vulkan use OpenGL ES.
 ro.vulkan.stub_incompatible_driver=true
 
-# camera2 apps reach the HALv1 camera through the LEGACY shim.
+# Camera
 ro.camera.legacy_camera2_shim=true
-# The HAL only delivers fixed frame rates inside its (10000,30000) range.
 ro.camera.legacy.fixed_fps_ranges=true
-# Camera1 recording: the encoder cannot read the HAL's camera-source metadata buffers
-# (mediaserver crashes); pass YUV frames instead.
+# The encoder cannot read the HAL's camera-source metadata buffers.
 ro.camera.record_force_yuv=true
 
 # netd and the BPF loaders require kernel 5.4; the kernel carries the eBPF backport they use.

@@ -1,12 +1,9 @@
-# vss_volte_state: tells the modem (LG VSS QMI service) whether a VoLTE call is
-# active. A oneshot service, started by init on sys.phhims.volte_call.
 type vss_volte, domain;
 type vss_volte_exec, exec_type, vendor_file_type, file_type;
 
 init_daemon_domain(vss_volte)
 
-# QCCI talks to the modem through the MSM IPC router; its sockets have the
-# generic socket class (as for rild and thermal-engine).
+# MSM IPC router sockets have the generic socket class.
 allow vss_volte self:socket create_socket_perms;
 allowxperm vss_volte self:socket ioctl msm_sock_ipc_ioctls;
 

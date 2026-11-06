@@ -1,4 +1,3 @@
-// Read by hardware/broadcom/libbt through the brcm_libbt soong config (device.mk).
 filegroup {
     name: "f300_libbt_vnd_vu3",
     srcs: ["vnd_vu3.txt"],

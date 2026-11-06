@@ -58,7 +58,6 @@ function blob_fixup() {
             "${PATCHELF}" --add-needed libshims_thermal.so "${2}"
             "${PATCHELF}" --remove-needed libpowermanager.so "${2}"
             ;;
-        # Shims as DT_NEEDED entries
         vendor/lib/libqomx_jpegenc.so|vendor/lib/libmmqjpeg_codec.so)
             "${PATCHELF}" --add-needed libboringssl-compat.so "${2}"
             ;;
@@ -68,7 +67,6 @@ function blob_fixup() {
         vendor/lib/hw/camera.vendor.msm8974.so)
             "${PATCHELF}" --add-needed libshim_camera_parameters.so "${2}"
             "${PATCHELF}" --add-needed libshim_atomic.so "${2}"
-            # vendor namespace: CameraParameters comes from libshim_camera_parameters
             "${PATCHELF}" --remove-needed libcamera_client.so "${2}"
             "${PATCHELF}" --remove-needed libgui.so "${2}"
             "${PATCHELF}" --remove-needed libandroid.so "${2}"

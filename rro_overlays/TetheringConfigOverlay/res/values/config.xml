@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The kernel has no eBPF: no tethering offload through it. -->
     <bool translatable="false" name="config_tether_enable_bpf_offload">false</bool>
 </resources>

@@ -1,7 +1,5 @@
 LOCAL_PATH := $(call my-dir)
 
-# Never installed: it overrides the gestural navigation overlays. An ETC prebuilt, because
-# prebuilt APKs must pass zipalign and the uses-library check.
 include $(CLEAR_VARS)
 LOCAL_MODULE := RemoveGestureNavigation
 LOCAL_MODULE_CLASS := ETC

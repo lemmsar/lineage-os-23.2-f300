@@ -216,7 +216,7 @@
     <!-- Shutdown if the battery temperature exceeds (this value * 0.1) Celsius. -->
     <integer name="config_shutdownBatteryTemperature">680</integer>
 
-    <!-- Music volume index (of 30 steps) that limits headphone volume and shows the warning. -->
+    <!-- Index of the 30 steps of ro.config.media_vol_steps (device.mk). -->
     <integer name="config_safe_media_volume_index">18</integer>
 
     <bool name="config_enableWifiDisplay">true</bool>
@@ -272,21 +272,18 @@
     <!-- Disable rounded corners on windows to improve graphics performance -->
     <bool name="config_supportsRoundedCornersOnWindows">false</bool>
 
-    <!-- 2 GB of RAM and no cgroup v2 freezer on kernel 3.4: keep fewer cached processes. -->
     <integer name="config_customizedMaxCachedProcesses">16</integer>
 
-    <!-- About 3% of RAM between the min and low watermarks, so kswapd reclaims to zram before
-         allocations stall. Kernel 3.4 has extra_free_kbytes, not watermark_scale_factor. -->
+    <!-- About 3% of RAM; kernel 3.4 has extra_free_kbytes, not watermark_scale_factor. -->
     <integer name="config_extraFreeKbytesAbsolute">57344</integer>
 
     <!-- Store task snapshots (Recents, starting windows) in RGB565 to save memory -->
     <bool name="config_use16BitTaskSnapshotPixelFormat">true</bool>
 
-    <!-- PhhIms plays and records the call audio itself: MODE_IN_CALL would route it to the
-         modem. -->
     <bool name="config_device_volte_available">true</bool>
     <bool name="config_device_vt_available">false</bool>
     <bool name="config_device_wfc_ims_available">false</bool>
+    <!-- PhhIms handles the call audio itself; MODE_IN_CALL would route it to the modem. -->
     <bool name="config_use_voip_mode_for_ims">true</bool>
 
     <string-array name="config_gnssParameters" translatable="false">

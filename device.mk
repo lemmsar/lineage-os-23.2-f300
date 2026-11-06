@@ -69,17 +69,15 @@ TARGET_SCREEN_WIDTH := 960
 # Shipping API level (for CTS backward compatibility)
 PRODUCT_SHIPPING_API_LEVEL := 17
 
-# Non-A/B OTA packaging needs the recovery fstab, although BoardConfig.mk sets no recovery size.
-# applypatch (non_ab_device.mk) is left out: its service would write that recovery over TWRP.
+# Non-A/B OTA packaging needs the recovery fstab; non_ab_device.mk's applypatch would overwrite TWRP.
 PRODUCT_BUILD_RECOVERY_IMAGE := true
 
-# APEX: uncompressed, because decompressed APEXes on /data need dm-verity, which kernel 3.4 lacks.
+# Decompressed APEXes on /data need dm-verity, which kernel 3.4 lacks.
 PRODUCT_COMPRESSED_APEX := false
 
 PRODUCT_COPY_FILES += \
     $(COMMON_PATH)/configs/ld.config.txt:$(TARGET_COPY_OUT_SYSTEM)/etc/swcodec/ld.config.txt
 
-# ADB from the first boot of debuggable builds; keys are still required.
 ifneq ($(TARGET_BUILD_VARIANT),user)
 PRODUCT_SYSTEM_PROPERTIES += \
     persist.sys.usb.config=adb
@@ -113,7 +111,6 @@ PRODUCT_COPY_FILES += \
     frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml:system/vendor/etc/r_submix_audio_policy_configuration.xml \
     frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:system/vendor/etc/usb_audio_policy_configuration.xml
 
-# The music stream is attenuated in software, so finer steps are effective.
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.config.media_vol_steps=30
 
@@ -124,7 +121,6 @@ PRODUCT_PACKAGES += \
     android.hardware.bluetooth@1.0-impl \
     android.hardware.bluetooth@1.0-service
 
-# vnd_vu3.txt holds the UART, LPM and SCO PCM setup applied at firmware load.
 PRODUCT_SOONG_NAMESPACES += \
     hardware/broadcom/libbt
 
@@ -157,7 +153,7 @@ PRODUCT_PACKAGES += \
     android.hardware.drm@1.0-impl \
     android.hardware.drm@1.0-service
 
-# Fonts: Spoqa Han Sans Neo under the Google Sans Flex family names, so the font overlay applies.
+# Fonts
 TARGET_PROVIDES_FONTS_CUSTOMIZATION := true
 
 PRODUCT_PACKAGES += \
@@ -189,11 +185,11 @@ PRODUCT_PACKAGES += \
     android.hardware.health-service.qti \
     android.hardware.health-service.qti_recovery
 
-# Charging control (LineageOS health HAL)
+# Charging control
 PRODUCT_PACKAGES += \
     vendor.lineage.health-service.default
 
-# IMS: PhhIms provides VoLTE; persist.sys.phhims.enabled=false disables it.
+# IMS
 PRODUCT_PACKAGES += \
     CarrierConfigOverlayF300 \
     PhhIms
@@ -201,7 +197,6 @@ PRODUCT_PACKAGES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/permissions/privapp-permissions-me.phh.ims.xml:$(TARGET_COPY_OUT_SYSTEM)/etc/permissions/privapp-permissions-me.phh.ims.xml
 
-# Reports the VoLTE call state to the modem through LG VSS, as the stock RIL did.
 PRODUCT_PACKAGES += \
     vss_volte_state
 
@@ -214,8 +209,7 @@ PRODUCT_PACKAGES += \
     set_baseband.sh \
     ueventd.g2.rc
 
-# cpuset and memory are optional v1 controllers: mpdecision owns the CPUs and the kernel has no
-# memcg.
+# cgroups.json: cpuset (CPUSETS is off for mpdecision) and memory (no memcg) are optional v1.
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/cgroups.json:$(TARGET_COPY_OUT_VENDOR)/etc/cgroups.json
 
@@ -237,13 +231,13 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     android.hardware.light@2.0-service.vu3
 
-# LiveDisplay: color calibration through kcal.
+# LiveDisplay
 PRODUCT_PACKAGES += \
     vendor.lineage.livedisplay-service.sysfs
 
 $(call soong_config_set_bool,livedisplay_sysfs,enable_dcc,true)
 
-# Navigation: buttons only
+# Navigation
 PRODUCT_PACKAGES += \
     RemoveGestureNavigation
 
@@ -291,11 +285,11 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     libshim_binder
 
-# ConfigStore: unused by surfaceflinger, and the service aborts without a manifest entry.
+# ConfigStore
 PRODUCT_PACKAGES += \
     disable_configstore
 
-# The vendor linker namespace is isolated: the blobs need vendor variants of these libraries.
+# The blobs need vendor variants of these libraries.
 PRODUCT_PACKAGES += \
     libnetutils.vendor \
     libpower.vendor \
@@ -308,7 +302,7 @@ PRODUCT_PACKAGES += \
     libboringssl-compat \
     libboringssl-compat.vendor
 
-# RIL: the g2-common wrapper serves IRadio 1.4 on top of rild (IRadio 1.1).
+# RIL
 PRODUCT_PACKAGES += \
     android.hardware.radio@1.4-service.g2
 

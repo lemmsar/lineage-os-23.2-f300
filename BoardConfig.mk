@@ -69,7 +69,7 @@ BOARD_USES_ALSA_AUDIO := true
 # Bluetooth
 BOARD_HAVE_BLUETOOTH := true
 
-# Camera: the LG HAL is HALv1.
+# Camera
 $(call soong_config_set,camera,legacy_hal1,true)
 
 # Display
@@ -96,14 +96,14 @@ BOARD_USERDATAIMAGE_PARTITION_SIZE := 13725837312 # 12.8G (its much larger, but 
 # metadata: tmpfs mount point for the aconfig storage; there is no metadata partition.
 BOARD_ROOT_EXTRA_FOLDERS := firmware metadata mpt persist persist-lg sns
 
-# Power (android.hardware.power-service-qti)
+# Power
 $(call soong_config_set,qtipower,tap_to_wake_node,/sys/devices/virtual/input/lge_touch/touch_gesture)
 $(call soong_config_set_bool,qtipower,interaction_boost,true)
 
 # Qualcomm support
 BOARD_USES_QCOM_HARDWARE := true
 
-# OTA: non-A/B; the A/B default rejects TARGET_RECOVERY_UPDATER_LIBS.
+# OTA
 AB_OTA_UPDATER := false
 
 # Recovery
@@ -127,8 +127,6 @@ BOARD_SEPOLICY_DIRS += \
 
 SELINUX_IGNORE_NEVERALLOWS := true
 
-# Shims are DT_NEEDED entries of the blobs (blob_fixup in extract-files.sh).
-
 # Wi-Fi
 BOARD_WPA_SUPPLICANT_DRIVER := NL80211
 WPA_SUPPLICANT_VERSION      := VER_0_8_X
@@ -140,8 +138,7 @@ WIFI_DRIVER_FW_PATH_PARAM   := "/sys/module/bcmdhd/parameters/firmware_path"
 WIFI_DRIVER_FW_PATH_STA     := "/system/vendor/firmware/fw_bcmdhd.bin"
 WIFI_DRIVER_FW_PATH_AP      := "/system/vendor/firmware/fw_bcmdhd_apsta.bin"
 
-# Charging control pauses charging with at_charge, so the charger keeps powering the phone;
-# charging_enabled=0 would run it on battery.
+# at_charge pauses charging on charger power; charging_enabled=0 would run on battery.
 $(call soong_config_set,lineage_health,charging_control_charging_path,/sys/devices/qpnp-charger-14/at_charge)
 $(call soong_config_set,lineage_health,charging_control_charging_enabled,1)
 $(call soong_config_set,lineage_health,charging_control_charging_disabled,0)

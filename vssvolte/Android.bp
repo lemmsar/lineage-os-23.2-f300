@@ -1,5 +1,3 @@
-// Tells the modem whether a VoLTE call is active, as the stock SKT RIL did. The QCCI and
-// VSS IDL blobs are loaded with dlopen(), so they need no module.
 cc_binary {
     name: "vss_volte_state",
     vendor: true,

@@ -1,22 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-/*
- * vss_volte_state - tell the modem whether a VoLTE call is active
- *
- * The stock SKT RIL sent LGE_MODEM_INFO_SKT_VTCALL_STATE through the LG VSS QMI
- * request 0x0609 (set modem info): "1" while a VoLTE call is active, "0" otherwise.
- * The CAF qcril has no VSS client, so this helper sends the request through QCCI
- * (libqmi_cci, IPC router).
- *
- * Usage: vss_volte_state [options] 1|0
- *        vss_volte_state -p          list the VSS services the modem offers
- *
- * The VSS service id differs between firmware families (500 on the F300S modem,
- * 700 in our libvss_common_idl.so) while request 0x0609 is encoded the same: the
- * helper copies the IDL service object, sets the id found on the modem and lets
- * QCCI encode the message (-r sends hand-built TLVs instead).
- *
- * Needs root or the net_raw group (IPC router sockets).
- */
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -37,15 +19,12 @@
 #define LGE_MODEM_INFO_SKT_VTCALL_STATE 0x0006002Du
 #define VSS_MODEM_INFO_MAX 1024
 
-/* QCCI client error codes (qmi_client.h) */
 #define QMI_NO_ERR 0
 #define QMI_SERVICE_ERR (-2)
 
-/* qmi_idl_type_of_message_type */
 #define QMI_IDL_REQUEST 0
 #define QMI_IDL_RESPONSE 1
 
-/* struct qmi_idl_service_object (qmi_idl_lib_internal.h), 48 bytes in libvss_common_idl.so */
 struct qmi_idl_service_object {
     uint32_t library_version;
     uint32_t idl_version;
@@ -59,7 +38,6 @@ struct qmi_idl_service_object {
 };
 _Static_assert(sizeof(struct qmi_idl_service_object) == 48, "IDL service object layout");
 
-/* vss_set_modem_info_req_msg_v02: TLV 0x01 item (u32), TLV 0x10 data (u16 length + bytes) */
 struct vss_set_modem_info_req {
     uint32_t item;
     uint8_t data_valid;
@@ -68,7 +46,6 @@ struct vss_set_modem_info_req {
 };
 _Static_assert(sizeof(struct vss_set_modem_info_req) == 1036, "request c struct is 1036 bytes");
 
-/* qmi_response_type_v01 (two 32-bit enums); response TLV 0x02 on the wire */
 struct qmi_response {
     int32_t result;
     int32_t error;
@@ -98,10 +75,7 @@ static struct {
     c_struct_len_fn c_struct_len;
 } qcci;
 
-/*
- * The service object QCCI works with. It must stay valid for the lifetime of
- * the client, so it is a static copy whose service_id is set per lookup.
- */
+/* QCCI keeps a pointer to the service object for the client's lifetime. */
 static struct qmi_idl_service_object svc_obj;
 
 /* qmi_service_info and qmi_client_os_params are opaque here: oversized, aligned buffers */
@@ -179,7 +153,6 @@ static int load_qcci(void) {
         msg(ANDROID_LOG_ERROR, "libqmi_cci.so lacks a QCCI symbol: %s", dlerror());
         return -1;
     }
-    /* optional sanity check of the IDL tables */
     void *encdec = open_lib("libqmi_encdec.so");
     if (encdec) qcci.c_struct_len = (c_struct_len_fn)dlsym(encdec, "qmi_idl_get_message_c_struct_len");
     return 0;
@@ -215,7 +188,6 @@ static int load_idl(const char *idl_lib) {
     return 0;
 }
 
-/* Number of instances of service svc_id the modem registered (0: none) */
 static unsigned int lookup(uint32_t svc_id, int *rc_out) {
     unsigned int num_entries = 1, num_services = 0;
     svc_obj.service_id = svc_id;
@@ -260,9 +232,9 @@ static int send_raw(qmi_client_type clnt, const char *value, unsigned int timeou
                     struct qmi_response *resp) {
     uint8_t req[32], rbuf[256];
     unsigned int n = 0, len = (unsigned int)strlen(value), rlen = 0;
-    req[n++] = 0x01; put_le(req + n, 4, 2); n += 2;               /* TLV 0x01: item */
+    req[n++] = 0x01; put_le(req + n, 4, 2); n += 2;
     put_le(req + n, LGE_MODEM_INFO_SKT_VTCALL_STATE, 4); n += 4;
-    req[n++] = 0x10; put_le(req + n, 2 + len, 2); n += 2;         /* TLV 0x10: data */
+    req[n++] = 0x10; put_le(req + n, 2 + len, 2); n += 2;
     put_le(req + n, len, 2); n += 2;
     memcpy(req + n, value, len); n += len;
     hex("raw request", req, n);
@@ -345,7 +317,7 @@ int main(int argc, char **argv) {
         return found ? 0 : 3;
     }
 
-    /* find the VSS service: the requested one, else 500 (F300S stock modem), else 700 */
+    /* VSS service id: 500 on the F300S modem, 700 in libvss_common_idl.so */
     uint32_t cands[2] = {500, 700};
     unsigned int ncands = 2;
     if (want_svc >= 0) {
@@ -368,7 +340,6 @@ int main(int argc, char **argv) {
         msg(ANDROID_LOG_ERROR, "VSS service not found (last lookup rc %d %s)", rc, qcci_err_name(rc));
         return 3;
     }
-    /* svc_info holds the first instance from the last successful lookup */
     svc_obj.service_id = svc;
 
     qmi_client_type clnt = NULL;

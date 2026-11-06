@@ -41,7 +41,6 @@ prebuilt_font {
     product_specific: true,
 }
 
-// Replaces vendor/lineage's fonts_customization.xml (TARGET_PROVIDES_FONTS_CUSTOMIZATION).
 prebuilt_etc {
     name: "fonts_customization.xml.f300",
     src: "fonts_customization.xml",
