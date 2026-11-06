@@ -1746,7 +1746,6 @@ int loc_eng_init(loc_eng_data_s_type &loc_eng_data, LocCallbacks* callbacks,
     STATE_CHECK((NULL == loc_eng_data.adapter),
                 "instance already initialized", return 0);
 
-    // The memset below would leak XTRA data kept by a previous instance.
     delete[] loc_eng_data.xtra_module_data.xtra_data_for_injection;
     memset(&loc_eng_data, 0, sizeof (loc_eng_data));
 
@@ -2863,7 +2862,6 @@ void loc_eng_handle_engine_down(loc_eng_data_s_type &loc_eng_data)
 {
     ENTRY_LOG();
     loc_eng_ni_reset_on_engine_restart(loc_eng_data);
-    // The restarted modem needs a satellite fix again to know GPS time.
     loc_eng_data.xtra_module_data.gps_time_known = false;
     loc_eng_report_status(loc_eng_data, GPS_STATUS_ENGINE_OFF);
     EXIT_LOG(%s, VOID_RET);

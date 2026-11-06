@@ -21,12 +21,7 @@ namespace android {
 
 class IBinder;
 
-/*
- * thermal-engine asks the power manager to restore the LCD brightness when an LCD mitigation
- * ends. The native interface it was built against is gone, so report none: thermal-engine then
- * skips the restore. The result has to be written, because the caller reads the sp it passes in
- * (otherwise it dereferences whatever was left on its stack).
- */
+// thermal-engine's LCD mitigation looks up this interface; with none it skips the restore.
 class IPowerManager : public virtual RefBase {
   public:
     static sp<IPowerManager> asInterface(const sp<IBinder>& binder);

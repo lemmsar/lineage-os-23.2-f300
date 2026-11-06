@@ -4,5 +4,4 @@ genfscon proc /sys/vm/swappiness       u:object_r:proc_swappiness:s0
 genfscon proc /sys/vm/vfs_cache_pressure u:object_r:proc_swappiness:s0
 genfscon proc /sys/kernel/sched_min_granularity_ns u:object_r:proc_sched:s0
 
-# torch-light: the camera provider drives the torch through it
 genfscon sysfs /devices/qcom,camera-led-flash.1/leds/torch-light/brightness u:object_r:sysfs_camera_torch:s0

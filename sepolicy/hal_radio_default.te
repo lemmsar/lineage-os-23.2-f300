@@ -1,3 +1,2 @@
-# radio/: the IRadio 1.4 wrapper is a client of rild (IRadio 1.x slot1) and registers 1.4
-# in its place
+# The IRadio 1.4 wrapper is a client of rild's IRadio 1.x
 hal_client_domain(hal_radio_default, hal_telephony)

@@ -1,10 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-     HIDL HALs of the G2/F300 that the Android 16 framework compatibility matrices no longer
-     list, but that the framework still uses: lights (LightsService falls back to
-     ILight 2.0), memtrack (libmemtrack falls back to IMemtrack 1.0) and the LG RIL's
-     IOemHook (qcrilmsgtunnel).
--->
+<!-- HIDL HALs the framework uses that the platform matrices no longer list -->
 <compatibility-matrix version="1.0" type="framework">
     <hal format="hidl" optional="true">
         <name>android.hardware.light</name>

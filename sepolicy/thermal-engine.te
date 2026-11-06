@@ -6,9 +6,6 @@ binder_call(thermal-engine, servicemanager)
 binder_call(thermal-engine, system_server)
 binder_use(thermal-engine)
 
-# The blob links the vendor libbinder, which opens /dev/vndbinder. Without access the
-# thread that looks up the power service waits for a service manager for ever and is
-# denied again every second. The power service is not on vndbinder, so the lookup returns
-# null and the shim handles that as before.
+# The blob looks up the power service on vndbinder; without access that thread waits forever.
 vndbinder_use(thermal-engine)
 dontaudit thermal-engine default_android_vndservice:service_manager find;

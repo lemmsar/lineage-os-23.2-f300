@@ -70,7 +70,6 @@ ndk::ScopedAStatus Vibrator::on(int32_t timeoutMs,
         return status;
     }
 
-    // timed_output switches the motor off by itself; tell the caller when that happens.
     if (callback != nullptr) {
         std::thread([=] {
             usleep(timeoutMs * 1000);
@@ -98,7 +97,6 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
             return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
     }
 
-    // Same strengths as the HIDL HAL had (65, 131, 255 of 255).
     float amplitude;
     switch (strength) {
         case EffectStrength::LIGHT:
@@ -133,7 +131,6 @@ ndk::ScopedAStatus Vibrator::setAmplitude(float amplitude) {
         return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
     }
 
-    // 1/255 (the smallest HIDL amplitude) maps to MIN_INTENSITY, 1.0 to MAX_INTENSITY.
     float scaled = (amplitude * 255.0f - 1.0f) / 254.0f;
     if (scaled < 0.0f) scaled = 0.0f;
     long intensity = std::lround(scaled * (MAX_INTENSITY - MIN_INTENSITY) + MIN_INTENSITY);

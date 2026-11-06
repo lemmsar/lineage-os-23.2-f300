@@ -12,8 +12,7 @@ LOCAL_HEADER_LIBRARIES += \
     libnativebase_headers
 
 LOCAL_STATIC_LIBRARIES := libbase libarect
-# Vendor libraries only: the camera provider loads the wrapper from /vendor/lib/hw in the vendor
-# linker namespace. CameraParameters comes from libshim_camera_parameters (no libcamera_client).
+# Vendor libraries only: the camera provider loads the wrapper in the vendor linker namespace.
 LOCAL_SHARED_LIBRARIES := \
     libcutils \
     libhardware \

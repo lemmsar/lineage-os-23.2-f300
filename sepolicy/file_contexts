@@ -1,5 +1,4 @@
-# ODM SELinux files: no odm partition, they are in /system/vendor/odm, which the platform
-# patterns /(odm|vendor/odm)/... do not match (they fell back to vendor_file)
+# The platform /(odm|vendor/odm) patterns do not match /system/vendor/odm.
 /system/vendor/odm/etc/selinux/odm_sepolicy\.cil                 u:object_r:sepolicy_file:s0
 /system/vendor/odm/etc/selinux/odm_file_contexts                 u:object_r:file_contexts_file:s0
 /system/vendor/odm/etc/selinux/odm_seapp_contexts                u:object_r:seapp_contexts_file:s0
@@ -41,10 +40,8 @@
 # Gatekeeper
 /(vendor|system/vendor)/bin/hw/android\.hardware\.gatekeeper@1\.0-service\.software			u:object_r:hal_gatekeeper_default_exec:s0
 
-# GNSS HAL (gnss/; LineageOS 23.2 no longer labels it)
 /(vendor|system/vendor)/bin/hw/android\.hardware\.gnss@1\.0-service\.legacy      u:object_r:hal_gnss_default_exec:s0
 
-# Radio HAL 1.4 wrapper over rild (radio/)
 /(vendor|system/vendor)/bin/hw/android\.hardware\.radio@1\.4-service\.g2      u:object_r:hal_radio_default_exec:s0
 
 # Lights
@@ -106,15 +103,12 @@
 /(vendor|system/vendor)/lib/hw/gralloc\.msm8974\.so    u:object_r:same_process_hal_file:s0
 /(vendor|system/vendor)/lib(64)?/libmemalloc\.so       u:object_r:same_process_hal_file:s0
 # Vendor libraries the Adreno EGL/GLES blobs, gralloc and the mapper load in the sphal namespace
-# (surfaceflinger and apps) that the platform does not label (as hammerhead)
 /(vendor|system/vendor)/lib/libui\.so                                       u:object_r:same_process_hal_file:s0
 /(vendor|system/vendor)/lib/libbinder\.so                                   u:object_r:same_process_hal_file:s0
 /(vendor|system/vendor)/lib/android\.hardware\.graphics\.allocator@[2-4]\.0\.so u:object_r:same_process_hal_file:s0
 
-# The qti AIDL health HAL runs in the default health domain
 /(vendor|system/vendor)/bin/hw/android\.hardware\.health-service\.qti    u:object_r:hal_health_default_exec:s0
 
-# The GNSS HAL reads its configuration from /system/etc; it may read vendor configuration only
+# Vendor HALs read these from /system/etc and may read only vendor configuration
 /system/etc/(flp|gps|izat|sap)\.conf    u:object_r:vendor_configs_file:s0
-# The audio HAL's libacdbloader reads its calibration from /etc/acdbdata (/system/etc)
 /system/etc/acdbdata(/.*)?    u:object_r:vendor_configs_file:s0

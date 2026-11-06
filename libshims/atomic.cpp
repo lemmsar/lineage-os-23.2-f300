@@ -14,11 +14,7 @@
  * limitations under the License.
  */
 
-/*
- * The android_atomic_* functions that KitKat's libcutils exported and the LG/Qualcomm blobs
- * still import. Today's cutils/atomic.h only has static inline versions, so they are defined
- * here with the same memory ordering as the header.
- */
+// android_atomic_* functions that the LG/Qualcomm blobs import from KitKat's libcutils.
 
 #include <stdint.h>
 
@@ -74,7 +70,6 @@ SHIM_EXPORT int android_atomic_release_cas(int32_t oldvalue, int32_t newvalue,
                                         __ATOMIC_RELAXED);
 }
 
-// Macros in later headers, functions in KitKat's libcutils
 SHIM_EXPORT void android_atomic_write(int32_t value, volatile int32_t* addr) {
     android_atomic_release_store(value, addr);
 }

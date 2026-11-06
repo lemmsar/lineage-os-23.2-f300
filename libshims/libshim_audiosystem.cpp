@@ -14,13 +14,7 @@
  * limitations under the License.
  */
 
-/*
- * The LG RIL (libril-qc-qmi-1.so) was linked against libmedia's AudioSystem: its audio
- * manager (qcril_am) passes "vsid=...;call_state=..." to the audio HAL and reads it back, and
- * it registers an error callback. On Android 16 rild runs in the vendor linker namespace,
- * which cannot load libmedia or libaudioclient. These definitions keep the RIL loadable; the
- * audio HAL learns about voice calls from the audio mode the framework sets.
- */
+// The LG RIL links libmedia's AudioSystem, which the vendor linker namespace cannot load.
 
 #define LOG_TAG "libshim_audiosystem"
 

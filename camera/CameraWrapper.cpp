@@ -91,14 +91,7 @@ typedef struct wrapper_camera_device {
     camera_device_t *vendor;
 } wrapper_camera_device_t;
 
-/*
- * The vendor HAL waits for the camera daemon without a timeout (a flash capture waits for the
- * pre-flash estimation). When the answer never comes, the call never returns: the provider,
- * cameraserver and the app stay blocked on it, every later open fails and the flash LED can
- * stay on until a reboot. A vendor call that exceeds its limit aborts the provider instead;
- * init restarts it together with the camera daemon (init.g2.rc), which ends the session and
- * releases the LED.
- */
+// A vendor call can wait forever for the camera daemon; abort so init restarts both.
 struct PendingVendorCall {
     const char *name;
     std::chrono::steady_clock::time_point deadline;
@@ -127,8 +120,7 @@ class VendorCallScope {
     VendorCallScope(const char *name) {
         static std::once_flag watchdogStarted;
         std::call_once(watchdogStarted, [] { std::thread(vendor_call_watchdog).detach(); });
-        // A flash capture spends several seconds in take_picture (pre-flash, focus) in low
-        // light; the other calls return within a second or two.
+        // A low-light flash capture spends several seconds in take_picture.
         const auto limit = std::chrono::seconds(strcmp(name, "take_picture") ? 10 : 20);
         std::lock_guard<std::mutex> lock(gPendingVendorCallsLock);
         mCall = gPendingVendorCalls.insert(gPendingVendorCalls.end(),
@@ -273,18 +265,14 @@ static char *camera_fixup_setparams(int id, const char *settings)
     return ret;
 }
 
-/*
- * The flash LED of the rear camera is also the torch, driven through the torch-light device
- * of the camera flash driver. While a camera is open the HAL owns the LED, so the torch is off
- * and reported unavailable.
- */
+// The rear flash LED is also the torch; the HAL owns it while a camera is open.
 static const char kTorchCameraId[] = "0";
 static const char kTorchBrightnessPath[] = "/sys/class/leds/torch-light/brightness";
 
-static std::mutex gTorchLock;
-static const camera_module_callbacks_t *gModuleCallbacks = NULL;  // guarded by gTorchLock
-static bool gTorchOn = false;                                     // guarded by gTorchLock
-static int gOpenCameras = 0;                                      // guarded by gTorchLock
+static std::mutex gTorchLock;  // guards the three variables below
+static const camera_module_callbacks_t *gModuleCallbacks = NULL;
+static bool gTorchOn = false;
+static int gOpenCameras = 0;
 
 static int write_torch_brightness(bool on)
 {
@@ -294,7 +282,6 @@ static int write_torch_brightness(bool on)
         ALOGE("%s: cannot open %s: %s", __FUNCTION__, kTorchBrightnessPath, strerror(err));
         return -err;
     }
-    // The LED limits the value to its maximum torch current.
     const char *value = on ? "255" : "0";
     ssize_t len = write(fd, value, strlen(value));
     int err = errno;
@@ -873,7 +860,6 @@ static int camera_get_camera_info(int camera_id, struct camera_info *info)
     if (check_vendor_module())
         return 0;
     int rv = gVendorModule->get_camera_info(camera_id, info);
-    // As a module API 2.4 HAL this wrapper reports what the vendor (API 1.0) module does not.
     // The vendor HAL opens one camera at a time, hence the full resource cost.
     info->device_version = CAMERA_DEVICE_API_VERSION_1_0;
     info->static_camera_characteristics = NULL;

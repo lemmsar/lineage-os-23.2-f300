@@ -122,9 +122,6 @@ Return<void> RadioResponse::getSignalStrengthResponse(const V1_0::RadioResponseI
     return mRealRadioResponse->getSignalStrengthResponse_1_4(info, Create1_4SignalStrength(sigStrength));
 }
 
-// Registration states describe the serving cell: FixPlmn gives it the registered PLMN.
-// The type has to be set as well: telephony reads a CellIdentity of type NONE as no cell,
-// whatever the vectors hold (the legacy response leaves it NONE).
 void Init1_2CellIdentity(const V1_0::CellIdentity& legacyCI, V1_2::CellIdentity& newCI) {
     if(legacyCI.cellIdentityGsm.size() == 1){
         newCI.cellInfoType = V1_0::CellInfoType::GSM;

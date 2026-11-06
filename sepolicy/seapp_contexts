@@ -1,5 +1,4 @@
-# TimeKeep no longer runs as the system uid (hardware/sony/timekeep 178b89d8): it only sets
-# persist.vendor.timeadjust, and the native daemon writes the ATS file.
+# TimeKeep does not share the system uid.
 user=_app seinfo=platform name=com.sony.timekeep domain=timekeep_app type=app_data_file levelFrom=all
 # Why app_data_file and not system_app_data_file?
 # Because some daemon needs access to /data/data/com.sony.{timekeep,qcrilam}

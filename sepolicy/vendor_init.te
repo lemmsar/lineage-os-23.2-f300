@@ -4,8 +4,7 @@ get_prop(vendor_init, system_prop)
 set_prop(vendor_init, system_prop)
 get_prop(vendor_init, init_service_status_prop)
 get_prop(vendor_init, baseband_prop)
-# vendor.rild.libpath in /vendor/build.prop (sepolicy-legacy types it without the vendor
-# property attributes, so vendor_init has no access by default)
+# sepolicy-legacy types vendor.rild.libpath without the vendor property attributes
 set_prop(vendor_init, vendor_rild_libpath_prop)
 
 allow vendor_init bluetooth_data_file:file { setattr };
@@ -15,8 +14,6 @@ allow vendor_init unlabeled:{ dir file } { getattr relabelfrom };
 allow vendor_init unlabeled:dir search;
 allow vendor_init radio_core_data_file:dir { getattr setattr };
 
-# init.g2.rc sets /proc/sys/vm/swappiness and vfs_cache_pressure (proc_swappiness) and
-# /proc/sys/kernel/sched_min_granularity_ns (proc_sched)
 allow vendor_init proc_swappiness:file w_file_perms;
 allow vendor_init proc_sched:file w_file_perms;
 allow vendor_init sysfs_camera_torch:file setattr;

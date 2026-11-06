@@ -55,7 +55,6 @@ struct LocEngRequestXtraServer : public LocMsg {
     }
 };
 
-// Replaces the kept XTRA data with a copy of data (none if data is NULL).
 static void loc_eng_xtra_keep_data(loc_eng_xtra_data_s_type* xtra, const char* data, int len)
 {
     delete[] xtra->xtra_data_for_injection;
@@ -86,8 +85,7 @@ struct LocEngInjectXtraData : public LocMsg {
         delete[] mData;
     }
     inline virtual void proc() const {
-        // setXtraData() reports success even when the modem refuses the data, so the data
-        // is kept whenever the modem could refuse it.
+        // setXtraData() succeeds even when the modem refuses the data (no fix yet, or busy).
         mAdapter->setXtraData(mData, mLen);
         loc_eng_xtra_data_s_type* xtra = &mLocEng->xtra_module_data;
         if (xtra->gps_time_known && !mAdapter->isInSession()) {
@@ -164,11 +162,7 @@ int loc_eng_xtra_init (loc_eng_data_s_type &loc_eng_data,
 FUNCTION    loc_eng_xtra_inject_data
 
 DESCRIPTION
-   Injects XTRA file into the engine. The modem takes XTRA data only while
-   its engine is idle and knows GPS time, i.e. after a satellite fix: it
-   refuses data injected before the first fix (INVALID_PARAMETER) or while
-   acquiring (ENGINE_BUSY), which is when it requests the data. Data injected
-   in those states is kept for loc_eng_xtra_inject_kept_data().
+   Injects XTRA file into the engine but buffers the data if engine is busy.
 
 DEPENDENCIES
    N/A
@@ -190,23 +184,7 @@ int loc_eng_xtra_inject_data(loc_eng_data_s_type &loc_eng_data,
     return 0;
 }
 
-/*===========================================================================
-FUNCTION    loc_eng_xtra_inject_kept_data
-
-DESCRIPTION
-   Injects the kept XTRA data once the modem can take it. Called on the
-   message thread when a session stops; the modem reports no engine off.
-
-DEPENDENCIES
-   N/A
-
-RETURN VALUE
-   None
-
-SIDE EFFECTS
-   N/A
-
-===========================================================================*/
+// Called on the message thread when a session stops: the modem reports no engine off.
 void loc_eng_xtra_inject_kept_data(loc_eng_data_s_type &loc_eng_data)
 {
     loc_eng_xtra_data_s_type* xtra = &loc_eng_data.xtra_module_data;

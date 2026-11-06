@@ -4,6 +4,5 @@ allow hal_sensors_default socket_device:dir rw_dir_perms;
 allow hal_sensors_default sensors_device:chr_file { getattr };
 allow hal_sensors_default sensors:unix_stream_socket { connectto };
 
-# The sensors HAL reads ro.qti.sensors.* (default_prop) and persist.debug.sensors.hal
 get_prop(hal_sensors_default, default_prop)
 get_prop(hal_sensors_default, persist_debug_prop)

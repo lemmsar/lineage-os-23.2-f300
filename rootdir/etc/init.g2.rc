@@ -28,17 +28,12 @@
 import /vendor/etc/init/hw/init.g2.power.rc
 import /vendor/etc/init/hw/init.g2.usb.rc
 
-# BoringSSL self tests: init and the vendor self test rc import
-# init.boringssl.${ro.zygote}.rc / boringssl_self_test.${ro.zygote}.rc, which for zygote32 are
-# symlinks to the zygote64_32 files, and init opens config files with O_NOFOLLOW ("Too many
-# symbolic links"). Import the targets; their actions only start the self tests of the ABIs
-# in ro.product.cpu.abilist32/64.
+# init does not follow the zygote32 BoringSSL self test rc symlinks: import their targets.
 import /system/etc/init/hw/init.boringssl.zygote64_32.rc
 import /vendor/etc/boringssl_self_test.zygote64_32.rc
 
 on early-init
-    # No metadata partition: /metadata (aconfig flag storage, created by aconfigd.rc's early-init
-    # right after this) lives on a tmpfs
+    # No metadata partition: /metadata is a tmpfs, mounted before aconfigd.rc's early-init fills it.
     mount tmpfs tmpfs /metadata nosuid nodev noexec mode=0755,uid=0,gid=0,rootcontext=u:object_r:metadata_file:s0
 
     mount debugfs debugfs /sys/kernel/debug
@@ -97,8 +92,7 @@ on fs
     setprop sys.usb.ffs.aio_compat 1
 
 on post-fs-data
-    # Start the sensors daemon before the sensors HAL (class hal): the HAL lists only the
-    # sensors the daemon reports when it starts, and cannot be restarted later.
+    # Before the sensors HAL: it lists only the sensors the daemon reports when the HAL starts.
     start sensors
 
     # Create directory used by bluetooth
@@ -164,11 +158,9 @@ on early-boot
     write /sys/module/lowmemorykiller/parameters/lmk_fast_run 0
 
 on boot
-    # Charging control (vendor.lineage_health, user system) pauses charging with at_charge
     chown system system /sys/devices/qpnp-charger-14/at_charge
     chmod 0660 /sys/devices/qpnp-charger-14/at_charge
 
-    # The camera provider (user cameraserver) drives the torch through torch-light
     chown cameraserver camera /sys/devices/qcom,camera-led-flash.1/leds/torch-light/brightness
     chmod 0660 /sys/devices/qcom,camera-led-flash.1/leds/torch-light/brightness
 
@@ -277,11 +269,7 @@ on boot
     write /sys/bus/msm_subsys/devices/subsys1/restart_level "related"
     write /sys/bus/msm_subsys/devices/subsys2/restart_level "related"
 
-    # LMK: no vmpressure-based adaptive LMK (false positives kill needlessly). Six levels kill
-    # oom_score_adj >= 0, 200, 500, 700, 900, 950: visible and perceptible apps (navigation as a
-    # foreground service) survive longer than services and the previous app. lmkd writes the
-    # framework's levels when the framework sends them (it has DAC_OVERRIDE, so a read-only file
-    # does not stop it); boot_completed applies these adj values again on top of its minfree.
+    # No vmpressure-based adaptive LMK: its false positives kill apps needlessly.
     write /sys/module/lowmemorykiller/parameters/enable_adaptive_lmk 0
     write /sys/module/lowmemorykiller/parameters/adj "0,200,500,700,900,950"
     write /sys/module/lowmemorykiller/parameters/debug_level 0
@@ -323,8 +311,7 @@ service netmgrd /vendor/bin/netmgrd
     user root
     group root wifi wakelock radio inet oem_2950
 
-# The daemon keeps the session and the flash LED of a provider that died; restart it with the
-# provider so that both are released.
+# The daemon keeps a dead provider's session and flash LED until it restarts.
 on property:init.svc.vendor.camera-provider-2-4=restarting
     restart qcamerasvr
 
@@ -343,9 +330,7 @@ service qseecomd /vendor/bin/qseecomd
     user root
     group root
 
-# rild (vendor.ril-daemon) serves its IRadio only to the IRadio 1.4 wrapper. When the wrapper
-# dies, rild keeps the state of that session (data calls, pending requests) that telephony has
-# dropped; restart it with the wrapper so that both start clean.
+# rild serves only the IRadio 1.4 wrapper and keeps that session's state: restart both together.
 on property:init.svc.vendor.radio-1-4-g2=restarting
     restart vendor.ril-daemon
 
@@ -399,6 +384,5 @@ on property:apexd.status=ready
     mount none /system/etc/swcodec/ld.config.txt /apex/com.android.media.swcodec/etc/ld.config.txt bind
 
 on property:sys.boot_completed=1
-    # LMK adj levels (see on boot): the framework's targets, sent through lmkd while booting,
-    # replaced them
+    # lmkd overwrites the adj levels during boot.
     write /sys/module/lowmemorykiller/parameters/adj "0,200,500,700,900,950"

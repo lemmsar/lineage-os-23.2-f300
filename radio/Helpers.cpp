@@ -11,10 +11,6 @@
 #include <vector>
 using namespace android::hardware::radio;
 
-/*
- * MCC and MNC of the registered network, from the numeric operator name (getOperator),
- * which keeps the digits of the MNC. The G2 family has one SIM slot.
- */
 static std::mutex sPlmnLock;
 static std::string sRegisteredMcc;
 static std::string sRegisteredMnc;
@@ -34,16 +30,7 @@ void SetRegisteredPlmn(const std::string& numeric) {
     }
 }
 
-/*
- * The qcril (RIL version 10) gives the MCC and MNC as integers, or not at all:
- * - in the registration states (strings, RIL < 15) libril finds no MCC/MNC for LTE voice
- *   registration and for data registrations with fewer than 13 strings, and leaves both
- *   empty;
- * - where it has them (cell info), libril turns the MNC 05 into "5", which telephony
- *   rejects ("invalid MNC format"), so CellIdentity has no PLMN.
- * Give the serving cell the registered PLMN when it has none, and write MNCs with the
- * digits of the registered MNC (else at least two digits).
- */
+// RIL v10 often omits the serving cell's PLMN, and libril writes MNC 05 as "5".
 void FixPlmn(hidl_string& mcc, hidl_string& mnc, bool servingCell) {
     std::string registeredMcc, registeredMnc;
     {
@@ -131,14 +118,7 @@ V1_4::SignalStrength Create1_4SignalStrength(const V1_2::SignalStrength& sigStre
     return newSigStrength;
 }
 
-/*
- * The qcril is RIL version 10: its cell info records are RIL_CellInfo, whose GSM, WCDMA and
- * LTE cell identities end before the arfcn/bsic, uarfcn and earfcn fields of the v12
- * structs. libril reads every record as RIL_CellInfo_v12 (the same 72 bytes), so from
- * those fields on each value sits one field later than libril assumes: LTE earfcn holds
- * the signal strength (ASU), signalStrength the RSRP, rsrp the RSRQ, and so on. Take the
- * values from where they are and report the channel numbers as unknown.
- */
+// RIL v10 cell identities lack libril's v12 channel fields, so later values sit one field off.
 hidl_vec<V1_4::CellInfo> Create1_4CellInfoList(const hidl_vec<V1_0::CellInfo>& cellInfo) {
     hidl_vec<V1_4::CellInfo> newCI;
     newCI.resize(cellInfo.size());

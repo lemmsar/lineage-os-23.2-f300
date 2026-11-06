@@ -138,16 +138,10 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.data.large_tcp_window_size=true \
     wifi.interface=wlan0
 
-# BPF: leave ro.kernel.ebpf.supported unset. This kernel has no eBPF, and netd skips
-# its BPF setup only while the property is unset; any value, even false, makes it
-# wait forever for bpf.progs_loaded.
-
-# Audio service: nothing here registers on vndbinder; staying on /dev/binder lets the
-# Bluetooth audio provider it loads register with servicemanager.
+# The Bluetooth audio provider the audio service loads registers with servicemanager
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.vendor.audio.service.vndbinder=false
 
-# Bluetooth: Android 14 starts only the profiles enabled here (Classic profiles; no LE Audio).
 PRODUCT_PROPERTY_OVERRIDES += \
     bluetooth.profile.a2dp.source.enabled=true \
     bluetooth.profile.avrcp.target.enabled=true \
