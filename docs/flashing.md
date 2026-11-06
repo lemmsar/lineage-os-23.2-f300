@@ -1,32 +1,71 @@
 # Installing
 
-## Why not the zip
+## Recovery
 
-TWRP 3.7.0, the recovery this phone has, cannot install LineageOS 23.2 zips. TWRP runs on its own
-old 3.4 kernel, which has no `MADV_WIPEONFORK`. The Android 16 `update-binary` uses `arc4random`,
-whose fork safety needs that flag, and aborts before it writes anything. (The 23.2 kernel of this
-ROM has a `MADV_WIPEONFORK` backport; TWRP's kernel does not.)
+The boot partition holds this ROM's `boot.img`, the recovery partition TWRP 3.7.0 (the Android 16
+recovery does not fit the 16 MB partition). Recovery: `adb reboot recovery`, or power off, then
+hold volume down + power.
 
-So the zip is only a container. Its two images are written from TWRP with dd:
-- **system**: the zip carries it as a block-based OTA (`system.new.dat.br` + `system.transfer.list`).
-  It is rebuilt into a raw ext4 image on the computer, padded to the full system filesystem size
-  (655360 blocks of 4096 bytes = 2684354560 bytes), then written to the system partition;
-- **boot**: `boot.img` from the zip, written to the boot partition.
+TWRP 3.7.0 for the F300 runs on its own LG 3.4 kernel, which has no `MADV_WIPEONFORK`. The Android
+16 `update-binary` uses `arc4random`, whose fork safety needs that flag, and aborts before it
+writes anything. This ROM's kernel has the backport, so the same TWRP with this ROM's kernel
+installs the zip. Both images are in the [`originals` release](https://github.com/lemmsar/lineage-os-23.2-f300/releases/tag/originals), with their SHA256SUMS:
 
-The zip's install script also checks the device name, the bootloader (`aboot` with
-`mdss_mdp.panel=`) and the TrustZone version (`TZ.BF.2.0-2.0.0086` or `0091`). Writing the images
-skips these checks: install only on an F300 that already runs this ROM, LineageOS 21.0 or 18.1 for
-the F300 (they make the same checks).
+| Image | Kernel | Installs the zip |
+|---|---|---|
+| `twrp-3.7.0-f300-lineage23-kernel.img.gz` | this ROM's | yes |
+| `twrp-3.7.0-f300-recovery.img.gz` | TWRP's own (the recovery of the 18.1 and 21.0 installs) | no: use [`./f300 flash`](#with-f300) |
 
-Partition layout: boot partition = the 23.2 `boot.img`, recovery partition = TWRP 3.7.0 (image in
-the `originals` release of `lineage-os-18.1-f300`, sha256 `c020ad09…`). Recovery: power off, then
-hold volume down + power, or `adb reboot recovery`.
+`scripts/twrp-image.py <boot.img> twrp-3.7.0-f300-recovery.img.gz <output>` makes the first from
+the second: TWRP's ramdisk and command line with the kernel, device tree and load addresses of a
+boot.img of this ROM (the released image: the 2026-11-06 build), the LG bump magic, padded to the
+16 MiB partition. TWRP does not have to follow kernel updates.
+
+Write it from TWRP, or from this ROM after `adb root` (with /data/local/tmp instead of /tmp):
+
+```sh
+gunzip twrp-3.7.0-f300-lineage23-kernel.img.gz
+adb push twrp-3.7.0-f300-lineage23-kernel.img /tmp/twrp.img
+adb shell 'dd if=/tmp/twrp.img of=/dev/block/platform/msm_sdcc.1/by-name/recovery && sync'
+adb shell sha256sum /dev/block/platform/msm_sdcc.1/by-name/recovery     # as in SHA256SUMS
+```
+
+If the new TWRP does not start, the phone still boots this ROM: write the other image back the
+same way.
 
 The system image carries the LineageOS recovery files of the OTA packaging (`install-recovery.sh`,
 `recovery.img`) but not applypatch, which would write them: "Update recovery" in the Updater
 settings has no effect, and TWRP stays.
 
+## From TWRP
+
+```sh
+adb push lineage-23.2-…-UNOFFICIAL-f300.zip /data/media/0/
+adb shell twrp install /data/media/0/lineage-23.2-…-UNOFFICIAL-f300.zip    # or Install in TWRP
+```
+
+The zip checks the device name, the bootloader (`aboot` with `mdss_mdp.panel=`) and the TrustZone
+version (`TZ.BF.2.0-2.0.0086` or `0091`), writes the system and boot partitions and runs the
+addon.d scripts, so GApps installed on /system stay across updates.
+
+First install, coming from 21.0 or 18.1 (an upgrade over their data is untested):
+
+```sh
+adb shell 'twrp wipe data; twrp wipe cache; twrp wipe dalvik'    # factory reset; internal storage stays
+adb shell twrp install /data/media/0/lineage-23.2-…-UNOFFICIAL-f300.zip
+adb push MindTheGapps-16.0.0-arm-….zip /data/media/0/gapps.zip
+adb shell 'setprop ro.bionic.arch arm; twrp install /data/media/0/gapps.zip'
+```
+
+The MindTheGapps installer compares its arch with `ro.bionic.arch`, which TWRP 3.7.0 leaves empty.
+
 ## With ./f300
+
+`./f300 flash` works with either TWRP: it writes the zip's two images with dd. The system image is
+rebuilt from the zip's block-based OTA (`system.new.dat.br` + `system.transfer.list`) into a raw
+ext4 image padded to the system filesystem (655360 blocks of 4096 bytes); boot.img is written as
+is. dd skips the zip's checks (install only on an F300 that runs this ROM, LineageOS 21.0 or 18.1)
+and its addon.d scripts: pass `--gapps` on every update.
 
 ```sh
 ./f300 images lineage-23.2-…-UNOFFICIAL-f300.zip      # -> lineage-23.2-…-UNOFFICIAL-f300/ (./f300 build makes it too)
@@ -36,47 +75,43 @@ settings has no effect, and TWRP stays.
 
 `./f300 images` (scripts/zip2img.py; needs python3 and the `brotli` tool or Python module) writes
 `boot.img`, `system.raw.img.gz` and `SHA256SUMS`. `./f300 flash`:
-1. checks the files against `SHA256SUMS`;
+1. checks the files against `SHA256SUMS` and that boot.img fits the 16 MB boot partition; with
+   `--wipe` it asks for confirmation;
 2. reboots to TWRP;
 3. copies the images (and GApps) to `/data/media/0/f300-flash` (about 1 GB of internal storage);
 4. writes system and boot with dd and compares the partitions with `SHA256SUMS`; it stops before
    anything else when they differ;
-5. with `--wipe` (after confirmation): `twrp wipe data`, `cache` and `dalvik` (a factory reset;
+5. with `--wipe`: `twrp wipe data`, `cache` and `dalvik` (a factory reset;
    internal storage stays);
 6. installs GApps, if given;
 7. removes the copies and reboots.
 
 ## By hand
 
-On the computer (Linux; on macOS `brew install brotli`):
+On the computer (python3 and brotli: `apt install brotli` or `brew install brotli`):
 
 ```sh
-unzip lineage-23.2-…-UNOFFICIAL-f300.zip system.new.dat.br system.transfer.list boot.img
-brotli -d system.new.dat.br                  # -> system.new.dat
-# Rebuild the raw image with the transfer list: every "new" range of system.transfer.list, in
-# order, takes the next blocks of system.new.dat (what sdat2img.py does; "erase" and "zero" ranges
-# stay zero).
-python3 sdat2img.py system.transfer.list system.new.dat system.raw.img
-# Pad to the full filesystem: 655360 x 4096 bytes.
-python3 -c "open('system.raw.img', 'r+b').truncate(655360 * 4096)"
-sha256sum system.raw.img boot.img            # note both (macOS: shasum -a 256)
-gzip -1 system.raw.img                       # -> system.raw.img.gz
+python3 scripts/zip2img.py lineage-23.2-…-UNOFFICIAL-f300.zip <dir>
 ```
 
-`scripts/zip2img.py <zip> <dir>` does all of this in one step.
+It unpacks `system.new.dat.br` with brotli and rebuilds the raw ext4 image: every "new" range of
+`system.transfer.list`, in order, takes the next blocks of `system.new.dat` ("erase" and "zero"
+ranges stay zero). It pads the image to the full filesystem (655360 x 4096 bytes), so its sha256
+can be compared with the partition, and writes `boot.img`, `system.raw.img.gz` and `SHA256SUMS`.
 
 On the phone, in TWRP:
 
 ```sh
 adb reboot recovery
 adb shell mkdir -p /data/media/0/f300-flash
-adb push system.raw.img.gz boot.img /data/media/0/f300-flash/
+adb push <dir>/system.raw.img.gz <dir>/boot.img /data/media/0/f300-flash/
 
-adb shell 'umount /system; zcat /data/media/0/f300-flash/system.raw.img.gz | dd of=/dev/block/platform/msm_sdcc.1/by-name/system bs=4194304'
+adb shell 'umount /system 2>/dev/null; umount /system_root 2>/dev/null; zcat /data/media/0/f300-flash/system.raw.img.gz | dd of=/dev/block/platform/msm_sdcc.1/by-name/system bs=4194304'
 adb shell 'dd if=/data/media/0/f300-flash/boot.img of=/dev/block/platform/msm_sdcc.1/by-name/boot bs=1048576'
 adb shell sync
 
-# Both must print the checksums noted above (boot: the size of boot.img in bytes).
+# Both must print the checksums in SHA256SUMS (system.raw.img, boot.img; boot: the size of
+# boot.img in bytes).
 adb shell 'head -c 2684354560 /dev/block/platform/msm_sdcc.1/by-name/system | sha256sum'
 adb shell 'head -c <boot.img size> /dev/block/platform/msm_sdcc.1/by-name/boot | sha256sum'
 

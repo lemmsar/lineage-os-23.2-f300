@@ -17,12 +17,11 @@ android_hardware_lineage_interfaces lineage-21.0; the module and service names a
 
 The HAL reads `/system/etc/gps.conf`, `sap.conf`, `izat.conf` and `flp.conf`. They are labelled
 `vendor_configs_file` (`g2-common/sepolicy/file_contexts`): the HAL cannot read `system_file`.
-gps.conf holds only the keys the HAL reads.
+gps.conf holds only keys the HAL reads.
 
-The framework takes its GNSS parameters from the device overlay (`config_gnssParameters` in
-`f300/overlay/frameworks/base/core/res/res/values/config.xml`), which it applies after the carrier
-config, and the SUPL server from the carrier config (below). There is no `gps_debug.conf`: a bind
-mount of gps.conf over it used to override every carrier's SUPL server.
+The framework takes its GNSS parameters from `config_gnssParameters` in the device overlay
+(`f300/overlay/frameworks/base/core/res/res/values/config.xml`), which it applies after the carrier
+config:
 
 ```
 LONGTERM_PSDS_SERVER_1=http://xtrapath1.izatcloud.net/xtra2.bin
@@ -35,13 +34,18 @@ A_GLONASS_POS_PROTOCOL_SELECT=15
 USE_EMERGENCY_PDN_FOR_EMERGENCY_SUPL=0
 ```
 
-The carrier config also sets `gps.lpp_profile` to 0 for every carrier: without a SIM the framework
-uses the LPP profile it kept from the carrier config, after the overlay.
+The CarrierConfig overlay sets `gps.lpp_profile` to 0 for every carrier: without a SIM the
+framework uses the LPP profile it kept from the carrier config, after the overlay.
+
+Do not add a `gps_debug.conf` (or bind-mount gps.conf over it): the framework applies it after the
+carrier config, so a SUPL server there would replace every carrier's.
 
 The modem accepts only the XTRA2 files from xtrapath1 and its mirror xtra1.gpsonextra.net (the files
 are identical); it rejects the other servers' files.
 
 ## SUPL
+
+gps.conf:
 
 ```
 CAPABILITIES=0x37
@@ -55,22 +59,20 @@ SUPL_VER=0x20000
   `LGE_TLS_MODE=0`). `supl.google.com` serves SUPL without TLS on port 7276; on its default port
   7275 (TLS only) the modem gets no assistance (its satellite list holds only the satellites it
   tracks).
-- **The server comes from CarrierConfig** (`gps.supl_host`, `gps.supl_port`); neither gps.conf nor
-  the overlay sets one, since both would override every carrier's. The CarrierConfig overlay of the
-  device sets:
+- **The server comes from the carrier config** (`gps.supl_host`, `gps.supl_port`), which the
+  device's CarrierConfig overlay (`f300/rro_overlays/CarrierConfigOverlay`) sets. Neither gps.conf
+  nor `config_gnssParameters` sets one: both would override every carrier's.
 
   | SIM | Server |
   |---|---|
   | SK Telecom | `wpde.nate.com:7275`, the server of the stock firmware |
-  | every other carrier | `supl.google.com:7276` (AOSP default host, port from the overlay) |
+  | every other carrier | `supl.google.com:7276` (the AOSP default host; the port from the overlay's entry for every carrier) |
 
-  The stock F300S firmware knows no KT or LG U+ server (its LG framework uses
-  `supl.google.com:7276` for KT), nor does AOSP; Google's own configuration for the Nexus 6P uses
-  Google's server for both.
-- **Cold starts by a window** (weak signals, top CN0 about 25 dB-Hz, at most 90 s, four of each,
-  interleaved, with an SKT SIM): both servers deliver the ephemerides of 12-17 satellites about
-  11-13 s after the start; SKT's server gave a first fix in 3 of 4 runs (15, 21 and 54 s), Google's
-  7276 in none (one earlier run: 13 s). Port 7275 gave no assistance and no fix.
+  Neither the stock F300S firmware nor AOSP has a KT or LG U+ server (the stock firmware uses
+  `supl.google.com:7276` for KT); Google's configuration for the Nexus 6P uses Google's server for
+  both.
+- In weak-signal cold starts SKT's server gave first fixes more often than Google's 7276; Google's
+  port 7275 gives no assistance.
 - SUPL runs over the mobile data connection: with mobile data off telephony refuses the SUPL
   network request (`DATA_DISABLED`) and only XTRA helps the first fix.
 
@@ -84,18 +86,16 @@ The modem maps the 10-bit GPS week of the navigation message into weeks 1419-244
 `GpsWeekRollover` (g2-common `gps/core`, host test `GpsWeekRolloverTest`) adds, for `LocApiBase`,
 the multiple of 1024 weeks that brings a time closest to the system clock (2026-01-01 while the
 clock is not set) to position timestamps and to the dates of RMC and ZDA sentences, whose checksums
-it updates. This holds for any system clock within 9.8 years of the true date; the fixed cutoff it
-replaces (positions only, below 2020-01-26) would have stopped working in 2039.
+it updates. This holds for any system clock within 9.8 years of the true date.
 
-The rollover also reaches the engine itself: it can start a session with its GPS time 1024 weeks
-off. It then predicts the wrong GPS satellites (positions of satellites that are not there, while
-the satellites it does track have none) and gets no fix; its GLONASS predictions stay right. Seen
-twice by a window, 4 and 16 minutes after a boot in which the modem had refused XTRA data. Time
-injected while the engine was idle cleared it (next session: the right satellites, a fix in
-6-13 s); time injected just after a session started did not. So `loc_eng` keeps the last network
-time the framework injected and injects it again right before each session starts (its elapsed
-realtime reference applied by `LocApiV02::setTime`, the uncertainty grown by 50 ppm of its age), then
-asks the framework for a newer one through the request the modem makes when it needs time.
+The rollover also reaches the engine: it can start a session with its GPS time 1024 weeks off. It
+then predicts the wrong GPS satellites (positions of satellites that are not there, none for the
+satellites it tracks) and gets no fix, while its GLONASS predictions stay right. Time injected
+while the engine is idle clears the offset; time injected after a session started does not. So
+`loc_eng` keeps the last network time the framework injected and, if it is less than 24 hours old,
+injects it again right before each session starts (its elapsed realtime reference applied by
+`LocApiV02::setTime`, the uncertainty grown by 50 ppm of its age), then asks the framework for a
+newer one.
 
 ## XTRA injection
 

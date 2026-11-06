@@ -1220,7 +1220,7 @@
     <copyfile src="lk_inc.mk" dest="lk_inc.mk"/>
   </project>
   <project name="lineage-os-23.2-f300" path="device/lge/f300" remote="f300" revision="5be62fae9b32d46b70af0b4adba9fd2994761e74" upstream="device" dest-branch="device"/>
-  <project name="lineage-os-23.2-f300" path="device/lge/g2-common" remote="f300" revision="bbdebaf4372be41f8e572ed1b1a4c91a3b500437" upstream="g2-common" dest-branch="g2-common"/>
+  <project name="lineage-os-23.2-f300" path="device/lge/g2-common" remote="f300" revision="239bce114a73e4b7b6e81e8a9c93c79533eede07" upstream="g2-common" dest-branch="g2-common"/>
   <project name="lineage-os-23.2-f300" path="kernel/lge/msm8974" remote="f300" revision="f1665bff29782970a5583b0f9078b7d6992dcc21" upstream="kernel" dest-branch="kernel"/>
   <project name="lineage-os-23.2-f300" path="vendor/lge/f300" remote="f300" revision="e3b6fd4f30289f1a613a2288c088f9bb332c1174" upstream="vendor" dest-branch="vendor"/>
   <project name="lineage-os-23.2-f300" path="packages/apps/PhhIms" remote="f300" revision="f11433855e92ee508dd7e14f34fa2f78f09567a0" upstream="phhims" dest-branch="phhims"/>

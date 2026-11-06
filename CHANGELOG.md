@@ -2,7 +2,8 @@
 
 ## LineageOS 23.2 (Android 16)
 
-Changes from the 21.0 port ([lineage-os-21.0-f300](https://github.com/lemmsar/lineage-os-21.0-f300)).
+Changes from the 21.0 port ([lineage-os-21.0-f300](https://github.com/lemmsar/lineage-os-21.0-f300),
+private).
 Details: [docs/](docs/) and the commit messages.
 
 ### Kernel
@@ -26,6 +27,10 @@ Details: [docs/](docs/) and the commit messages.
 ### Android 16 bring-up
 - Non-A/B OTA packaging; TWRP stays the recovery (no applypatch, so nothing writes the LineageOS
   recovery).
+- TWRP 3.7.0 with this ROM's kernel (`scripts/twrp-image.py`, `originals` release) installs the
+  zip: TWRP's own kernel cannot run the Android 16 updater.
+- addon.d also runs in recoveries without /product (TWRP 3.7.0), so GApps stay across zip
+  updates.
 - Uncompressed APEXes (no dm-verity on kernel 3.4).
 - /metadata on a tmpfs for the aconfig flag storage.
 - Vendor linker namespace: vendor variants of libstdc++, libsqlite, libnetutils and libpower;
@@ -73,10 +78,10 @@ Details: [docs/](docs/) and the commit messages.
 
 ### GPS
 - Legacy GNSS HAL carried in g2-common.
-- SUPL 2.0 with MS-based and MS-assisted modes, without TLS as the modem does it:
-  `supl.google.com:7276` for every carrier, the server of the stock firmware for SK Telecom SIMs.
-  The server comes from the carrier config; the framework GNSS parameters come from the device
-  overlay (no more gps.conf bind mount over gps_debug.conf, which overrode the carrier config).
+- SUPL 2.0 (MS-based) without TLS, which the modem does not use: `wpde.nate.com:7275` (the stock
+  server) for SK Telecom SIMs, `supl.google.com:7276` for every other carrier, from the carrier
+  config. The framework GNSS parameters come from the device overlay and gps.conf holds only HAL
+  keys (no more bind mount over gps_debug.conf, which overrode the carrier config).
 - GPS week rollover: since 2026-11-01 the modem dates fixes and NMEA sentences 1024 weeks back;
   position timestamps and NMEA dates are corrected against the system clock, and the network
   time is injected before each session starts (the engine could otherwise start with its GPS time
@@ -96,7 +101,7 @@ Details: [docs/](docs/) and the commit messages.
 - Volume panel on the left.
 
 ### Thermal
-- The stock F300S throttling steps, CPU only, in the device tree.
+- The stock F300S throttling steps one degree higher, CPU only, in the device tree.
 
 ### Memory
 - Legacy lowmemorykiller tuning, VM cache pressure and scheduler granularity, graphics memory,

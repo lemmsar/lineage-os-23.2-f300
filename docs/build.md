@@ -6,7 +6,8 @@
 ```
 
 Settings live in `config.env` (copy of `config.env.example`): `WORK_DIR`, `CPUS`, `MEMORY`,
-`NICE` (0 = normal; about 10 on a shared host) and `JOBS` (default `CPUS`).
+`NICE` (0 = normal; about 10 on a shared host), `JOBS` (default `CPUS`), `SYNC_JOBS` (default 8)
+and `CCACHE_SIZE` (default 60G).
 
 `WORK_DIR` holds `src/` (the source tree), `ccache/`, `dist/` (zips, sha256 and the TWRP images)
 and `logs/`.
@@ -116,7 +117,7 @@ adb shell setprop persist.logd.logpersistd logcatd
 - The Android 16 recovery image does not fit the 16 MB recovery partition. It is built only for the
   OTA packaging; TWRP stays the recovery.
 - The kernel is built with the GCC 4.9 prebuilt (`TARGET_KERNEL_CLANG_COMPILE := false`);
-  `scripts/gcc-wrapper.py` turns every kernel warning into an error.
+  the kernel's `scripts/gcc-wrapper.py` turns every kernel warning into an error.
 - With a custom `OUT_DIR`, LineageOS kernel.mk passes a relative `O=` and the kernel build fails;
   keep the default `out/`.
 - Never modify a source tree while a build uses it. `WORK_DIR/src` is separate from this clone.

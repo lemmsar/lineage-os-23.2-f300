@@ -31,12 +31,20 @@ kernel.
 - The ARM eBPF JIT without `CONFIG_MODULES` (JIT images in the module area).
 - cgroup references dropped on every attach and query path; renameat2 flags passed to all
   `vfs_rename()` callers; `ep_poll2()` sleeps like `ep_poll()`; warnings of the backported code
-  fixed (one was a real bug in `bpf_prog_array_is_empty()`), since `scripts/gcc-wrapper.py` fails
-  the build on any warning.
+  fixed (one was a real bug in `bpf_prog_array_is_empty()`), since the kernel's
+  `scripts/gcc-wrapper.py` fails the build on any warning.
+- Fixes in the backports: `close_range` stops at the end of the descriptor table, the copied
+  descriptor table stays word aligned, seccomp frees the program of a filter that fails to attach,
+  rename releases its name snapshot, `epoll_pwait2` waits without limit for a NULL timeout, the
+  f_fs AIO error paths release their locks, and f_fs AIO cancel is serialised with the completion
+  worker (a use-after-free at USB disconnect).
+- Umount propagation also takes stacked copies of a mount (side mounts, which upstream avoids
+  since 4.11): after a storage reset (boot completion after an early unlock) zygote kept a dead
+  FUSE mount and every app lost the shared storage.
 - `net: Fix skb_set_peeked use-after-free bug` (upstream a0a2a6602496, missing from this tree):
   wpa_supplicant reads nl80211 events with `MSG_PEEK`; `skb_set_peeked()` replaced the shared skb
   by a clone and freed it while `__skb_recv_datagram()` kept using it. The double free corrupted
-  the 192-byte slab and panicked the phone at Wi-Fi connects. 21.0 has the same bug.
+  the 192-byte slab and panicked the phone at Wi-Fi connects.
 - bpf: no leak in getsockopt when `optlen` is 0 (upstream backport); the sock, sock_addr and
   getsockopt runners skip sockets without a cgroup.
 - Android 16 build: UAPI export lists for `linux/nfc` and `media/`, `xz_wrap` without the BCJ filter
@@ -58,12 +66,11 @@ Enabled: `CGROUP_BPF`, `BPF_SYSCALL`, `BPF_JIT`, `NET_CLS_BPF`, `NET_ACT_BPF`,
 the real version and aborts ("kernel version < 4.9.0 is unsupported"). The device also sets
 `ro.bpf.kver_override=5.4.300`.
 
-NetBpfLoad turns the JIT on. The kernel starts with `net.core.bpf_jit_harden=1`, so the JIT
-blinds the constants of unprivileged programs (app socket filters, seccomp): only the BPF loader
-may write `net.core.bpf_jit_*` (neverallow in system/sepolicy), and it does not set this one. The
-ARM JIT compiles eBPF:
-`net/Kconfig` defines `HAVE_EBPF_JIT`, which the backport selected without defining, and which
-the sysctl and the blinding depend on.
+NetBpfLoad turns the JIT on. The kernel starts with `net.core.bpf_jit_harden=1`, so the JIT blinds
+the constants of unprivileged programs (app socket filters, seccomp). The default has to be in the
+kernel: only the BPF loader may write `net.core.bpf_jit_*` (neverallow in system/sepolicy), and it
+sets only `bpf_jit_enable` and `bpf_jit_kallsyms`. The sysctl and the blinding need
+`HAVE_EBPF_JIT`, which `net/Kconfig` defines and arch/arm selects.
 
 Kept off on purpose: `MODULES` (and with it `KPROBES`: no kprobe or tracepoint BPF programs; only
 optional platform programs such as `time_in_state` and `gpu_mem` need them), `CPUSETS` (mpdecision
@@ -71,7 +78,7 @@ hotplug pinning), `NETFILTER_XT_MATCH_OWNER` (`xt_qtaguid` provides the owner ma
 
 ## Limits
 
-- No dm-verity target: updated APEXes on /data cannot be mounted (see the README).
+- No dm-verity target: updated APEXes on /data cannot be mounted ([porting.md](porting.md), APEX).
 - The compat cgroup2 root has no controllers and no `cgroup.events`; empty `uid_*/pid_*` groups
   stay.
 - No `statx` (HWUI logs it for font verity checks; harmless) and no fscrypt.

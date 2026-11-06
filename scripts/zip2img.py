@@ -12,7 +12,7 @@ as a package. This script does what the updater's block_image_update would have 
      partition), so its sha256 can be compared with the partition after dd.
 
 Output: boot.img, system.raw.img.gz (system.raw.img with --raw) and SHA256SUMS, which lists the
-padded raw image, boot.img and the gzip file.
+padded raw image, boot.img and, without --raw, the gzip file.
 """
 import gzip, hashlib, os, re, shutil, subprocess, sys, zipfile
 

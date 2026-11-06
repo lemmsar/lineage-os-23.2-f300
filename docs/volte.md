@@ -2,7 +2,7 @@
 
 VoLTE runs on PhhIms, an open-source IMS service that does IMS in an app, without the vendor IMS
 stack. It is part of the build and on by default for SK Telecom (SKT, MCC/MNC 450/05) SIMs, the
-only network it is configured for.
+only network this ROM configures.
 
 ## Status
 
@@ -57,8 +57,8 @@ The f300 commits on `phhims`:
 - sec-agree: periodic refreshes register again on new security associations (TS 33.203 wants
   new SPIs at each re-registration), and `udp_response_flow_policy=PROTECTED_CLIENT` also works
   with UDP control (answers to the P-CSCF's requests on the protected client flow);
-- a de-REGISTER when IMS is switched off; incoming calls that were ringing when the IMS
-  connection dropped are ended in telephony too, so the next call can be answered;
+- a de-REGISTER when IMS is switched off; ringing, waiting and connected calls are ended in
+  telephony when the IMS connection drops, so the next call can be answered;
 - no MMTEL SMS capability when the carrier policy turns SMS over IP off;
 - `sys.phhims.volte_call` for the modem ([below](#device-side));
 - the SKT carrier policy ([below](#sk-telecom)) and the [runtime switches](#runtime-switches).
@@ -68,7 +68,8 @@ The f300 commits on `phhims`:
 `device` branch: the `android.hardware.telephony.ims` feature, PhhIms with its privileged
 permissions (including `SCHEDULE_EXACT_ALARM` for the REGISTER refresh alarm), a framework overlay
 (`config_device_volte_available` true, no video or Wi-Fi calling, `config_use_voip_mode_for_ims`
-true) and `CarrierConfigOverlayF300` with the SKT values. The g2-common RIL wrapper fills in the
+true) and `CarrierConfigOverlayF300` (an entry for every carrier: SUPL port, LPP profile,
+emergency calls over CS; and the SKT values). The g2-common RIL wrapper fills in the
 MCC/MNC of the LTE cell, which `P-Access-Network-Info` needs.
 
 `vss_volte_state` tells the modem whether a VoLTE call is active, as the stock firmware did: the
@@ -168,5 +169,5 @@ reboot.
 - **No SRVCC.** A VoLTE call is not handed over to 3G: it drops when the phone leaves LTE.
 - The media is plain RTP (`RTP/AVP`), as usual for VoLTE; SIP is protected by IPsec.
 - PhhIms refreshes the registration every 50 minutes whatever expiry the network grants.
-- Only SKT is configured. On other networks PhhIms falls back to its generic profile, and whether
-  telephony enables IMS there depends on the carrier's own CarrierConfig.
+- This ROM configures only SKT. On other networks PhhIms falls back to its generic profile, and
+  whether telephony enables IMS there depends on the carrier's own CarrierConfig.

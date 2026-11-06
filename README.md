@@ -4,9 +4,9 @@ Unofficial LineageOS 23.2 (Android 16) for the LG Vu 3 (F300: MSM8974, 2 GB RAM,
 3.4). Tested on an F300S on SK Telecom. Builds are userdebug, signed with test-keys.
 
 `main` pins every project and carries the patches, the build and install scripts and the docs; the
-device, kernel, vendor and IMS sources are branches of this repository. It continues
-[lineage-os-21.0-f300](https://github.com/lemmsar/lineage-os-21.0-f300), which is no longer
-maintained.
+device, kernel, vendor and IMS sources are branches of this repository. It continues the 21.0 port
+([lineage-os-21.0-f300](https://github.com/lemmsar/lineage-os-21.0-f300), private), which is no
+longer maintained.
 
 ## Status
 
@@ -28,7 +28,8 @@ MindTheGapps 16.0.0 arm. SELinux is enforcing.
 
 **Untested:** Bluetooth beyond turning it on (pairing, audio, calls), hotspot clients (the hotspot
 starts), USB tethering, NFC tags and IR transmission (their HALs run), Android Auto; VoLTE hold,
-DTMF and calls over an hour; GPS assistance with KT and LG U+ SIMs; the F300K and F300L.
+DTMF and calls over an hour; GPS assistance with KT and LG U+ SIMs; updates through the Updater
+app; the F300K and F300L.
 
 ## Build
 
@@ -47,22 +48,18 @@ cp config.env.example config.env    # optional: work dir, CPUs, memory, jobs
 
 ## Install
 
-Needs adb, python3 and TWRP 3.7.0 in the recovery partition (`twrp-3.7.0-f300-recovery.img.gz`
-in the `originals` release of lineage-os-18.1-f300; ask for access). The phone must run this ROM,
-or LineageOS 21.0 or 18.1 for the F300.
+Needs adb and, in the recovery partition, TWRP 3.7.0 with this ROM's kernel (`twrp-3.7.0-f300-lineage23-kernel.img.gz`
+in the [`originals` release](https://github.com/lemmsar/lineage-os-23.2-f300/releases/tag/originals)):
+TWRP's own kernel cannot run the Android 16 updater. The phone must run this ROM, or LineageOS
+21.0 or 18.1 for the F300.
 
-```sh
-./f300 flash <images dir> --wipe --gapps <MindTheGapps-16.0.0-arm-….zip>   # first install (factory reset)
-./f300 flash <images dir> --gapps <MindTheGapps-16.0.0-arm-….zip>          # update, keeps data
-```
+- **Install and update** from TWRP like any ROM zip; addon.d keeps GApps across updates.
+- **First install** (from 21.0 or 18.1): factory reset in TWRP, the zip, then MindTheGapps 16.0.0
+  arm.
+- **From a computer**, with either TWRP: `./f300 flash <images dir> [--wipe] [--gapps <zip>]` writes
+  the system and boot images with dd and verifies them; GApps go in again with every update.
 
-- **The zip does not install from TWRP**: TWRP's own kernel cannot run the Android 16 updater.
-  `./f300 flash` writes the system and boot images with dd from TWRP and verifies them;
-  `./f300 images <zip>` makes the images from any zip of this ROM.
-- GApps live on /system: pass `--gapps` on every update.
-- `--wipe` is a factory reset; internal storage stays. Use it when coming from 21.0 or 18.1.
-
-[flashing.md](docs/flashing.md) has the details and the manual steps.
+[flashing.md](docs/flashing.md) has the steps, including writing the TWRP image.
 
 ## Repository layout
 
@@ -110,7 +107,7 @@ rewritten.
 | Doc | Covers |
 |---|---|
 | [build.md](docs/build.md) | Build settings and resources, how the build works, manifest and patches, partial builds |
-| [flashing.md](docs/flashing.md) | Why not the zip, `./f300 flash`, manual steps, GApps, first boot |
+| [flashing.md](docs/flashing.md) | The TWRP image, installing from TWRP or with `./f300 flash`, manual steps, GApps, first boot |
 | [porting.md](docs/porting.md) | Android 16 bring-up: platform changes, device tree, memory tuning |
 | [kernel.md](docs/kernel.md) | eBPF port, own kernel changes, configuration, limits |
 | [volte.md](docs/volte.md) | PhhIms, SK Telecom settings, turning VoLTE off, known issues |

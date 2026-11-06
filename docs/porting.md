@@ -1,8 +1,8 @@
 # Android 16 port
 
 What changed from the 21.0 port and why. The commit messages on the branches and in `patches/`
-carry the details. The 21.0 changes are described in the docs of lineage-os-21.0-f300; the ones
-that still apply are on the same branches here.
+carry the details. The 21.0 changes are described in the docs of lineage-os-21.0-f300 (private);
+the ones that still apply are on the same branches here.
 
 ## Base
 
@@ -28,6 +28,7 @@ that still apply are on the same branches here.
 | lineage-sdk | Devices could not choose the default menu key actions | `def_key_menu_action` / `def_key_menu_long_press_action` resources, used when the settings database is created |
 | packages/apps/SetupWizard | The setup wizard offers the navigation (gestures/buttons) page on a phone with hardware keys and no navigation bar | Skip the page when `config_showNavigationBar` is false |
 | vendor/lineage, packages/overlays/Lineage | Every device got LineageOS's `fonts_customization.xml` (Google Sans Flex) | `TARGET_PROVIDES_FONTS_CUSTOMIZATION` lets a device install its own |
+| vendor/lineage (backuptool) | TWRP 3.7.0 has no /product, so addon.d found no ROM version and skipped every script: GApps were lost on each zip install | A missing /product counts as the symlink: the version comes from /system/product |
 | packages/apps/Aperture | With no fixed frame rate offered, video mode throws "Video frame rate not supported" | Accept the automatic frame rate |
 | system/memory/libmeminfo | The GPU memory BPF map does not exist on kernel 3.4; `BpfMapRO` aborts system_server on every `dumpsys meminfo` and memory report | Check the map first; GPU usage reports as unavailable |
 | system/libhidl | Without an enforced VINTF manifest entry every `getService` sleeps 1 s, which adds up past the RIL clients' startup timeouts | A single lookup without a sleep |
@@ -56,7 +57,7 @@ backports, and the shims are linked into the blobs instead of `LD_SHIM_LIBS`.
 | BPF | `ro.bpf.kver_override=5.4.300` for netd; the kernel reports 4.9.337 to every task and 5.4.300 to the BPF loaders ([kernel.md](kernel.md)) |
 | Linker namespaces | Android 16 always isolates vendor processes: vendor variants of libstdc++, libsqlite, libnetutils and libpower; the camera wrapper and the LG HAL linked against `libshim_camera_parameters` (AOSP CameraParameters) instead of platform libraries; same-process HAL labels for the libraries the Adreno driver loads |
 | Shims | `LD_SHIM_LIBS` is gone: the shims are DT_NEEDED entries of the blobs (patchelf, recorded in the vendor commits and `extract-files.sh`); `libshim_atomic` defines the `android_atomic_*` functions again; the AudioSystem shim for the RIL is `libshim_audiosystem` |
-| HALs | AIDL vibrator, AIDL LiveDisplay (sysfs color calibration), AIDL Wi-Fi (lazy), libbt-vendor through soong config, legacy GNSS HAL and Broadcom NFC HIDL implementation moved into g2-common (LineageOS dropped them), IRadio 1.4 wrapper for the 2013 RIL (from hammerhead), QTI power HAL with tap-to-wake, health HAL charging control through soong config, configstore disabled, audio HAL 6.0 |
+| HALs | AIDL vibrator, AIDL LiveDisplay (sysfs color calibration), AIDL Wi-Fi (lazy), libbt-vendor through soong config, legacy GNSS HAL and Broadcom NFC HIDL implementation moved into g2-common (LineageOS dropped them), IRadio 1.4 wrapper for the 2013 RIL (from hammerhead), QTI power HAL with tap-to-wake, health HAL charging control through soong config ([charging-control.md](charging-control.md)), configstore disabled, audio HAL 6.0 |
 | VINTF | Enforced on Android 16: target FCM level 5, a device framework matrix for ILight, IMemtrack and IOemHook |
 | cgroups | Vendor `cgroups.json`: cpuset and memory (v1, /dev/memcg) optional; the platform layout otherwise |
 | SELinux | Enforcing. Labels and rules for the new services, the ODM policy files, the sphal libraries, properties vendor_init may not set, the TimeKeep app and thermal-engine on vndbinder |
@@ -65,7 +66,8 @@ backports, and the shims are linked into the blobs instead of `LD_SHIM_LIBS`.
 | Audio | ACDB calibration files (`/system/etc/acdbdata`) of the stock F300S20m firmware; media volume in 30 steps (`ro.config.media_vol_steps`: the music stream is attenuated in software, so finer steps are real) |
 | Fonts | System UI font Spoqa Han Sans Neo (full "Original" fonts, SIL OFL 1.1, Light/Regular/Medium/Bold) instead of Google Sans Flex: `/product/fonts` and the device's `fonts_customization.xml` |
 | Telephony | IRadio 1.4 wrapper: PLMN and signal fields of the RIL v10 cell identities (the LTE cell had no MCC/MNC); rild restarts with the wrapper |
-| VoLTE | PhhIms as the MMTEL ImsService (`android.hardware.telephony.ims`, privileged permissions), VoLTE available without video or Wi-Fi calling, the VoIP audio mode for IMS calls, a CarrierConfig overlay with the SK Telecom values, `vss_volte_state` for the modem's VoLTE call state ([volte.md](volte.md)) |
+| GPS | Legacy GNSS HAL in g2-common; the framework GNSS parameters in the overlay's `config_gnssParameters`; the SUPL server from the CarrierConfig overlay (SK Telecom `wpde.nate.com:7275`, every other carrier `supl.google.com:7276`); GPS week rollover correction and the network time injected before each session ([gps.md](gps.md)) |
+| VoLTE | PhhIms as the MMTEL ImsService (`android.hardware.telephony.ims`, privileged permissions), VoLTE available without video or Wi-Fi calling, the VoIP audio mode for IMS calls, a CarrierConfig overlay (an entry for every carrier and the SK Telecom values), `vss_volte_state` for the modem's VoLTE call state ([volte.md](volte.md)) |
 | Boot | prng_seeder gets /dev/hw_random back, BoringSSL self-test rc files imported directly, no /tombstones symlink |
 
 ### Memory

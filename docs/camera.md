@@ -52,7 +52,7 @@ of view. The front camera keeps 30 fps at every size.
 
 - Photo and video with both cameras (Aperture, 24 and 30 fps) and the Quick Settings flashlight
   work.
-- The shutter sound follows the ringer mode on Korean SIMs (overlay, as on 21.0).
+- The shutter sound follows the ringer mode on Korean SIMs (overlay).
 - LEGACY devices expose the camera1 feature set: apps that need camera2 FULL features (manual
   controls, RAW) do not offer them.
 - While a camera is open the HAL owns the flash LED: the torch goes off and the tile is unavailable
@@ -60,7 +60,7 @@ of view. The front camera keeps 30 fps at every size.
 
 ## Hangs and recovery
 
-As on 21.0: the wrapper aborts the provider when a vendor call does not return (20 s for
+The wrapper aborts the provider when a vendor call does not return (20 s for
 `take_picture`, 10 s otherwise), init restarts the provider and the camera daemon, and
 cameraserver reports `DEAD_OBJECT` to the app instead of aborting. Untested on 23.2.
 

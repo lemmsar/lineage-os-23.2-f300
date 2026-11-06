@@ -26,7 +26,7 @@ Settings > Battery > Charging control (automatic schedule, custom schedule or a 
 - Reading `at_charge` returns the charge type; at 100 % the HAL sees charging as already stopped and
   does not write.
 
-## Kernel (`drivers/power/qpnp-charger.c`, unchanged from 21.0)
+## Kernel (`drivers/power/qpnp-charger.c`)
 
 1. While charging is held, the chg-gone interrupt is ignored. With the charge paused the PMIC raises
    it every second, and LG's handler would force the phone onto the battery (CHG_CTRL `0x41`).
