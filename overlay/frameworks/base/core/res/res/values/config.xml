@@ -288,4 +288,15 @@
     <bool name="config_device_vt_available">false</bool>
     <bool name="config_device_wfc_ims_available">false</bool>
     <bool name="config_use_voip_mode_for_ims">true</bool>
+
+    <string-array name="config_gnssParameters" translatable="false">
+        <item>LONGTERM_PSDS_SERVER_1=http://xtrapath1.izatcloud.net/xtra2.bin</item>
+        <item>LONGTERM_PSDS_SERVER_2=http://xtra1.gpsonextra.net/xtra2.bin</item>
+        <item>LONGTERM_PSDS_SERVER_3=http://xtrapath1.izatcloud.net/xtra2.bin</item>
+        <item>SUPL_VER=0x20000</item>
+        <item>SUPL_ES=0</item>
+        <item>LPP_PROFILE=0</item>
+        <item>A_GLONASS_POS_PROTOCOL_SELECT=15</item>
+        <item>USE_EMERGENCY_PDN_FOR_EMERGENCY_SUPL=0</item>
+    </string-array>
 </resources>
