@@ -1,0 +1,66 @@
+From 6d0cfa3189d7c285293580a08b95f54f04c546c4 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 1 Nov 2026 18:47:46 +0900
+Subject: [PATCH] nfc: keep the startup configuration in a std::vector
+
+libc++ in Android 16 no longer provides std::char_traits for unsigned char,
+so std::basic_string<uint8_t> does not compile (StartupConfig.cpp and every
+file that includes StartupConfig.h, e.g. patchram.cpp). The buffer is a
+plain byte array with a length prefix; a std::vector<uint8_t> holds it the
+same way (data(), size(), operator[], appending the payload bytes).
+
+Change-Id: I2dd903885ded8a5dd7cf871aefad17eba1f96569
+---
+ halimpl/bcm2079x/adaptation/StartupConfig.cpp | 6 +++---
+ halimpl/bcm2079x/include/StartupConfig.h      | 3 ++-
+ 2 files changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/halimpl/bcm2079x/adaptation/StartupConfig.cpp b/halimpl/bcm2079x/adaptation/StartupConfig.cpp
+index 333bc3b..dc6cb01 100644
+--- a/halimpl/bcm2079x/adaptation/StartupConfig.cpp
++++ b/halimpl/bcm2079x/adaptation/StartupConfig.cpp
+@@ -38,7 +38,7 @@ const uint8_t StartupConfig::mMaxLength = 255;
+ *******************************************************************************/
+ StartupConfig::StartupConfig() {
+   // set first byte to 0, which is length of payload
+-  mBuffer.append((uint8_string::size_type)1, (uint8_string::value_type)0);
++  mBuffer.push_back((uint8_string::value_type)0);
+ }
+ 
+ /*******************************************************************************
+@@ -53,7 +53,7 @@ StartupConfig::StartupConfig() {
+ void StartupConfig::initialize() {
+   mBuffer.clear();
+   // set first byte to 0, which is length of payload
+-  mBuffer.append((uint8_string::size_type)1, (uint8_string::value_type)0);
++  mBuffer.push_back((uint8_string::value_type)0);
+ }
+ 
+ /*******************************************************************************
+@@ -90,7 +90,7 @@ bool StartupConfig::append(const uint8_t* newContent, uint8_t newContentLen) {
+   ALOGD("%s: try append %zu bytes", fn,
+         (uint8_string::size_type)(newContentLen));
+   // append new payload into private buffer
+-  mBuffer.append(newContent + 1, (uint8_string::size_type)(newContentLen - 1));
++  mBuffer.insert(mBuffer.end(), newContent + 1, newContent + newContentLen);
+   // increase size counter of payload in private buffer
+   mBuffer[0] = mBuffer[0] + newContentLen - 1;
+   ALOGD("%s: new size %u bytes", fn, mBuffer[0]);
+diff --git a/halimpl/bcm2079x/include/StartupConfig.h b/halimpl/bcm2079x/include/StartupConfig.h
+index 1dbb5c3..b8082cc 100644
+--- a/halimpl/bcm2079x/include/StartupConfig.h
++++ b/halimpl/bcm2079x/include/StartupConfig.h
+@@ -23,11 +23,12 @@
+ 
+ #pragma once
+ #include <string>
++#include <vector>
+ #include "bt_types.h"
+ 
+ class StartupConfig {
+  public:
+-  typedef std::basic_string<uint8_t> uint8_string;
++  typedef std::vector<uint8_t> uint8_string;
+   StartupConfig();
+ 
+   /*******************************************************************************

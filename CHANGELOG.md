@@ -1,0 +1,104 @@
+# Changelog
+
+## LineageOS 23.2 (Android 16)
+
+Changes from the 21.0 port ([lineage-os-21.0-f300](https://github.com/lemmsar/lineage-os-21.0-f300)).
+Details: [docs/](docs/) and the commit messages.
+
+### Kernel
+- eBPF and its ARM JIT, cgroup-bpf, bpffs, the BPF socket, netfilter and tc hooks, from the
+  hammerhead 23.2 kernel.
+- Kernel version spoof: `4.9.337` for every task, `5.4.300` for the BPF loaders.
+- Descriptor table rework, `close_range`, `epoll_pwait2`, `renameat2`, `MADV_WIPEONFORK`, f_fs AIO
+  and poll for adbd.
+- Fix: `skb_set_peeked` use-after-free that panicked the phone at Wi-Fi connects.
+- Fixes in the backports: `close_range` stops at the end of the descriptor table (it never
+  returned for `~0U`), the descriptor table copy stays word aligned, seccomp frees the program of a
+  filter that fails to attach, rename releases its name snapshot, `epoll_pwait2` waits without
+  limit for a NULL timeout, and the f_fs AIO error paths release their locks and no longer race
+  with cancellation.
+- Umount propagation also takes stacked copies of a mount: after a storage reset (boot completion
+  after an early unlock) zygote kept a dead FUSE mount and every app lost the shared storage.
+- BPF JIT constant blinding for unprivileged programs (`bpf_jit_harden` starts at 1;
+  `HAVE_EBPF_JIT` is now defined, so the sysctl exists).
+- cgroup-bpf and compat cgroup2 fixes from the HTC One M8 and A11 22.2 kernels.
+
+### Android 16 bring-up
+- Non-A/B OTA packaging; TWRP stays the recovery (no applypatch, so nothing writes the LineageOS
+  recovery).
+- Uncompressed APEXes (no dm-verity on kernel 3.4).
+- /metadata on a tmpfs for the aconfig flag storage.
+- Vendor linker namespace: vendor variants of libstdc++, libsqlite, libnetutils and libpower;
+  shims as DT_NEEDED entries of the blobs.
+- AIDL vibrator, LiveDisplay and Wi-Fi (lazy) HALs; libbt-vendor, QTI power and health HAL
+  through soong config; audio HAL 6.0; configstore disabled.
+- VINTF manifest enforced, with a device framework matrix for the HIDL HALs the platform dropped.
+- Platform cgroup layout; cpuset and memory as optional v1 controllers.
+- `ro.bpf.kver_override` for netd and the BPF loaders.
+- Debuggable userdebug with adb from the first boot (keys still required).
+- Native code and the dexpreopted framework built for the Krait CPU (`TARGET_CPU_VARIANT := krait`,
+  as hammerhead); 21.0 built for a generic ARMv7-A.
+- SELinux enforcing: labels and rules for the new services.
+- No Vulkan driver, and the stub Vulkan HAL now says so (Vulkan 1.0, `vkCreateInstance` fails):
+  apps such as KakaoNavi use OpenGL ES instead of aborting.
+- Charging control through the lineage_health soong config.
+
+### Platform
+- legacy_support_patches (Ultra-Legacy-Hippeastrum).
+- libmeminfo: no abort without the GPU memory map.
+- libhidl: no sleep before lookups of undeclared HALs.
+- lmkd: ignore `LMK_START_MONITORING` with the in-kernel LMK.
+- Telephony: publish the data subscription on single-SIM legacy HALs.
+- Audio service: optionally off vndbinder, so the Bluetooth audio provider is found.
+- boringssl-compat: only `EVP_Seal*`/`EVP_Open*`.
+- Build fixes: Broadcom NFC, health HAL, qcwcn namespaces, sepolicy tests.
+
+### Camera
+- HALv1 `CameraClient` restored in cameraserver; `supportsCameraApi` restored.
+- camera2 apps use the LEGACY shim; camera1 apps record through YUV frames (no mediaserver crash).
+- Fixed video frame rates (15, 24, 30 fps) offered to camera2 apps; Aperture accepts the automatic
+  frame rate.
+
+### Telephony and VoLTE
+- IRadio 1.4 wrapper for the RIL; PLMN and signal fields of the RIL v10 cell identities.
+- PhhIms as the MMTEL ImsService, on by default; the SIM's VoLTE switch starts and stops it.
+- SK Telecom: IPsec registration at the IPsec P-CSCF, re-registration on new security
+  associations, answers on the protected client flow, one hour registrations, ISIM identities,
+  TTA-VoLTE User-Agent, SMS over CS.
+- AMR and AMR-WB in both RFC 4867 payload formats.
+- de-REGISTER when VoLTE is turned off; ringing, waiting and active calls ended in telephony when
+  IMS drops.
+- `vss_volte_state` reports the VoLTE call state to the modem.
+- Emergency calls over CS on every carrier.
+
+### GPS
+- Legacy GNSS HAL carried in g2-common.
+- SUPL 2.0 with MS-based and MS-assisted modes, without TLS as the modem does it:
+  `supl.google.com:7276` for every carrier, the server of the stock firmware for SK Telecom SIMs.
+  The server comes from the carrier config; the framework GNSS parameters come from the device
+  overlay (no more gps.conf bind mount over gps_debug.conf, which overrode the carrier config).
+- GPS week rollover: since 2026-11-01 the modem dates fixes and NMEA sentences 1024 weeks back;
+  position timestamps and NMEA dates are corrected against the system clock, and the network
+  time is injected before each session starts (the engine could otherwise start with its GPS time
+  1024 weeks off and find no fix).
+
+### Audio
+- ACDB calibration of the stock F300S20m firmware.
+- Media volume in 30 steps; the headphone safety limit scaled to match.
+
+### Input
+- Menu key: press opens the recent apps, long press the menu.
+- The key above the volume rocker is the assist key, with settable press and long-press actions.
+- Setup wizard: no navigation bar page on devices without a navigation bar.
+
+### UI
+- Spoqa Han Sans Neo as the system UI font.
+- Volume panel on the left.
+
+### Thermal
+- The stock F300S throttling steps, CPU only, in the device tree.
+
+### Memory
+- Legacy lowmemorykiller tuning, VM cache pressure and scheduler granularity, graphics memory,
+  one user, 16-bit task snapshots (from the hammerhead 23.2 tree).
+- kswapd woken earlier through `extra_free_kbytes`.

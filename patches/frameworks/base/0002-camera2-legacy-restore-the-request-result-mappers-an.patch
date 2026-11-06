@@ -1,0 +1,3361 @@
+From de7bd2821140b1d66349bd61c7a1c614c17ab272 Mon Sep 17 00:00:00 2001
+From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
+Date: Sun, 27 Sep 2026 11:19:16 -0700
+Subject: [PATCH] camera2 legacy: restore the request/result mappers and fix
+ the errno constants
+
+(cherry picked from commit a2ea02b71d25f4b1549d5f8dac2082047d8997aa)
+---
+ .../camera2/legacy/LegacyExceptionUtils.java  |    4 +-
+ .../legacy/LegacyFaceDetectMapper.java        |  264 ++++
+ .../legacy/LegacyFocusStateMapper.java        |  320 +++++
+ .../camera2/legacy/LegacyMetadataMapper.java  |  283 ++++-
+ .../camera2/legacy/LegacyRequest.java         |   68 ++
+ .../camera2/legacy/LegacyRequestMapper.java   |  688 +++++++++++
+ .../camera2/legacy/LegacyResultMapper.java    |  528 ++++++++
+ .../camera2/legacy/ParameterUtils.java        | 1073 ++++++++++++++++-
+ 8 files changed, 3204 insertions(+), 24 deletions(-)
+ create mode 100644 core/java/android/hardware/camera2/legacy/LegacyFaceDetectMapper.java
+ create mode 100644 core/java/android/hardware/camera2/legacy/LegacyFocusStateMapper.java
+ create mode 100644 core/java/android/hardware/camera2/legacy/LegacyRequest.java
+ create mode 100644 core/java/android/hardware/camera2/legacy/LegacyRequestMapper.java
+ create mode 100644 core/java/android/hardware/camera2/legacy/LegacyResultMapper.java
+
+diff --git a/core/java/android/hardware/camera2/legacy/LegacyExceptionUtils.java b/core/java/android/hardware/camera2/legacy/LegacyExceptionUtils.java
+index bd35d704e..3e3df9c7b 100644
+--- a/core/java/android/hardware/camera2/legacy/LegacyExceptionUtils.java
++++ b/core/java/android/hardware/camera2/legacy/LegacyExceptionUtils.java
+@@ -32,8 +32,8 @@ public class LegacyExceptionUtils {
+     public static final int PERMISSION_DENIED = -EPERM;
+     public static final int ALREADY_EXISTS = -EEXIST;
+     public static final int BAD_VALUE = -EINVAL;
+-    public static final int DEAD_OBJECT = -ENOSYS;
+-    public static final int INVALID_OPERATION = -EPIPE;
++    public static final int DEAD_OBJECT = -EPIPE;
++    public static final int INVALID_OPERATION = -ENOSYS;
+     public static final int TIMED_OUT = -ETIMEDOUT;
+ 
+     /**
+diff --git a/core/java/android/hardware/camera2/legacy/LegacyFaceDetectMapper.java b/core/java/android/hardware/camera2/legacy/LegacyFaceDetectMapper.java
+new file mode 100644
+index 000000000..8dea043e6
+--- /dev/null
++++ b/core/java/android/hardware/camera2/legacy/LegacyFaceDetectMapper.java
+@@ -0,0 +1,264 @@
++/*
++ * Copyright (C) 2014 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.hardware.camera2.legacy;
++
++import android.graphics.Rect;
++import android.hardware.Camera;
++import android.hardware.camera2.impl.CameraMetadataNative;
++import android.hardware.camera2.legacy.ParameterUtils.ZoomData;
++import android.hardware.camera2.CameraCharacteristics;
++import android.hardware.camera2.CaptureRequest;
++import android.hardware.camera2.CaptureResult;
++import android.hardware.camera2.params.Face;
++import android.hardware.camera2.utils.ListUtils;
++import android.hardware.camera2.utils.ParamsUtils;
++import android.util.Log;
++import android.util.Size;
++
++import com.android.internal.util.ArrayUtils;
++
++import java.util.ArrayList;
++import java.util.List;
++
++import static android.hardware.camera2.CaptureRequest.*;
++import static com.android.internal.util.Preconditions.*;
++
++/**
++ * Map legacy face detect callbacks into face detection results.
++ */
++@SuppressWarnings("deprecation")
++public class LegacyFaceDetectMapper {
++    private static String TAG = "LegacyFaceDetectMapper";
++    private static final boolean DEBUG = false;
++
++    private final Camera mCamera;
++    /** Is the camera capable of face detection? */
++    private final boolean mFaceDetectSupported;
++    /** Is the camera is running face detection? */
++    private boolean mFaceDetectEnabled = false;
++    /** Did the last request say to use SCENE_MODE = FACE_PRIORITY? */
++    private boolean mFaceDetectScenePriority = false;
++    /** Did the last request enable the face detect mode to ON? */
++    private boolean mFaceDetectReporting = false;
++
++    /** Synchronize access to all fields */
++    private final Object mLock = new Object();
++    private Camera.Face[] mFaces;
++    private Camera.Face[] mFacesPrev;
++    /**
++     * Instantiate a new face detect mapper.
++     *
++     * @param camera a non-{@code null} camera1 device
++     * @param characteristics a  non-{@code null} camera characteristics for that camera1
++     *
++     * @throws NullPointerException if any of the args were {@code null}
++     */
++    public LegacyFaceDetectMapper(Camera camera, CameraCharacteristics characteristics) {
++        mCamera = checkNotNull(camera, "camera must not be null");
++        checkNotNull(characteristics, "characteristics must not be null");
++
++        mFaceDetectSupported = ArrayUtils.contains(
++                characteristics.get(
++                        CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES),
++                STATISTICS_FACE_DETECT_MODE_SIMPLE);
++
++        if (!mFaceDetectSupported) {
++            return;
++        }
++
++       mCamera.setFaceDetectionListener(new Camera.FaceDetectionListener() {
++
++        @Override
++        public void onFaceDetection(Camera.Face[] faces, Camera camera) {
++            int lengthFaces = faces == null ? 0 : faces.length;
++            synchronized (mLock) {
++                if (mFaceDetectEnabled) {
++                    mFaces = faces;
++                } else if (lengthFaces > 0) {
++                    // stopFaceDetectMode could race against the requests, print a debug log
++                    Log.d(TAG,
++                            "onFaceDetection - Ignored some incoming faces since" +
++                            "face detection was disabled");
++                }
++            }
++
++            if (DEBUG) {
++                Log.v(TAG, "onFaceDetection - read " + lengthFaces + " faces");
++            }
++        }
++       });
++    }
++
++    /**
++     * Process the face detect mode from the capture request into an api1 face detect toggle.
++     *
++     * <p>This method should be called after the parameters are {@link LegacyRequestMapper mapped}
++     * with the request.</p>
++     *
++     * <p>Callbacks are processed in the background, and the next call to {@link #mapResultTriggers}
++     * will have the latest faces detected as reflected by the camera1 callbacks.</p>
++     *
++     * <p>None of the arguments will be mutated.</p>
++     *
++     * @param captureRequest a non-{@code null} request
++     * @param parameters a non-{@code null} parameters corresponding to this request (read-only)
++     */
++    public void processFaceDetectMode(CaptureRequest captureRequest,
++            Camera.Parameters parameters) {
++        checkNotNull(captureRequest, "captureRequest must not be null");
++
++        /*
++         * statistics.faceDetectMode
++         */
++        int fdMode = ParamsUtils.getOrDefault(captureRequest, STATISTICS_FACE_DETECT_MODE,
++                STATISTICS_FACE_DETECT_MODE_OFF);
++
++        if (fdMode != STATISTICS_FACE_DETECT_MODE_OFF && !mFaceDetectSupported) {
++            Log.w(TAG,
++                    "processFaceDetectMode - Ignoring statistics.faceDetectMode; " +
++                    "face detection is not available");
++            return;
++        }
++
++        /*
++         * control.sceneMode
++         */
++        int sceneMode = ParamsUtils.getOrDefault(captureRequest, CONTROL_SCENE_MODE,
++                CONTROL_SCENE_MODE_DISABLED);
++        if (sceneMode == CONTROL_SCENE_MODE_FACE_PRIORITY && !mFaceDetectSupported) {
++            Log.w(TAG, "processFaceDetectMode - ignoring control.sceneMode == FACE_PRIORITY; " +
++                    "face detection is not available");
++            return;
++        }
++
++        // Print some warnings out in case the values were wrong
++        switch (fdMode) {
++            case STATISTICS_FACE_DETECT_MODE_OFF:
++            case STATISTICS_FACE_DETECT_MODE_SIMPLE:
++                break;
++            case STATISTICS_FACE_DETECT_MODE_FULL:
++                Log.w(TAG,
++                        "processFaceDetectMode - statistics.faceDetectMode == FULL unsupported, " +
++                        "downgrading to SIMPLE");
++                break;
++            default:
++                Log.w(TAG, "processFaceDetectMode - ignoring unknown statistics.faceDetectMode = "
++                        + fdMode);
++                return;
++        }
++
++        boolean enableFaceDetect = (fdMode != STATISTICS_FACE_DETECT_MODE_OFF)
++                || (sceneMode == CONTROL_SCENE_MODE_FACE_PRIORITY);
++        synchronized (mLock) {
++            // Enable/disable face detection if it's changed since last time
++            if (enableFaceDetect != mFaceDetectEnabled) {
++                if (enableFaceDetect) {
++                    mCamera.startFaceDetection();
++
++                    if (DEBUG) {
++                        Log.v(TAG, "processFaceDetectMode - start face detection");
++                    }
++                } else {
++                    mCamera.stopFaceDetection();
++
++                    if (DEBUG) {
++                        Log.v(TAG, "processFaceDetectMode - stop face detection");
++                    }
++
++                    mFaces = null;
++                }
++
++                mFaceDetectEnabled = enableFaceDetect;
++                mFaceDetectScenePriority = sceneMode == CONTROL_SCENE_MODE_FACE_PRIORITY;
++                mFaceDetectReporting = fdMode != STATISTICS_FACE_DETECT_MODE_OFF;
++            }
++        }
++    }
++
++    /**
++     * Update the {@code result} camera metadata map with the new value for the
++     * {@code statistics.faces} and {@code statistics.faceDetectMode}.
++     *
++     * <p>Face detect callbacks are processed in the background, and each call to
++     * {@link #mapResultFaces} will have the latest faces as reflected by the camera1 callbacks.</p>
++     *
++     * <p>If the scene mode was set to {@code FACE_PRIORITY} but face detection is disabled,
++     * the camera will still run face detection in the background, but no faces will be reported
++     * in the capture result.</p>
++     *
++     * @param result a non-{@code null} result
++     * @param legacyRequest a non-{@code null} request (read-only)
++     */
++    public void mapResultFaces(CameraMetadataNative result, LegacyRequest legacyRequest) {
++        checkNotNull(result, "result must not be null");
++        checkNotNull(legacyRequest, "legacyRequest must not be null");
++
++        Camera.Face[] faces, previousFaces;
++        int fdMode;
++        boolean fdScenePriority;
++        synchronized (mLock) {
++            fdMode = mFaceDetectReporting ?
++                            STATISTICS_FACE_DETECT_MODE_SIMPLE : STATISTICS_FACE_DETECT_MODE_OFF;
++
++            if (mFaceDetectReporting) {
++                faces = mFaces;
++            } else {
++                faces = null;
++            }
++
++            fdScenePriority = mFaceDetectScenePriority;
++
++            previousFaces = mFacesPrev;
++            mFacesPrev = faces;
++        }
++
++        CameraCharacteristics characteristics = legacyRequest.characteristics;
++        CaptureRequest request = legacyRequest.captureRequest;
++        Size previewSize = legacyRequest.previewSize;
++        Camera.Parameters params = legacyRequest.parameters;
++
++        Rect activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
++        ZoomData zoomData = ParameterUtils.convertToLegacyZoom(activeArray,
++                request.get(CaptureRequest.SCALER_CROP_REGION),
++                request.get(CaptureRequest.CONTROL_ZOOM_RATIO),
++                previewSize, params);
++
++        List<Face> convertedFaces = new ArrayList<>();
++        if (faces != null) {
++            for (Camera.Face face : faces) {
++                if (face != null) {
++                    convertedFaces.add(
++                            ParameterUtils.convertFaceFromLegacy(face, activeArray, zoomData));
++                } else {
++                    Log.w(TAG, "mapResultFaces - read NULL face from camera1 device");
++                }
++            }
++        }
++
++        if (DEBUG && previousFaces != faces) { // Log only in verbose and IF the faces changed
++            Log.v(TAG, "mapResultFaces - changed to " + ListUtils.listToString(convertedFaces));
++        }
++
++        result.set(CaptureResult.STATISTICS_FACES, convertedFaces.toArray(new Face[0]));
++        result.set(CaptureResult.STATISTICS_FACE_DETECT_MODE, fdMode);
++
++        // Override scene mode with FACE_PRIORITY if the request was using FACE_PRIORITY
++        if (fdScenePriority) {
++            result.set(CaptureResult.CONTROL_SCENE_MODE, CONTROL_SCENE_MODE_FACE_PRIORITY);
++        }
++    }
++}
+diff --git a/core/java/android/hardware/camera2/legacy/LegacyFocusStateMapper.java b/core/java/android/hardware/camera2/legacy/LegacyFocusStateMapper.java
+new file mode 100644
+index 000000000..5a907ae53
+--- /dev/null
++++ b/core/java/android/hardware/camera2/legacy/LegacyFocusStateMapper.java
+@@ -0,0 +1,320 @@
++/*
++ * Copyright (C) 2014 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.hardware.camera2.legacy;
++
++import android.hardware.Camera;
++import android.hardware.camera2.impl.CameraMetadataNative;
++import android.hardware.camera2.CaptureRequest;
++import android.hardware.camera2.CaptureResult;
++import android.hardware.camera2.utils.ParamsUtils;
++import android.util.Log;
++
++import java.util.Objects;
++
++import static android.hardware.camera2.CaptureRequest.*;
++import static com.android.internal.util.Preconditions.*;
++
++/**
++ * Map capture request data into legacy focus state transitions.
++ *
++ * <p>This object will asynchronously process auto-focus changes, so no interaction
++ * with it is necessary beyond reading the current state and updating with the latest trigger.</p>
++ */
++@SuppressWarnings("deprecation")
++public class LegacyFocusStateMapper {
++    private static String TAG = "LegacyFocusStateMapper";
++    private static final boolean DEBUG = false;
++
++    private final Camera mCamera;
++
++    private int mAfStatePrevious = CONTROL_AF_STATE_INACTIVE;
++    private String mAfModePrevious = null;
++
++    /** Guard mAfRun and mAfState */
++    private final Object mLock = new Object();
++    /** Guard access with mLock */
++    private int mAfRun = 0;
++    /** Guard access with mLock */
++    private int mAfState = CONTROL_AF_STATE_INACTIVE;
++
++    /**
++     * Instantiate a new focus state mapper.
++     *
++     * @param camera a non-{@code null} camera1 device
++     *
++     * @throws NullPointerException if any of the args were {@code null}
++     */
++    public LegacyFocusStateMapper(Camera camera) {
++        mCamera = checkNotNull(camera, "camera must not be null");
++    }
++
++    /**
++     * Process the AF triggers from the request as a camera1 autofocus routine.
++     *
++     * <p>This method should be called after the parameters are {@link LegacyRequestMapper mapped}
++     * with the request.</p>
++     *
++     * <p>Callbacks are processed in the background, and the next call to {@link #mapResultTriggers}
++     * will have the latest AF state as reflected by the camera1 callbacks.</p>
++     *
++     * <p>None of the arguments will be mutated.</p>
++     *
++     * @param captureRequest a non-{@code null} request
++     * @param parameters a non-{@code null} parameters corresponding to this request (read-only)
++     */
++    public void processRequestTriggers(CaptureRequest captureRequest,
++            Camera.Parameters parameters) {
++        checkNotNull(captureRequest, "captureRequest must not be null");
++
++        /*
++         * control.afTrigger
++         */
++        int afTrigger = ParamsUtils.getOrDefault(captureRequest, CONTROL_AF_TRIGGER,
++                CONTROL_AF_TRIGGER_IDLE);
++
++        final String afMode = parameters.getFocusMode();
++
++        if (!Objects.equals(mAfModePrevious, afMode)) {
++            if (DEBUG) {
++                Log.v(TAG, "processRequestTriggers - AF mode switched from " + mAfModePrevious +
++                        " to " + afMode);
++            }
++
++            // Switching modes always goes back to INACTIVE; ignore callbacks from previous modes
++
++            synchronized (mLock) {
++                ++mAfRun;
++                mAfState = CONTROL_AF_STATE_INACTIVE;
++            }
++            mCamera.cancelAutoFocus();
++        }
++
++        mAfModePrevious = afMode;
++
++        // Passive AF Scanning
++        {
++            final int currentAfRun;
++
++            synchronized (mLock) {
++                currentAfRun = mAfRun;
++            }
++
++            Camera.AutoFocusMoveCallback afMoveCallback = new Camera.AutoFocusMoveCallback() {
++                @Override
++                public void onAutoFocusMoving(boolean start, Camera camera) {
++                    synchronized (mLock) {
++                        int latestAfRun = mAfRun;
++
++                        if (DEBUG) {
++                            Log.v(TAG,
++                                    "onAutoFocusMoving - start " + start + " latest AF run " +
++                                            latestAfRun + ", last AF run " + currentAfRun
++                            );
++                        }
++
++                        if (currentAfRun != latestAfRun) {
++                            Log.d(TAG,
++                                    "onAutoFocusMoving - ignoring move callbacks from old af run"
++                                            + currentAfRun
++                            );
++                            return;
++                        }
++
++                        int newAfState = start ?
++                                CONTROL_AF_STATE_PASSIVE_SCAN :
++                                CONTROL_AF_STATE_PASSIVE_FOCUSED;
++                        // We never send CONTROL_AF_STATE_PASSIVE_UNFOCUSED
++
++                        switch (afMode) {
++                            case Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE:
++                            case Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO:
++                                break;
++                            // This callback should never be sent in any other AF mode
++                            default:
++                                Log.w(TAG, "onAutoFocus - got unexpected onAutoFocus in mode "
++                                        + afMode);
++
++                        }
++
++                        mAfState = newAfState;
++                    }
++                }
++            };
++
++            // Only set move callback if we can call autofocus.
++            switch (afMode) {
++                case Camera.Parameters.FOCUS_MODE_AUTO:
++                case Camera.Parameters.FOCUS_MODE_MACRO:
++                case Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE:
++                case Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO:
++                    mCamera.setAutoFocusMoveCallback(afMoveCallback);
++            }
++        }
++
++
++        // AF Locking
++        switch (afTrigger) {
++            case CONTROL_AF_TRIGGER_START:
++
++                int afStateAfterStart;
++                switch (afMode) {
++                    case Camera.Parameters.FOCUS_MODE_AUTO:
++                    case Camera.Parameters.FOCUS_MODE_MACRO:
++                        afStateAfterStart = CONTROL_AF_STATE_ACTIVE_SCAN;
++                        break;
++                    case Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE:
++                    case Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO:
++                        afStateAfterStart = CONTROL_AF_STATE_PASSIVE_SCAN;
++                        break;
++                    default:
++                        // EDOF, INFINITY
++                        afStateAfterStart = CONTROL_AF_STATE_INACTIVE;
++                }
++
++                final int currentAfRun;
++                synchronized (mLock) {
++                    currentAfRun = ++mAfRun;
++                    mAfState = afStateAfterStart;
++                }
++
++                if (DEBUG) {
++                    Log.v(TAG, "processRequestTriggers - got AF_TRIGGER_START, " +
++                            "new AF run is " + currentAfRun);
++                }
++
++                // Avoid calling autofocus unless we are in a state that supports calling this.
++                if (afStateAfterStart == CONTROL_AF_STATE_INACTIVE) {
++                    break;
++                }
++
++                mCamera.autoFocus(new Camera.AutoFocusCallback() {
++                    @Override
++                    public void onAutoFocus(boolean success, Camera camera) {
++                        synchronized (mLock) {
++                            int latestAfRun = mAfRun;
++
++                            if (DEBUG) {
++                                Log.v(TAG, "onAutoFocus - success " + success + " latest AF run " +
++                                        latestAfRun + ", last AF run " + currentAfRun);
++                            }
++
++                            // Ignore old auto-focus results, since another trigger was requested
++                            if (latestAfRun != currentAfRun) {
++                                Log.d(TAG, String.format("onAutoFocus - ignoring AF callback " +
++                                        "(old run %d, new run %d)", currentAfRun, latestAfRun));
++
++                                return;
++                            }
++
++                            int newAfState = success ?
++                                    CONTROL_AF_STATE_FOCUSED_LOCKED :
++                                    CONTROL_AF_STATE_NOT_FOCUSED_LOCKED;
++
++                            switch (afMode) {
++                                case Camera.Parameters.FOCUS_MODE_AUTO:
++                                case Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE:
++                                case Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO:
++                                case Camera.Parameters.FOCUS_MODE_MACRO:
++                                    break;
++                                // This callback should never be sent in any other AF mode
++                                default:
++                                    Log.w(TAG, "onAutoFocus - got unexpected onAutoFocus in mode "
++                                            + afMode);
++
++                            }
++
++                            mAfState = newAfState;
++                        }
++                    }
++                });
++
++                break;
++            case CONTROL_AF_TRIGGER_CANCEL:
++                synchronized (mLock) {
++                    int updatedAfRun;
++
++                    synchronized (mLock) {
++                        updatedAfRun = ++mAfRun;
++                        mAfState = CONTROL_AF_STATE_INACTIVE;
++                    }
++
++                    mCamera.cancelAutoFocus();
++
++                    if (DEBUG) {
++                        Log.v(TAG, "processRequestTriggers - got AF_TRIGGER_CANCEL, " +
++                                "new AF run is " + updatedAfRun);
++                    }
++                }
++
++                break;
++            case CONTROL_AF_TRIGGER_IDLE:
++                // No action necessary. The callbacks will handle transitions.
++                break;
++            default:
++                Log.w(TAG, "processRequestTriggers - ignoring unknown control.afTrigger = "
++                        + afTrigger);
++        }
++    }
++
++    /**
++     * Update the {@code result} camera metadata map with the new value for the
++     * {@code control.afState}.
++     *
++     * <p>AF callbacks are processed in the background, and each call to {@link #mapResultTriggers}
++     * will have the latest AF state as reflected by the camera1 callbacks.</p>
++     *
++     * @param result a non-{@code null} result
++     */
++    public void mapResultTriggers(CameraMetadataNative result) {
++        checkNotNull(result, "result must not be null");
++
++        int newAfState;
++        synchronized (mLock) {
++            newAfState = mAfState;
++        }
++
++        if (DEBUG && newAfState != mAfStatePrevious) {
++            Log.v(TAG, String.format("mapResultTriggers - afState changed from %s to %s",
++                    afStateToString(mAfStatePrevious), afStateToString(newAfState)));
++        }
++
++        result.set(CaptureResult.CONTROL_AF_STATE, newAfState);
++
++        mAfStatePrevious = newAfState;
++    }
++
++    private static String afStateToString(int afState) {
++        switch (afState) {
++            case CONTROL_AF_STATE_ACTIVE_SCAN:
++                return "ACTIVE_SCAN";
++            case CONTROL_AF_STATE_FOCUSED_LOCKED:
++                return "FOCUSED_LOCKED";
++            case CONTROL_AF_STATE_INACTIVE:
++                return "INACTIVE";
++            case CONTROL_AF_STATE_NOT_FOCUSED_LOCKED:
++                return "NOT_FOCUSED_LOCKED";
++            case CONTROL_AF_STATE_PASSIVE_FOCUSED:
++                return "PASSIVE_FOCUSED";
++            case CONTROL_AF_STATE_PASSIVE_SCAN:
++                return "PASSIVE_SCAN";
++            case CONTROL_AF_STATE_PASSIVE_UNFOCUSED:
++                return "PASSIVE_UNFOCUSED";
++            default :
++                return "UNKNOWN(" + afState + ")";
++        }
++    }
++}
+diff --git a/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java b/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java
+index a2213c216..c8d4b3ca2 100644
+--- a/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java
++++ b/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java
+@@ -21,10 +21,12 @@ import android.graphics.PixelFormat;
+ import android.graphics.Rect;
+ import android.hardware.Camera;
+ import android.hardware.camera2.CameraCharacteristics;
++import android.hardware.camera2.CameraDevice;
+ import android.hardware.camera2.CameraMetadata;
+ import android.hardware.camera2.CaptureRequest;
+ import android.hardware.camera2.CaptureResult;
+ import android.hardware.camera2.impl.CameraMetadataNative;
++import android.hardware.camera2.params.MeteringRectangle;
+ import android.hardware.camera2.params.StreamConfiguration;
+ import android.hardware.camera2.params.StreamConfigurationDuration;
+ import android.hardware.camera2.utils.ArrayUtils;
+@@ -490,7 +492,6 @@ public class LegacyMetadataMapper {
+         }
+     }
+ 
+-
+     @SuppressWarnings({"unchecked"})
+     private static void mapControlAf(CameraMetadataNative m, Camera.Parameters p) {
+         /*
+@@ -1219,6 +1220,235 @@ public class LegacyMetadataMapper {
+         return baseDuration + area * stallPerArea;
+     }
+ 
++
++    /**
++     * Set the legacy parameters using the {@link LegacyRequest legacy request}.
++     *
++     * <p>The legacy request's parameters are changed as a side effect of calling this
++     * method.</p>
++     *
++     * @param request a non-{@code null} legacy request
++     */
++    public static void convertRequestMetadata(LegacyRequest request) {
++        LegacyRequestMapper.convertRequestMetadata(request);
++    }
++
++    private static final int[] sAllowedTemplates = {
++            CameraDevice.TEMPLATE_PREVIEW,
++            CameraDevice.TEMPLATE_STILL_CAPTURE,
++            CameraDevice.TEMPLATE_RECORD,
++            // Disallowed templates in legacy mode:
++            // CameraDevice.TEMPLATE_VIDEO_SNAPSHOT,
++            // CameraDevice.TEMPLATE_ZERO_SHUTTER_LAG,
++            // CameraDevice.TEMPLATE_MANUAL
++    };
++
++    /**
++     * Create a request template
++     *
++     * @param c a non-{@code null} camera characteristics for this camera
++     * @param templateId a non-negative template ID
++     *
++     * @return a non-{@code null} request template
++     *
++     * @throws IllegalArgumentException if {@code templateId} was invalid
++     *
++     * @see android.hardware.camera2.CameraDevice#TEMPLATE_MANUAL
++     */
++    public static CameraMetadataNative createRequestTemplate(
++            CameraCharacteristics c, int templateId) {
++        if (!ArrayUtils.contains(sAllowedTemplates, templateId)) {
++            throw new IllegalArgumentException("templateId out of range");
++        }
++
++        CameraMetadataNative m = new CameraMetadataNative();
++
++        /*
++         * NOTE: If adding new code here and it needs to query the static info,
++         * query the camera characteristics, so we can reuse this for api2 code later
++         * to create our own templates in the framework
++         */
++
++        /*
++         * control.*
++         */
++
++        // control.awbMode
++        m.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO);
++        // AWB is always unconditionally available in API1 devices
++
++        // control.aeAntibandingMode
++        m.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, CONTROL_AE_ANTIBANDING_MODE_AUTO);
++
++        // control.aeExposureCompensation
++        m.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, 0);
++
++        // control.aeLock
++        m.set(CaptureRequest.CONTROL_AE_LOCK, false);
++
++        // control.aePrecaptureTrigger
++        m.set(CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER, CONTROL_AE_PRECAPTURE_TRIGGER_IDLE);
++
++        // control.afTrigger
++        m.set(CaptureRequest.CONTROL_AF_TRIGGER, CONTROL_AF_TRIGGER_IDLE);
++
++        // control.awbMode
++        m.set(CaptureRequest.CONTROL_AWB_MODE, CONTROL_AWB_MODE_AUTO);
++
++        // control.awbLock
++        m.set(CaptureRequest.CONTROL_AWB_LOCK, false);
++
++        // control.aeRegions, control.awbRegions, control.afRegions
++        {
++            Rect activeArray = c.get(SENSOR_INFO_ACTIVE_ARRAY_SIZE);
++            MeteringRectangle[] activeRegions =  new MeteringRectangle[] {
++                    new MeteringRectangle(/*x*/0, /*y*/0, /*width*/activeArray.width() - 1,
++                    /*height*/activeArray.height() - 1,/*weight*/0)};
++            m.set(CaptureRequest.CONTROL_AE_REGIONS, activeRegions);
++            m.set(CaptureRequest.CONTROL_AWB_REGIONS, activeRegions);
++            m.set(CaptureRequest.CONTROL_AF_REGIONS, activeRegions);
++        }
++
++        // control.captureIntent
++        {
++            int captureIntent;
++            switch (templateId) {
++                case CameraDevice.TEMPLATE_PREVIEW:
++                    captureIntent = CONTROL_CAPTURE_INTENT_PREVIEW;
++                    break;
++                case CameraDevice.TEMPLATE_STILL_CAPTURE:
++                    captureIntent = CONTROL_CAPTURE_INTENT_STILL_CAPTURE;
++                    break;
++                case CameraDevice.TEMPLATE_RECORD:
++                    captureIntent = CONTROL_CAPTURE_INTENT_VIDEO_RECORD;
++                    break;
++                default:
++                    // Can't get anything else since it's guarded by the IAE check
++                    throw new AssertionError("Impossible; keep in sync with sAllowedTemplates");
++            }
++            m.set(CaptureRequest.CONTROL_CAPTURE_INTENT, captureIntent);
++        }
++
++        // control.aeMode
++        m.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_ON);
++        // AE is always unconditionally available in API1 devices
++
++        // control.mode
++        m.set(CaptureRequest.CONTROL_MODE, CONTROL_MODE_AUTO);
++
++        // control.afMode
++        {
++            Float minimumFocusDistance = c.get(LENS_INFO_MINIMUM_FOCUS_DISTANCE);
++
++            int afMode;
++            if (minimumFocusDistance != null &&
++                    minimumFocusDistance == LENS_INFO_MINIMUM_FOCUS_DISTANCE_FIXED_FOCUS) {
++                // Cannot control auto-focus with fixed-focus cameras
++                afMode = CameraMetadata.CONTROL_AF_MODE_OFF;
++            } else {
++                // If a minimum focus distance is reported; the camera must have AF
++                afMode = CameraMetadata.CONTROL_AF_MODE_AUTO;
++
++                if (templateId == CameraDevice.TEMPLATE_RECORD ||
++                        templateId == CameraDevice.TEMPLATE_VIDEO_SNAPSHOT) {
++                    if (ArrayUtils.contains(c.get(CONTROL_AF_AVAILABLE_MODES),
++                            CONTROL_AF_MODE_CONTINUOUS_VIDEO)) {
++                        afMode = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO;
++                    }
++                } else if (templateId == CameraDevice.TEMPLATE_PREVIEW ||
++                        templateId == CameraDevice.TEMPLATE_STILL_CAPTURE) {
++                    if (ArrayUtils.contains(c.get(CONTROL_AF_AVAILABLE_MODES),
++                            CONTROL_AF_MODE_CONTINUOUS_PICTURE)) {
++                        afMode = CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE;
++                    }
++                }
++            }
++
++            if (DEBUG) {
++                Log.v(TAG, "createRequestTemplate (templateId=" + templateId + ")," +
++                        " afMode=" + afMode + ", minimumFocusDistance=" + minimumFocusDistance);
++            }
++
++            m.set(CaptureRequest.CONTROL_AF_MODE, afMode);
++        }
++
++        {
++            // control.aeTargetFpsRange
++            Range<Integer>[] availableFpsRange = c.
++                    get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
++
++            // Pick FPS range with highest max value, tiebreak on higher min value
++            Range<Integer> bestRange = availableFpsRange[0];
++            for (Range<Integer> r : availableFpsRange) {
++                if (bestRange.getUpper() < r.getUpper()) {
++                    bestRange = r;
++                } else if (bestRange.getUpper() == r.getUpper() &&
++                        bestRange.getLower() < r.getLower()) {
++                    bestRange = r;
++                }
++            }
++            m.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange);
++        }
++
++        // control.sceneMode -- DISABLED is always available
++        m.set(CaptureRequest.CONTROL_SCENE_MODE, CONTROL_SCENE_MODE_DISABLED);
++
++        // control.zoomRatio -- 1.0
++        m.set(CaptureRequest.CONTROL_ZOOM_RATIO, 1.0f);
++
++        /*
++         * statistics.*
++         */
++
++        // statistics.faceDetectMode
++        m.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, STATISTICS_FACE_DETECT_MODE_OFF);
++
++        /*
++         * flash.*
++         */
++
++        // flash.mode
++        m.set(CaptureRequest.FLASH_MODE, FLASH_MODE_OFF);
++
++        /*
++         * noiseReduction.*
++         */
++        if (templateId == CameraDevice.TEMPLATE_STILL_CAPTURE) {
++            m.set(CaptureRequest.NOISE_REDUCTION_MODE, NOISE_REDUCTION_MODE_HIGH_QUALITY);
++        } else {
++            m.set(CaptureRequest.NOISE_REDUCTION_MODE, NOISE_REDUCTION_MODE_FAST);
++        }
++
++        /*
++        * colorCorrection.*
++        */
++        if (templateId == CameraDevice.TEMPLATE_STILL_CAPTURE) {
++            m.set(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
++                    COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY);
++        } else {
++            m.set(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE,
++                    COLOR_CORRECTION_ABERRATION_MODE_FAST);
++        }
++
++        /*
++         * lens.*
++         */
++
++        // lens.focalLength
++        m.set(CaptureRequest.LENS_FOCAL_LENGTH,
++                c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)[0]);
++
++        /*
++         * jpeg.*
++         */
++
++        // jpeg.thumbnailSize - set smallest non-zero size if possible
++        Size[] sizes = c.get(CameraCharacteristics.JPEG_AVAILABLE_THUMBNAIL_SIZES);
++        m.set(CaptureRequest.JPEG_THUMBNAIL_SIZE, (sizes.length > 1) ? sizes[1] : sizes[0]);
++
++        return m;
++    }
++
+     private static int[] getTagsForKeys(Key<?>[] keys) {
+         int[] tags = new int[keys.length];
+ 
+@@ -1248,4 +1478,55 @@ public class LegacyMetadataMapper {
+ 
+         return tags;
+     }
++
++    /**
++     * Convert the requested AF mode into its equivalent supported parameter.
++     *
++     * @param mode {@code CONTROL_AF_MODE}
++     * @param supportedFocusModes list of camera1's supported focus modes
++     * @return the stringified af mode, or {@code null} if its not supported
++     */
++    static String convertAfModeToLegacy(int mode, List<String> supportedFocusModes) {
++        if (supportedFocusModes == null || supportedFocusModes.isEmpty()) {
++            Log.w(TAG, "No focus modes supported; API1 bug");
++            return null;
++        }
++
++        String param = null;
++        switch (mode) {
++            case CONTROL_AF_MODE_AUTO:
++                param = Camera.Parameters.FOCUS_MODE_AUTO;
++                break;
++            case CONTROL_AF_MODE_CONTINUOUS_PICTURE:
++                param = Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE;
++                break;
++            case CONTROL_AF_MODE_CONTINUOUS_VIDEO:
++                param = Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO;
++                break;
++            case CONTROL_AF_MODE_EDOF:
++                param = Camera.Parameters.FOCUS_MODE_EDOF;
++                break;
++            case CONTROL_AF_MODE_MACRO:
++                param = Camera.Parameters.FOCUS_MODE_MACRO;
++                break;
++            case CONTROL_AF_MODE_OFF:
++                if (supportedFocusModes.contains(Camera.Parameters.FOCUS_MODE_FIXED)) {
++                    param = Camera.Parameters.FOCUS_MODE_FIXED;
++                } else {
++                    param = Camera.Parameters.FOCUS_MODE_INFINITY;
++                }
++        }
++
++        if (!supportedFocusModes.contains(param)) {
++            // Weed out bad user input by setting to the first arbitrary focus mode
++            String defaultMode = supportedFocusModes.get(0);
++            Log.w(TAG,
++                    String.format(
++                            "convertAfModeToLegacy - ignoring unsupported mode %d, " +
++                            "defaulting to %s", mode, defaultMode));
++            param = defaultMode;
++        }
++
++        return param;
++    }
+ }
+diff --git a/core/java/android/hardware/camera2/legacy/LegacyRequest.java b/core/java/android/hardware/camera2/legacy/LegacyRequest.java
+new file mode 100644
+index 000000000..1c3470e83
+--- /dev/null
++++ b/core/java/android/hardware/camera2/legacy/LegacyRequest.java
+@@ -0,0 +1,68 @@
++/*
++ * Copyright (C) 2014 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.hardware.camera2.legacy;
++
++import android.hardware.Camera;
++import android.hardware.camera2.CameraCharacteristics;
++import android.hardware.camera2.CaptureRequest;
++import android.util.Size;
++
++import static com.android.internal.util.Preconditions.*;
++
++/**
++ * Hold important data necessary to build the camera1 parameters up from a capture request.
++ */
++@SuppressWarnings("deprecation")
++public class LegacyRequest {
++    /** Immutable characteristics for the camera corresponding to this request */
++    public final CameraCharacteristics characteristics;
++    /** Immutable capture request, as requested by the user */
++    public final CaptureRequest captureRequest;
++    /** Immutable api1 preview buffer size at the time of the request */
++    public final Size previewSize;
++    /** <em>Mutable</em> camera parameters */
++    public final Camera.Parameters parameters;
++
++    /**
++     * Create a new legacy request; the parameters are copied.
++     *
++     * @param characteristics immutable static camera characteristics for this camera
++     * @param captureRequest immutable user-defined capture request
++     * @param previewSize immutable internal preview size used for {@link Camera#setPreviewSurface}
++     * @param parameters the initial camera1 parameter state; (copied) can be mutated
++     */
++    public LegacyRequest(CameraCharacteristics characteristics, CaptureRequest captureRequest,
++            Size previewSize, Camera.Parameters parameters) {
++        this.characteristics = checkNotNull(characteristics, "characteristics must not be null");
++        this.captureRequest = checkNotNull(captureRequest, "captureRequest must not be null");
++        this.previewSize = checkNotNull(previewSize, "previewSize must not be null");
++        checkNotNull(parameters, "parameters must not be null");
++
++        this.parameters = Camera.getParametersCopy(parameters);
++    }
++
++    /**
++     * Update the current parameters in-place to be a copy of the new parameters.
++     *
++     * @param parameters non-{@code null} parameters for api1 camera
++     */
++    public void setParameters(Camera.Parameters parameters) {
++        checkNotNull(parameters, "parameters must not be null");
++
++        this.parameters.copyFrom(parameters);
++    }
++}
+diff --git a/core/java/android/hardware/camera2/legacy/LegacyRequestMapper.java b/core/java/android/hardware/camera2/legacy/LegacyRequestMapper.java
+new file mode 100644
+index 000000000..c9cb0e0d6
+--- /dev/null
++++ b/core/java/android/hardware/camera2/legacy/LegacyRequestMapper.java
+@@ -0,0 +1,688 @@
++/*
++ * Copyright (C) 2014 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.hardware.camera2.legacy;
++
++import android.graphics.Rect;
++import android.hardware.Camera;
++import android.hardware.camera2.CameraCharacteristics;
++import android.hardware.camera2.CaptureRequest;
++import android.hardware.camera2.params.MeteringRectangle;
++import android.hardware.camera2.utils.ListUtils;
++import android.hardware.camera2.utils.ParamsUtils;
++import android.location.Location;
++import android.util.Log;
++import android.util.Range;
++import android.util.Size;
++
++import java.util.ArrayList;
++import java.util.Arrays;
++import java.util.List;
++import java.util.Objects;
++
++import static android.hardware.camera2.CaptureRequest.*;
++
++/**
++ * Provide legacy-specific implementations of camera2 CaptureRequest for legacy devices.
++ */
++@SuppressWarnings("deprecation")
++public class LegacyRequestMapper {
++    private static final String TAG = "LegacyRequestMapper";
++    private static final boolean DEBUG = false;
++
++    /** Default quality for android.jpeg.quality, android.jpeg.thumbnailQuality */
++    private static final byte DEFAULT_JPEG_QUALITY = 85;
++
++    /**
++     * Set the legacy parameters using the {@link LegacyRequest legacy request}.
++     *
++     * <p>The legacy request's parameters are changed as a side effect of calling this
++     * method.</p>
++     *
++     * @param legacyRequest a non-{@code null} legacy request
++     */
++    public static void convertRequestMetadata(LegacyRequest legacyRequest) {
++        CameraCharacteristics characteristics = legacyRequest.characteristics;
++        CaptureRequest request = legacyRequest.captureRequest;
++        Size previewSize = legacyRequest.previewSize;
++        Camera.Parameters params = legacyRequest.parameters;
++
++        Rect activeArray = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
++
++        /*
++         * scaler.cropRegion
++         */
++        ParameterUtils.ZoomData zoomData;
++        {
++            zoomData = ParameterUtils.convertToLegacyZoom(activeArray,
++                    request.get(SCALER_CROP_REGION),
++                    request.get(CONTROL_ZOOM_RATIO),
++                    previewSize,
++                    params);
++
++            if (params.isZoomSupported()) {
++                params.setZoom(zoomData.zoomIndex);
++            } else if (DEBUG) {
++                Log.v(TAG, "convertRequestToMetadata - zoom is not supported");
++            }
++        }
++
++        /*
++         * colorCorrection.*
++         */
++        // colorCorrection.aberrationMode
++        {
++            int aberrationMode = ParamsUtils.getOrDefault(request,
++                    COLOR_CORRECTION_ABERRATION_MODE,
++                    /*defaultValue*/COLOR_CORRECTION_ABERRATION_MODE_FAST);
++
++            if (aberrationMode != COLOR_CORRECTION_ABERRATION_MODE_FAST &&
++                    aberrationMode != COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY) {
++                Log.w(TAG, "convertRequestToMetadata - Ignoring unsupported " +
++                        "colorCorrection.aberrationMode = " + aberrationMode);
++            }
++        }
++
++        /*
++         * control.ae*
++         */
++        // control.aeAntibandingMode
++        {
++        String legacyMode;
++            Integer antiBandingMode = request.get(CONTROL_AE_ANTIBANDING_MODE);
++            if (antiBandingMode != null) {
++                legacyMode = convertAeAntiBandingModeToLegacy(antiBandingMode);
++            } else {
++                legacyMode = ListUtils.listSelectFirstFrom(params.getSupportedAntibanding(),
++                        new String[] {
++                            Camera.Parameters.ANTIBANDING_AUTO,
++                            Camera.Parameters.ANTIBANDING_OFF,
++                            Camera.Parameters.ANTIBANDING_50HZ,
++                            Camera.Parameters.ANTIBANDING_60HZ,
++                        });
++            }
++
++            if (legacyMode != null) {
++                params.setAntibanding(legacyMode);
++            }
++        }
++
++        /*
++         * control.aeRegions, afRegions
++         */
++        {
++            // aeRegions
++            {
++                // Use aeRegions if available, fall back to using awbRegions if present
++                MeteringRectangle[] aeRegions = request.get(CONTROL_AE_REGIONS);
++                if (request.get(CONTROL_AWB_REGIONS) != null) {
++                    Log.w(TAG, "convertRequestMetadata - control.awbRegions setting is not " +
++                            "supported, ignoring value");
++                }
++                int maxNumMeteringAreas = params.getMaxNumMeteringAreas();
++                List<Camera.Area> meteringAreaList = convertMeteringRegionsToLegacy(
++                        activeArray, zoomData, aeRegions, maxNumMeteringAreas,
++                        /*regionName*/"AE");
++
++                // WAR: for b/17252693, some devices can't handle params.setFocusAreas(null).
++                if (maxNumMeteringAreas > 0) {
++                    params.setMeteringAreas(meteringAreaList);
++                }
++            }
++
++            // afRegions
++            {
++                MeteringRectangle[] afRegions = request.get(CONTROL_AF_REGIONS);
++                int maxNumFocusAreas = params.getMaxNumFocusAreas();
++                List<Camera.Area> focusAreaList = convertMeteringRegionsToLegacy(
++                        activeArray, zoomData, afRegions, maxNumFocusAreas,
++                        /*regionName*/"AF");
++
++                // WAR: for b/17252693, some devices can't handle params.setFocusAreas(null).
++                if (maxNumFocusAreas > 0) {
++                    params.setFocusAreas(focusAreaList);
++                }
++            }
++        }
++
++        // control.aeTargetFpsRange
++        Range<Integer> aeFpsRange = request.get(CONTROL_AE_TARGET_FPS_RANGE);
++        if (aeFpsRange != null) {
++            int[] legacyFps = convertAeFpsRangeToLegacy(aeFpsRange);
++
++            int[] rangeToApply = null;
++            for(int[] range : params.getSupportedPreviewFpsRange()) {
++                // Round range up/down to integer FPS value
++                int intRangeLow = (int) Math.floor(range[0] / 1000.0) * 1000;
++                int intRangeHigh = (int) Math.ceil(range[1] / 1000.0) * 1000;
++                if (legacyFps[0] == intRangeLow && legacyFps[1] == intRangeHigh) {
++                    rangeToApply = range;
++                    break;
++                }
++            }
++            if (rangeToApply != null) {
++                params.setPreviewFpsRange(rangeToApply[Camera.Parameters.PREVIEW_FPS_MIN_INDEX],
++                        rangeToApply[Camera.Parameters.PREVIEW_FPS_MAX_INDEX]);
++            } else {
++                Log.w(TAG, "Unsupported FPS range set [" + legacyFps[0] + "," + legacyFps[1] + "]");
++            }
++        }
++
++        /*
++         * control
++         */
++
++        // control.aeExposureCompensation
++        {
++            Range<Integer> compensationRange =
++                    characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
++            int compensation = ParamsUtils.getOrDefault(request,
++                    CONTROL_AE_EXPOSURE_COMPENSATION,
++                    /*defaultValue*/0);
++
++            if (!compensationRange.contains(compensation)) {
++                Log.w(TAG,
++                        "convertRequestMetadata - control.aeExposureCompensation " +
++                        "is out of range, ignoring value");
++                compensation = 0;
++            }
++
++            params.setExposureCompensation(compensation);
++        }
++
++        // control.aeLock
++        {
++            Boolean aeLock = getIfSupported(request, CONTROL_AE_LOCK, /*defaultValue*/false,
++                    params.isAutoExposureLockSupported(),
++                    /*allowedValue*/false);
++
++            if (aeLock != null) {
++                params.setAutoExposureLock(aeLock);
++            }
++
++            if (DEBUG) {
++                Log.v(TAG, "convertRequestToMetadata - control.aeLock set to " + aeLock);
++            }
++
++            // TODO: Don't add control.aeLock to availableRequestKeys if it's not supported
++        }
++
++        // control.aeMode, flash.mode
++        mapAeAndFlashMode(request, /*out*/params);
++
++        // control.afMode
++        {
++            int afMode = ParamsUtils.getOrDefault(request, CONTROL_AF_MODE,
++                    /*defaultValue*/CONTROL_AF_MODE_OFF);
++            String focusMode = LegacyMetadataMapper.convertAfModeToLegacy(afMode,
++                    params.getSupportedFocusModes());
++
++            if (focusMode != null) {
++                params.setFocusMode(focusMode);
++            }
++
++            if (DEBUG) {
++                Log.v(TAG, "convertRequestToMetadata - control.afMode "
++                        + afMode + " mapped to " + focusMode);
++            }
++        }
++
++        // control.awbMode
++        {
++            Integer awbMode = getIfSupported(request, CONTROL_AWB_MODE,
++                    /*defaultValue*/CONTROL_AWB_MODE_AUTO,
++                    params.getSupportedWhiteBalance() != null,
++                    /*allowedValue*/CONTROL_AWB_MODE_AUTO);
++
++            String whiteBalanceMode = null;
++            if (awbMode != null) { // null iff AWB is not supported by camera1 api
++                whiteBalanceMode = convertAwbModeToLegacy(awbMode);
++                params.setWhiteBalance(whiteBalanceMode);
++            }
++
++            if (DEBUG) {
++                Log.v(TAG, "convertRequestToMetadata - control.awbMode "
++                        + awbMode + " mapped to " + whiteBalanceMode);
++            }
++        }
++
++        // control.awbLock
++        {
++            Boolean awbLock = getIfSupported(request, CONTROL_AWB_LOCK, /*defaultValue*/false,
++                    params.isAutoWhiteBalanceLockSupported(),
++                    /*allowedValue*/false);
++
++            if (awbLock != null) {
++                params.setAutoWhiteBalanceLock(awbLock);
++            }
++
++         // TODO: Don't add control.awbLock to availableRequestKeys if it's not supported
++        }
++
++        // control.captureIntent
++        {
++            int captureIntent = ParamsUtils.getOrDefault(request,
++                    CONTROL_CAPTURE_INTENT,
++                    /*defaultValue*/CONTROL_CAPTURE_INTENT_PREVIEW);
++
++            captureIntent = filterSupportedCaptureIntent(captureIntent);
++
++            params.setRecordingHint(
++                    captureIntent == CONTROL_CAPTURE_INTENT_VIDEO_RECORD ||
++                    captureIntent == CONTROL_CAPTURE_INTENT_VIDEO_SNAPSHOT);
++        }
++
++        // control.videoStabilizationMode
++        {
++            Integer stabMode = getIfSupported(request, CONTROL_VIDEO_STABILIZATION_MODE,
++                    /*defaultValue*/CONTROL_VIDEO_STABILIZATION_MODE_OFF,
++                    params.isVideoStabilizationSupported(),
++                    /*allowedValue*/CONTROL_VIDEO_STABILIZATION_MODE_OFF);
++
++            if (stabMode != null) {
++                params.setVideoStabilization(stabMode == CONTROL_VIDEO_STABILIZATION_MODE_ON);
++            }
++        }
++
++        // lens.focusDistance
++        {
++            boolean infinityFocusSupported =
++                    ListUtils.listContains(params.getSupportedFocusModes(),
++                            Camera.Parameters.FOCUS_MODE_INFINITY);
++            Float focusDistance = getIfSupported(request, LENS_FOCUS_DISTANCE,
++                    /*defaultValue*/0f, infinityFocusSupported, /*allowedValue*/0f);
++
++            if (focusDistance == null || focusDistance != 0f) {
++                Log.w(TAG,
++                        "convertRequestToMetadata - Ignoring android.lens.focusDistance "
++                                + infinityFocusSupported + ", only 0.0f is supported");
++            }
++        }
++
++        // control.sceneMode, control.mode
++        {
++            // TODO: Map FACE_PRIORITY scene mode to face detection.
++
++            if (params.getSupportedSceneModes() != null) {
++                int controlMode = ParamsUtils.getOrDefault(request, CONTROL_MODE,
++                    /*defaultValue*/CONTROL_MODE_AUTO);
++                String modeToSet;
++                switch (controlMode) {
++                    case CONTROL_MODE_USE_SCENE_MODE: {
++                        int sceneMode = ParamsUtils.getOrDefault(request, CONTROL_SCENE_MODE,
++                                /*defaultValue*/CONTROL_SCENE_MODE_DISABLED);
++                        String legacySceneMode = LegacyMetadataMapper.
++                                convertSceneModeToLegacy(sceneMode);
++                        if (legacySceneMode != null) {
++                            modeToSet = legacySceneMode;
++                        } else {
++                            modeToSet = Camera.Parameters.SCENE_MODE_AUTO;
++                            Log.w(TAG, "Skipping unknown requested scene mode: " + sceneMode);
++                        }
++                        break;
++                    }
++                    case CONTROL_MODE_AUTO: {
++                        modeToSet = Camera.Parameters.SCENE_MODE_AUTO;
++                        break;
++                    }
++                    default: {
++                        Log.w(TAG, "Control mode " + controlMode +
++                                " is unsupported, defaulting to AUTO");
++                        modeToSet = Camera.Parameters.SCENE_MODE_AUTO;
++                    }
++                }
++                params.setSceneMode(modeToSet);
++            }
++        }
++
++        // control.effectMode
++        {
++            if (params.getSupportedColorEffects() != null) {
++                int effectMode = ParamsUtils.getOrDefault(request, CONTROL_EFFECT_MODE,
++                    /*defaultValue*/CONTROL_EFFECT_MODE_OFF);
++                String legacyEffectMode = LegacyMetadataMapper.convertEffectModeToLegacy(effectMode);
++                if (legacyEffectMode != null) {
++                    params.setColorEffect(legacyEffectMode);
++                } else {
++                    params.setColorEffect(Camera.Parameters.EFFECT_NONE);
++                    Log.w(TAG, "Skipping unknown requested effect mode: " + effectMode);
++                }
++            }
++        }
++
++        /*
++         * sensor
++         */
++
++        // sensor.testPattern
++        {
++            int testPatternMode = ParamsUtils.getOrDefault(request, SENSOR_TEST_PATTERN_MODE,
++                    /*defaultValue*/SENSOR_TEST_PATTERN_MODE_OFF);
++            if (testPatternMode != SENSOR_TEST_PATTERN_MODE_OFF) {
++                Log.w(TAG, "convertRequestToMetadata - ignoring sensor.testPatternMode "
++                        + testPatternMode + "; only OFF is supported");
++            }
++        }
++
++        /*
++         * jpeg.*
++         */
++
++        // jpeg.gpsLocation
++        {
++            Location location = request.get(JPEG_GPS_LOCATION);
++            if (location != null) {
++                if (checkForCompleteGpsData(location)) {
++                    params.setGpsAltitude(location.getAltitude());
++                    params.setGpsLatitude(location.getLatitude());
++                    params.setGpsLongitude(location.getLongitude());
++                    params.setGpsProcessingMethod(location.getProvider().toUpperCase());
++                    params.setGpsTimestamp(location.getTime());
++                } else {
++                    Log.w(TAG, "Incomplete GPS parameters provided in location " + location);
++                }
++            } else {
++                params.removeGpsData();
++            }
++        }
++
++        // jpeg.orientation
++        {
++            Integer orientation = request.get(CaptureRequest.JPEG_ORIENTATION);
++            params.setRotation(ParamsUtils.getOrDefault(request, JPEG_ORIENTATION,
++                    (orientation == null) ? 0 : orientation));
++        }
++
++        // jpeg.quality
++        {
++            params.setJpegQuality(0xFF & ParamsUtils.getOrDefault(request, JPEG_QUALITY,
++                    DEFAULT_JPEG_QUALITY));
++        }
++
++        // jpeg.thumbnailQuality
++        {
++            params.setJpegThumbnailQuality(0xFF & ParamsUtils.getOrDefault(request,
++                    JPEG_THUMBNAIL_QUALITY, DEFAULT_JPEG_QUALITY));
++        }
++
++        // jpeg.thumbnailSize
++        {
++            List<Camera.Size> sizes = params.getSupportedJpegThumbnailSizes();
++
++            if (sizes != null && sizes.size() > 0) {
++                Size s = request.get(JPEG_THUMBNAIL_SIZE);
++                boolean invalidSize = (s == null) ? false : !ParameterUtils.containsSize(sizes,
++                        s.getWidth(), s.getHeight());
++                if (invalidSize) {
++                    Log.w(TAG, "Invalid JPEG thumbnail size set " + s + ", skipping thumbnail...");
++                }
++                if (s == null || invalidSize) {
++                    // (0,0) = "no thumbnail" in Camera API 1
++                    params.setJpegThumbnailSize(/*width*/0, /*height*/0);
++                } else {
++                    params.setJpegThumbnailSize(s.getWidth(), s.getHeight());
++                }
++            }
++        }
++
++        /*
++         * noiseReduction.*
++         */
++        // noiseReduction.mode
++        {
++            int mode = ParamsUtils.getOrDefault(request,
++                    NOISE_REDUCTION_MODE,
++                    /*defaultValue*/NOISE_REDUCTION_MODE_FAST);
++
++            if (mode != NOISE_REDUCTION_MODE_FAST &&
++                    mode != NOISE_REDUCTION_MODE_HIGH_QUALITY) {
++                Log.w(TAG, "convertRequestToMetadata - Ignoring unsupported " +
++                        "noiseReduction.mode = " + mode);
++            }
++        }
++    }
++
++    private static boolean checkForCompleteGpsData(Location location) {
++        return location != null && location.getProvider() != null && location.getTime() != 0;
++    }
++
++    static int filterSupportedCaptureIntent(int captureIntent) {
++        switch (captureIntent) {
++            case CONTROL_CAPTURE_INTENT_CUSTOM:
++            case CONTROL_CAPTURE_INTENT_PREVIEW:
++            case CONTROL_CAPTURE_INTENT_STILL_CAPTURE:
++            case CONTROL_CAPTURE_INTENT_VIDEO_RECORD:
++            case CONTROL_CAPTURE_INTENT_VIDEO_SNAPSHOT:
++                break;
++            case CONTROL_CAPTURE_INTENT_ZERO_SHUTTER_LAG:
++            case CONTROL_CAPTURE_INTENT_MANUAL:
++                Log.w(TAG, "Unsupported control.captureIntent value " + captureIntent
++                        + "; default to PREVIEW");
++                captureIntent = CONTROL_CAPTURE_INTENT_PREVIEW;
++                break;
++            default:
++                Log.w(TAG, "Unknown control.captureIntent value " + captureIntent
++                        + "; default to PREVIEW");
++                captureIntent = CONTROL_CAPTURE_INTENT_PREVIEW;
++        }
++
++        return captureIntent;
++    }
++
++    private static List<Camera.Area> convertMeteringRegionsToLegacy(
++            Rect activeArray, ParameterUtils.ZoomData zoomData,
++            MeteringRectangle[] meteringRegions, int maxNumMeteringAreas, String regionName) {
++        if (meteringRegions == null || maxNumMeteringAreas <= 0) {
++            if (maxNumMeteringAreas > 0) {
++                return Arrays.asList(ParameterUtils.CAMERA_AREA_DEFAULT);
++            } else {
++                return null;
++            }
++        }
++
++        // Add all non-zero weight regions to the list
++        List<MeteringRectangle> meteringRectangleList = new ArrayList<>();
++        for (MeteringRectangle rect : meteringRegions) {
++            if (rect.getMeteringWeight() != MeteringRectangle.METERING_WEIGHT_DONT_CARE) {
++                meteringRectangleList.add(rect);
++            }
++        }
++
++        if (meteringRectangleList.size() == 0) {
++            Log.w(TAG, "Only received metering rectangles with weight 0.");
++            return Arrays.asList(ParameterUtils.CAMERA_AREA_DEFAULT);
++        }
++
++        // Ignore any regions beyond our maximum supported count
++        int countMeteringAreas =
++                Math.min(maxNumMeteringAreas, meteringRectangleList.size());
++        List<Camera.Area> meteringAreaList = new ArrayList<>(countMeteringAreas);
++
++        for (int i = 0; i < countMeteringAreas; ++i) {
++            MeteringRectangle rect = meteringRectangleList.get(i);
++
++            ParameterUtils.MeteringData meteringData =
++                    ParameterUtils.convertMeteringRectangleToLegacy(activeArray, rect, zoomData);
++            meteringAreaList.add(meteringData.meteringArea);
++        }
++
++        if (maxNumMeteringAreas < meteringRectangleList.size()) {
++            Log.w(TAG,
++                    "convertMeteringRegionsToLegacy - Too many requested " + regionName +
++                            " regions, ignoring all beyond the first " + maxNumMeteringAreas);
++        }
++
++        if (DEBUG) {
++            Log.v(TAG, "convertMeteringRegionsToLegacy - " + regionName + " areas = "
++                    + ParameterUtils.stringFromAreaList(meteringAreaList));
++        }
++
++        return meteringAreaList;
++    }
++
++    private static void mapAeAndFlashMode(CaptureRequest r, /*out*/Camera.Parameters p) {
++        int flashMode = ParamsUtils.getOrDefault(r, FLASH_MODE, FLASH_MODE_OFF);
++        int aeMode = ParamsUtils.getOrDefault(r, CONTROL_AE_MODE, CONTROL_AE_MODE_ON);
++
++        List<String> supportedFlashModes = p.getSupportedFlashModes();
++
++        String flashModeSetting = null;
++
++        // Flash is OFF by default, on cameras that support flash
++        if (ListUtils.listContains(supportedFlashModes, Camera.Parameters.FLASH_MODE_OFF)) {
++            flashModeSetting = Camera.Parameters.FLASH_MODE_OFF;
++        }
++
++        /*
++         * Map all of the control.aeMode* enums, but ignore AE_MODE_OFF since we never support it
++         */
++
++        // Ignore flash.mode controls unless aeMode == ON
++        if (aeMode == CONTROL_AE_MODE_ON) {
++            if (flashMode == FLASH_MODE_TORCH) {
++                    if (ListUtils.listContains(supportedFlashModes, Camera.Parameters.FLASH_MODE_TORCH)) {
++                        flashModeSetting = Camera.Parameters.FLASH_MODE_TORCH;
++                    } else {
++                        Log.w(TAG, "mapAeAndFlashMode - Ignore flash.mode == TORCH;" +
++                                "camera does not support it");
++                    }
++            } else if (flashMode == FLASH_MODE_SINGLE) {
++                if (ListUtils.listContains(supportedFlashModes, Camera.Parameters.FLASH_MODE_ON)) {
++                    flashModeSetting = Camera.Parameters.FLASH_MODE_ON;
++                } else {
++                    Log.w(TAG, "mapAeAndFlashMode - Ignore flash.mode == SINGLE;" +
++                            "camera does not support it");
++                }
++            } else {
++                // Use the default FLASH_MODE_OFF
++            }
++        } else if (aeMode == CONTROL_AE_MODE_ON_ALWAYS_FLASH) {
++                if (ListUtils.listContains(supportedFlashModes, Camera.Parameters.FLASH_MODE_ON)) {
++                    flashModeSetting = Camera.Parameters.FLASH_MODE_ON;
++                } else {
++                    Log.w(TAG, "mapAeAndFlashMode - Ignore control.aeMode == ON_ALWAYS_FLASH;" +
++                            "camera does not support it");
++                }
++        } else if (aeMode == CONTROL_AE_MODE_ON_AUTO_FLASH) {
++            if (ListUtils.listContains(supportedFlashModes, Camera.Parameters.FLASH_MODE_AUTO)) {
++                flashModeSetting = Camera.Parameters.FLASH_MODE_AUTO;
++            } else {
++                Log.w(TAG, "mapAeAndFlashMode - Ignore control.aeMode == ON_AUTO_FLASH;" +
++                        "camera does not support it");
++            }
++        } else if (aeMode == CONTROL_AE_MODE_ON_AUTO_FLASH_REDEYE) {
++                if (ListUtils.listContains(supportedFlashModes, Camera.Parameters.FLASH_MODE_RED_EYE)) {
++                    flashModeSetting = Camera.Parameters.FLASH_MODE_RED_EYE;
++                } else {
++                    Log.w(TAG, "mapAeAndFlashMode - Ignore control.aeMode == ON_AUTO_FLASH_REDEYE;"
++                            + "camera does not support it");
++                }
++        } else {
++            // Default to aeMode == ON, flash = OFF
++        }
++
++        if (flashModeSetting != null) {
++            p.setFlashMode(flashModeSetting);
++        }
++
++        if (DEBUG) {
++                Log.v(TAG,
++                        "mapAeAndFlashMode - set flash.mode (api1) to " + flashModeSetting
++                        + ", requested (api2) " + flashMode
++                        + ", supported (api1) " + ListUtils.listToString(supportedFlashModes));
++        }
++    }
++
++    /**
++     * Returns null if the anti-banding mode enum is not supported.
++     */
++    private static String convertAeAntiBandingModeToLegacy(int mode) {
++        switch (mode) {
++            case CONTROL_AE_ANTIBANDING_MODE_OFF: {
++                return Camera.Parameters.ANTIBANDING_OFF;
++            }
++            case CONTROL_AE_ANTIBANDING_MODE_50HZ: {
++                return Camera.Parameters.ANTIBANDING_50HZ;
++            }
++            case CONTROL_AE_ANTIBANDING_MODE_60HZ: {
++                return Camera.Parameters.ANTIBANDING_60HZ;
++            }
++            case CONTROL_AE_ANTIBANDING_MODE_AUTO: {
++                return Camera.Parameters.ANTIBANDING_AUTO;
++            }
++            default: {
++                return null;
++            }
++        }
++    }
++
++    private static int[] convertAeFpsRangeToLegacy(Range<Integer> fpsRange) {
++        int[] legacyFps = new int[2];
++        legacyFps[Camera.Parameters.PREVIEW_FPS_MIN_INDEX] = fpsRange.getLower() * 1000;
++        legacyFps[Camera.Parameters.PREVIEW_FPS_MAX_INDEX] = fpsRange.getUpper() * 1000;
++        return legacyFps;
++    }
++
++    private static String convertAwbModeToLegacy(int mode) {
++        switch (mode) {
++            case CONTROL_AWB_MODE_AUTO:
++                return Camera.Parameters.WHITE_BALANCE_AUTO;
++            case CONTROL_AWB_MODE_INCANDESCENT:
++                return Camera.Parameters.WHITE_BALANCE_INCANDESCENT;
++            case CONTROL_AWB_MODE_FLUORESCENT:
++                return Camera.Parameters.WHITE_BALANCE_FLUORESCENT;
++            case CONTROL_AWB_MODE_WARM_FLUORESCENT:
++                return Camera.Parameters.WHITE_BALANCE_WARM_FLUORESCENT;
++            case CONTROL_AWB_MODE_DAYLIGHT:
++                return Camera.Parameters.WHITE_BALANCE_DAYLIGHT;
++            case CONTROL_AWB_MODE_CLOUDY_DAYLIGHT:
++                return Camera.Parameters.WHITE_BALANCE_CLOUDY_DAYLIGHT;
++            case CONTROL_AWB_MODE_TWILIGHT:
++                return Camera.Parameters.WHITE_BALANCE_TWILIGHT;
++            case CONTROL_AWB_MODE_SHADE:
++                return Camera.Parameters.WHITE_BALANCE_SHADE;
++            default:
++                Log.w(TAG, "convertAwbModeToLegacy - unrecognized control.awbMode" + mode);
++                return Camera.Parameters.WHITE_BALANCE_AUTO;
++        }
++    }
++
++
++    /**
++     * Return {@code null} if the value is not supported, otherwise return the retrieved key's
++     * value from the request (or the default value if it wasn't set).
++     *
++     * <p>If the fetched value in the request is equivalent to {@code allowedValue},
++     * then omit the warning (e.g. turning off AF lock on a camera
++     * that always has the AF lock turned off is a silent no-op), but still return {@code null}.</p>
++     *
++     * <p>Logs a warning to logcat if the key is not supported by api1 camera device.</p.
++     */
++    private static <T> T getIfSupported(
++            CaptureRequest r, CaptureRequest.Key<T> key, T defaultValue, boolean isSupported,
++            T allowedValue) {
++        T val = ParamsUtils.getOrDefault(r, key, defaultValue);
++
++        if (!isSupported) {
++            if (!Objects.equals(val, allowedValue)) {
++                Log.w(TAG, key.getName() + " is not supported; ignoring requested value " + val);
++            }
++            return null;
++        }
++
++        return val;
++    }
++}
+diff --git a/core/java/android/hardware/camera2/legacy/LegacyResultMapper.java b/core/java/android/hardware/camera2/legacy/LegacyResultMapper.java
+new file mode 100644
+index 000000000..598f8dc68
+--- /dev/null
++++ b/core/java/android/hardware/camera2/legacy/LegacyResultMapper.java
+@@ -0,0 +1,528 @@
++/*
++ * Copyright (C) 2014 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.hardware.camera2.legacy;
++
++import android.graphics.Rect;
++import android.hardware.Camera;
++import android.hardware.camera2.CameraCharacteristics;
++import android.hardware.camera2.CaptureRequest;
++import android.hardware.camera2.CaptureResult;
++import android.hardware.camera2.impl.CameraMetadataNative;
++import android.hardware.camera2.legacy.ParameterUtils.WeightedRectangle;
++import android.hardware.camera2.legacy.ParameterUtils.ZoomData;
++import android.hardware.camera2.params.MeteringRectangle;
++import android.hardware.camera2.utils.ListUtils;
++import android.hardware.camera2.utils.ParamsUtils;
++import android.util.Log;
++import android.util.Size;
++
++import java.util.ArrayList;
++import java.util.List;
++
++import static android.hardware.camera2.CaptureResult.*;
++
++/**
++ * Provide legacy-specific implementations of camera2 CaptureResult for legacy devices.
++ */
++@SuppressWarnings("deprecation")
++public class LegacyResultMapper {
++    private static final String TAG = "LegacyResultMapper";
++    private static final boolean DEBUG = false;
++
++    private LegacyRequest mCachedRequest = null;
++    private CameraMetadataNative mCachedResult = null;
++
++    /**
++     * Generate capture result metadata from the legacy camera request.
++     *
++     * <p>This method caches and reuses the result from the previous call to this method if
++     * the {@code parameters} of the subsequent {@link LegacyRequest} passed to this method
++     * have not changed.</p>
++     *
++     * @param legacyRequest a non-{@code null} legacy request containing the latest parameters
++     * @param timestamp the timestamp to use for this result in nanoseconds.
++     *
++     * @return {@link CameraMetadataNative} object containing result metadata.
++     */
++    public CameraMetadataNative cachedConvertResultMetadata(
++            LegacyRequest legacyRequest, long timestamp) {
++        CameraMetadataNative result;
++        boolean cached;
++
++        /*
++         * Attempt to look up the result from the cache if the parameters haven't changed
++         */
++        if (mCachedRequest != null &&
++                legacyRequest.parameters.same(mCachedRequest.parameters) &&
++                legacyRequest.captureRequest.equals(mCachedRequest.captureRequest)) {
++            result = new CameraMetadataNative(mCachedResult);
++            cached = true;
++        } else {
++            result = convertResultMetadata(legacyRequest);
++            cached = false;
++
++            // Always cache a *copy* of the metadata result,
++            // since api2's client side takes ownership of it after it receives a result
++            mCachedRequest = legacyRequest;
++            mCachedResult = new CameraMetadataNative(result);
++        }
++
++        /*
++         * Unconditionally set fields that change in every single frame
++         */
++        {
++            // sensor.timestamp
++            result.set(SENSOR_TIMESTAMP, timestamp);
++        }
++
++        if (DEBUG) {
++            Log.v(TAG, "cachedConvertResultMetadata - cached? " + cached +
++                    " timestamp = " + timestamp);
++
++            Log.v(TAG, "----- beginning of result dump ------");
++            result.dumpToLog();
++            Log.v(TAG, "----- end of result dump ------");
++        }
++
++        return result;
++    }
++
++    /**
++     * Generate capture result metadata from the legacy camera request.
++     *
++     * @param legacyRequest a non-{@code null} legacy request containing the latest parameters
++     * @return a {@link CameraMetadataNative} object containing result metadata.
++     */
++    private static CameraMetadataNative convertResultMetadata(LegacyRequest legacyRequest) {
++        CameraCharacteristics characteristics = legacyRequest.characteristics;
++        CaptureRequest request = legacyRequest.captureRequest;
++        Size previewSize = legacyRequest.previewSize;
++        Camera.Parameters params = legacyRequest.parameters;
++
++        CameraMetadataNative result = new CameraMetadataNative();
++
++        Rect activeArraySize = characteristics.get(
++                CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
++        ZoomData zoomData = ParameterUtils.convertToLegacyZoom(activeArraySize,
++                request.get(CaptureRequest.SCALER_CROP_REGION),
++                request.get(CaptureRequest.CONTROL_ZOOM_RATIO),
++                previewSize, params);
++
++        /*
++         * colorCorrection
++         */
++        // colorCorrection.aberrationMode
++        {
++            result.set(COLOR_CORRECTION_ABERRATION_MODE,
++                    request.get(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE));
++        }
++
++        /*
++         * control
++         */
++
++        /*
++         * control.ae*
++         */
++        mapAe(result, characteristics, request, activeArraySize, zoomData, /*out*/params);
++
++        /*
++         * control.af*
++         */
++        mapAf(result, activeArraySize, zoomData, /*out*/params);
++
++        /*
++         * control.awb*
++         */
++        mapAwb(result, /*out*/params);
++
++        /*
++         * control.captureIntent
++         */
++        {
++            int captureIntent = ParamsUtils.getOrDefault(request,
++                    CaptureRequest.CONTROL_CAPTURE_INTENT,
++                    /*defaultValue*/CaptureRequest.CONTROL_CAPTURE_INTENT_PREVIEW);
++
++            captureIntent = LegacyRequestMapper.filterSupportedCaptureIntent(captureIntent);
++
++            result.set(CONTROL_CAPTURE_INTENT, captureIntent);
++        }
++
++        /*
++         * control.mode
++         */
++        {
++            int controlMode = ParamsUtils.getOrDefault(request, CaptureRequest.CONTROL_MODE,
++                    CONTROL_MODE_AUTO);
++            if (controlMode == CaptureResult.CONTROL_MODE_USE_SCENE_MODE) {
++                result.set(CONTROL_MODE, CONTROL_MODE_USE_SCENE_MODE);
++            } else {
++                result.set(CONTROL_MODE, CONTROL_MODE_AUTO);
++            }
++        }
++
++        /*
++         * control.sceneMode
++         */
++        {
++            String legacySceneMode = params.getSceneMode();
++            int mode = LegacyMetadataMapper.convertSceneModeFromLegacy(legacySceneMode);
++            if (mode != LegacyMetadataMapper.UNKNOWN_MODE) {
++                result.set(CaptureResult.CONTROL_SCENE_MODE, mode);
++                // In case of SCENE_MODE == FACE_PRIORITY, LegacyFaceDetectMapper will override
++                // the result to say SCENE_MODE == FACE_PRIORITY.
++            }  else {
++                Log.w(TAG, "Unknown scene mode " + legacySceneMode +
++                        " returned by camera HAL, setting to disabled.");
++                result.set(CaptureResult.CONTROL_SCENE_MODE, CONTROL_SCENE_MODE_DISABLED);
++            }
++        }
++
++        /*
++         * control.effectMode
++         */
++        {
++            String legacyEffectMode = params.getColorEffect();
++            int mode = LegacyMetadataMapper.convertEffectModeFromLegacy(legacyEffectMode);
++            if (mode != LegacyMetadataMapper.UNKNOWN_MODE) {
++                result.set(CaptureResult.CONTROL_EFFECT_MODE, mode);
++            } else {
++                Log.w(TAG, "Unknown effect mode " + legacyEffectMode +
++                        " returned by camera HAL, setting to off.");
++                result.set(CaptureResult.CONTROL_EFFECT_MODE, CONTROL_EFFECT_MODE_OFF);
++            }
++        }
++
++        // control.videoStabilizationMode
++        {
++            int stabMode =
++                    (params.isVideoStabilizationSupported() && params.getVideoStabilization()) ?
++                        CONTROL_VIDEO_STABILIZATION_MODE_ON :
++                        CONTROL_VIDEO_STABILIZATION_MODE_OFF;
++            result.set(CONTROL_VIDEO_STABILIZATION_MODE, stabMode);
++        }
++
++        /*
++         * flash
++         */
++        {
++            // flash.mode, flash.state mapped in mapAeAndFlashMode
++        }
++
++        /*
++         * lens
++         */
++        // lens.focusDistance
++        {
++            if (Camera.Parameters.FOCUS_MODE_INFINITY.equals(params.getFocusMode())) {
++                result.set(CaptureResult.LENS_FOCUS_DISTANCE, 0.0f);
++            }
++        }
++
++        // lens.focalLength
++        result.set(CaptureResult.LENS_FOCAL_LENGTH, params.getFocalLength());
++
++        /*
++         * request
++         */
++        // request.pipelineDepth
++        result.set(REQUEST_PIPELINE_DEPTH,
++                characteristics.get(CameraCharacteristics.REQUEST_PIPELINE_MAX_DEPTH));
++
++        /*
++         * scaler
++         */
++        mapScaler(result, zoomData, /*out*/params);
++
++        /*
++         * sensor
++         */
++        // sensor.timestamp varies every frame; mapping is done in #cachedConvertResultMetadata
++        {
++            // Unconditionally no test patterns
++            result.set(SENSOR_TEST_PATTERN_MODE, SENSOR_TEST_PATTERN_MODE_OFF);
++        }
++
++        /*
++         * jpeg
++         */
++        // jpeg.gpsLocation
++        result.set(JPEG_GPS_LOCATION, request.get(CaptureRequest.JPEG_GPS_LOCATION));
++
++        // jpeg.orientation
++        result.set(JPEG_ORIENTATION, request.get(CaptureRequest.JPEG_ORIENTATION));
++
++        // jpeg.quality
++        result.set(JPEG_QUALITY, (byte) params.getJpegQuality());
++
++        // jpeg.thumbnailQuality
++        result.set(JPEG_THUMBNAIL_QUALITY, (byte) params.getJpegThumbnailQuality());
++
++        // jpeg.thumbnailSize
++        Camera.Size s = params.getJpegThumbnailSize();
++        if (s != null) {
++            result.set(JPEG_THUMBNAIL_SIZE, ParameterUtils.convertSize(s));
++        } else {
++            Log.w(TAG, "Null thumbnail size received from parameters.");
++        }
++
++        /*
++         * noiseReduction.*
++         */
++        // noiseReduction.mode
++        result.set(NOISE_REDUCTION_MODE, request.get(CaptureRequest.NOISE_REDUCTION_MODE));
++
++        return result;
++    }
++
++    private static void mapAe(CameraMetadataNative m,
++            CameraCharacteristics characteristics,
++            CaptureRequest request, Rect activeArray, ZoomData zoomData, /*out*/Camera.Parameters p) {
++        // control.aeAntiBandingMode
++        {
++            int antiBandingMode = LegacyMetadataMapper.convertAntiBandingModeOrDefault(
++                    p.getAntibanding());
++            m.set(CONTROL_AE_ANTIBANDING_MODE, antiBandingMode);
++        }
++
++        // control.aeExposureCompensation
++        {
++            m.set(CONTROL_AE_EXPOSURE_COMPENSATION, p.getExposureCompensation());
++        }
++
++        // control.aeLock
++        {
++            boolean lock = p.isAutoExposureLockSupported() ? p.getAutoExposureLock() : false;
++            m.set(CONTROL_AE_LOCK, lock);
++            if (DEBUG) {
++                Log.v(TAG,
++                        "mapAe - android.control.aeLock = " + lock +
++                        ", supported = " + p.isAutoExposureLockSupported());
++            }
++
++            Boolean requestLock = request.get(CaptureRequest.CONTROL_AE_LOCK);
++            if (requestLock != null && requestLock != lock) {
++                Log.w(TAG,
++                        "mapAe - android.control.aeLock was requested to " + requestLock +
++                        " but resulted in " + lock);
++            }
++        }
++
++        // control.aeMode, flash.mode, flash.state
++        mapAeAndFlashMode(m, characteristics, p);
++
++        // control.aeState
++        if (LegacyMetadataMapper.LIE_ABOUT_AE_STATE) {
++            // Lie to pass CTS temporarily.
++            // TODO: Implement precapture trigger, after which we can report CONVERGED ourselves
++            m.set(CONTROL_AE_STATE, CONTROL_AE_STATE_CONVERGED);
++        }
++
++        // control.aeRegions
++        if (p.getMaxNumMeteringAreas() > 0) {
++            if (DEBUG) {
++                String meteringAreas = p.get("metering-areas");
++                Log.v(TAG, "mapAe - parameter dump; metering-areas: " + meteringAreas);
++            }
++
++            MeteringRectangle[] meteringRectArray = getMeteringRectangles(activeArray,
++                    zoomData, p.getMeteringAreas(), "AE");
++
++            m.set(CONTROL_AE_REGIONS, meteringRectArray);
++        }
++
++    }
++
++    private static void mapAf(CameraMetadataNative m,
++            Rect activeArray, ZoomData zoomData, Camera.Parameters p) {
++        // control.afMode
++        m.set(CaptureResult.CONTROL_AF_MODE, convertLegacyAfMode(p.getFocusMode()));
++
++        // control.afRegions
++        if (p.getMaxNumFocusAreas() > 0) {
++            if (DEBUG) {
++                String focusAreas = p.get("focus-areas");
++                Log.v(TAG, "mapAe - parameter dump; focus-areas: " + focusAreas);
++            }
++
++            MeteringRectangle[] meteringRectArray = getMeteringRectangles(activeArray,
++                    zoomData, p.getFocusAreas(), "AF");
++
++            m.set(CONTROL_AF_REGIONS, meteringRectArray);
++        }
++    }
++
++    private static void mapAwb(CameraMetadataNative m, Camera.Parameters p) {
++        // control.awbLock
++        {
++            boolean lock = p.isAutoWhiteBalanceLockSupported() ?
++                    p.getAutoWhiteBalanceLock() : false;
++            m.set(CONTROL_AWB_LOCK, lock);
++        }
++
++        // control.awbMode
++        {
++            int awbMode = convertLegacyAwbMode(p.getWhiteBalance());
++            m.set(CONTROL_AWB_MODE, awbMode);
++        }
++    }
++
++    private static MeteringRectangle[] getMeteringRectangles(Rect activeArray, ZoomData zoomData,
++            List<Camera.Area> meteringAreaList, String regionName) {
++        List<MeteringRectangle> meteringRectList = new ArrayList<>();
++        if (meteringAreaList != null) {
++            for (Camera.Area area : meteringAreaList) {
++                WeightedRectangle rect =
++                        ParameterUtils.convertCameraAreaToActiveArrayRectangle(
++                                activeArray, zoomData, area);
++
++                meteringRectList.add(rect.toMetering());
++            }
++        }
++
++        if (DEBUG) {
++            Log.v(TAG,
++                    "Metering rectangles for " + regionName + ": "
++                     + ListUtils.listToString(meteringRectList));
++        }
++
++        return meteringRectList.toArray(new MeteringRectangle[0]);
++    }
++
++    /** Map results for control.aeMode, flash.mode, flash.state */
++    private static void mapAeAndFlashMode(CameraMetadataNative m,
++            CameraCharacteristics characteristics, Camera.Parameters p) {
++        // Default: AE mode on but flash never fires
++        int flashMode = FLASH_MODE_OFF;
++        // If there is no flash on this camera, the state is always unavailable
++        // , otherwise it's only known for TORCH/SINGLE modes
++        Integer flashState = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)
++                ? null : FLASH_STATE_UNAVAILABLE;
++        int aeMode = CONTROL_AE_MODE_ON;
++
++        String flashModeSetting = p.getFlashMode();
++
++        if (flashModeSetting != null) {
++            switch (flashModeSetting) {
++                case Camera.Parameters.FLASH_MODE_OFF:
++                    break; // ok, using default
++                case Camera.Parameters.FLASH_MODE_AUTO:
++                    aeMode = CONTROL_AE_MODE_ON_AUTO_FLASH;
++                    break;
++                case Camera.Parameters.FLASH_MODE_ON:
++                    // flashMode = SINGLE + aeMode = ON is indistinguishable from ON_ALWAYS_FLASH
++                    flashMode = FLASH_MODE_SINGLE;
++                    aeMode = CONTROL_AE_MODE_ON_ALWAYS_FLASH;
++                    flashState = FLASH_STATE_FIRED;
++                    break;
++                case Camera.Parameters.FLASH_MODE_RED_EYE:
++                    aeMode = CONTROL_AE_MODE_ON_AUTO_FLASH_REDEYE;
++                    break;
++                case Camera.Parameters.FLASH_MODE_TORCH:
++                    flashMode = FLASH_MODE_TORCH;
++                    flashState = FLASH_STATE_FIRED;
++                    break;
++                default:
++                    Log.w(TAG,
++                            "mapAeAndFlashMode - Ignoring unknown flash mode " + p.getFlashMode());
++            }
++        }
++
++        // flash.state
++        m.set(FLASH_STATE, flashState);
++        // flash.mode
++        m.set(FLASH_MODE, flashMode);
++        // control.aeMode
++        m.set(CONTROL_AE_MODE, aeMode);
++    }
++
++    private static int convertLegacyAfMode(String mode) {
++        if (mode == null) {
++            Log.w(TAG, "convertLegacyAfMode - no AF mode, default to OFF");
++            return CONTROL_AF_MODE_OFF;
++        }
++
++        switch (mode) {
++            case Camera.Parameters.FOCUS_MODE_AUTO:
++                return CONTROL_AF_MODE_AUTO;
++            case Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE:
++                return CONTROL_AF_MODE_CONTINUOUS_PICTURE;
++            case Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO:
++                return CONTROL_AF_MODE_CONTINUOUS_VIDEO;
++            case Camera.Parameters.FOCUS_MODE_EDOF:
++                return CONTROL_AF_MODE_EDOF;
++            case Camera.Parameters.FOCUS_MODE_MACRO:
++                return CONTROL_AF_MODE_MACRO;
++            case Camera.Parameters.FOCUS_MODE_FIXED:
++                return CONTROL_AF_MODE_OFF;
++            case Camera.Parameters.FOCUS_MODE_INFINITY:
++                return CONTROL_AF_MODE_OFF;
++            default:
++                Log.w(TAG, "convertLegacyAfMode - unknown mode " + mode + " , ignoring");
++                return CONTROL_AF_MODE_OFF;
++        }
++    }
++
++    private static int convertLegacyAwbMode(String mode) {
++        if (mode == null) {
++            // OK: camera1 api may not support changing WB modes; assume AUTO
++            return CONTROL_AWB_MODE_AUTO;
++        }
++
++        switch (mode) {
++            case Camera.Parameters.WHITE_BALANCE_AUTO:
++                return CONTROL_AWB_MODE_AUTO;
++            case Camera.Parameters.WHITE_BALANCE_INCANDESCENT:
++                return CONTROL_AWB_MODE_INCANDESCENT;
++            case Camera.Parameters.WHITE_BALANCE_FLUORESCENT:
++                return CONTROL_AWB_MODE_FLUORESCENT;
++            case Camera.Parameters.WHITE_BALANCE_WARM_FLUORESCENT:
++                return CONTROL_AWB_MODE_WARM_FLUORESCENT;
++            case Camera.Parameters.WHITE_BALANCE_DAYLIGHT:
++                return CONTROL_AWB_MODE_DAYLIGHT;
++            case Camera.Parameters.WHITE_BALANCE_CLOUDY_DAYLIGHT:
++                return CONTROL_AWB_MODE_CLOUDY_DAYLIGHT;
++            case Camera.Parameters.WHITE_BALANCE_TWILIGHT:
++                return CONTROL_AWB_MODE_TWILIGHT;
++            case Camera.Parameters.WHITE_BALANCE_SHADE:
++                return CONTROL_AWB_MODE_SHADE;
++            default:
++                Log.w(TAG, "convertAwbMode - unrecognized WB mode " + mode);
++                return CONTROL_AWB_MODE_AUTO;
++        }
++    }
++
++    /** Map results for scaler.* */
++    private static void mapScaler(CameraMetadataNative m,
++            ZoomData zoomData,
++            /*out*/Camera.Parameters p) {
++        /*
++         * scaler.cropRegion
++         */
++        {
++            m.set(SCALER_CROP_REGION, zoomData.reportedCrop);
++        }
++
++        /*
++         * control.zoomRatio
++         */
++        {
++            m.set(CONTROL_ZOOM_RATIO, zoomData.reportedZoomRatio);
++        }
++    }
++}
+diff --git a/core/java/android/hardware/camera2/legacy/ParameterUtils.java b/core/java/android/hardware/camera2/legacy/ParameterUtils.java
+index d968b21bf..480df4414 100644
+--- a/core/java/android/hardware/camera2/legacy/ParameterUtils.java
++++ b/core/java/android/hardware/camera2/legacy/ParameterUtils.java
+@@ -16,51 +16,1082 @@
+ 
+ package android.hardware.camera2.legacy;
+ 
++import android.graphics.Matrix;
++import android.graphics.Point;
++import android.graphics.Rect;
++import android.graphics.RectF;
+ import android.hardware.Camera;
++import android.hardware.camera2.params.Face;
++import android.hardware.camera2.params.MeteringRectangle;
++import android.hardware.camera2.utils.ListUtils;
++import android.hardware.camera2.utils.ParamsUtils;
++import android.hardware.camera2.utils.SizeAreaComparator;
+ import android.util.Size;
++import android.util.SizeF;
+ 
++import android.util.Log;
++
++import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.List;
+ 
+-import static com.android.internal.util.Preconditions.checkNotNull;
++import static com.android.internal.util.Preconditions.*;
+ 
+-/** Utility methods for camera API1 parameters. */
++/**
++ * Various utilities for dealing with camera API1 parameters.
++ */
+ @SuppressWarnings("deprecation")
+ public class ParameterUtils {
++    /** Upper/left minimal point of a normalized rectangle */
++    public static final int NORMALIZED_RECTANGLE_MIN = -1000;
++    /** Lower/right maximal point of a normalized rectangle */
++    public static final int NORMALIZED_RECTANGLE_MAX = 1000;
++    /** The default normalized rectangle spans the entire size of the preview viewport */
++    public static final Rect NORMALIZED_RECTANGLE_DEFAULT = new Rect(
++            NORMALIZED_RECTANGLE_MIN,
++            NORMALIZED_RECTANGLE_MIN,
++            NORMALIZED_RECTANGLE_MAX,
++            NORMALIZED_RECTANGLE_MAX);
++    /** The default normalized area uses the default normalized rectangle with a weight=1 */
++    public static final Camera.Area CAMERA_AREA_DEFAULT =
++            new Camera.Area(new Rect(NORMALIZED_RECTANGLE_DEFAULT),
++                            /*weight*/1);
++    /** Empty rectangle {@code 0x0+0,0} */
++    public static final Rect RECTANGLE_EMPTY =
++            new Rect(/*left*/0, /*top*/0, /*right*/0, /*bottom*/0);
++
++    private static final double ASPECT_RATIO_TOLERANCE = 0.05f;
++
++    /**
++     * Calculate effective/reported zoom data from a user-specified crop region.
++     */
++    public static class ZoomData {
++        /** Zoom index used by {@link Camera.Parameters#setZoom} */
++        public final int zoomIndex;
++        /** Effective crop-region given the zoom index, coordinates relative to active-array */
++        public final Rect previewCrop;
++        /** Reported crop-region given the zoom index, coordinates relative to active-array */
++        public final Rect reportedCrop;
++        /** Reported zoom ratio given the zoom index */
++        public final float reportedZoomRatio;
++
++        public ZoomData(int zoomIndex, Rect previewCrop, Rect reportedCrop,
++                float reportedZoomRatio) {
++            this.zoomIndex = zoomIndex;
++            this.previewCrop = previewCrop;
++            this.reportedCrop = reportedCrop;
++            this.reportedZoomRatio = reportedZoomRatio;
++        }
++    }
++
++    /**
++     * Calculate effective/reported metering data from a user-specified metering region.
++     */
++    public static class MeteringData {
++        /**
++         * The metering area scaled to the range of [-1000, 1000].
++         * <p>Values outside of this range are clipped to be within the range.</p>
++         */
++        public final Camera.Area meteringArea;
++        /**
++         * Effective preview metering region, coordinates relative to active-array.
++         *
++         * <p>Clipped to fit inside of the (effective) preview crop region.</p>
++         */
++        public final Rect previewMetering;
++        /**
++         * Reported metering region, coordinates relative to active-array.
++         *
++         * <p>Clipped to fit inside of the (reported) resulting crop region.</p>
++         */
++        public final Rect reportedMetering;
++
++        public MeteringData(Camera.Area meteringArea, Rect previewMetering, Rect reportedMetering) {
++            this.meteringArea = meteringArea;
++            this.previewMetering = previewMetering;
++            this.reportedMetering = reportedMetering;
++        }
++    }
++
++    /**
++     * A weighted rectangle is an arbitrary rectangle (the coordinate system is unknown) with an
++     * arbitrary weight.
++     *
++     * <p>The user of this class must know what the coordinate system ahead of time; it's
++     * then possible to convert to a more concrete type such as a metering rectangle or a face.
++     * </p>
++     *
++     * <p>When converting to a more concrete type, out-of-range values are clipped; this prevents
++     * possible illegal argument exceptions being thrown at runtime.</p>
++     */
++    public static class WeightedRectangle {
++        /** Arbitrary rectangle (the range is user-defined); never {@code null}. */
++        public final Rect rect;
++        /** Arbitrary weight (the range is user-defined). */
++        public final int weight;
++
++        /**
++         * Create a new weighted-rectangle from a non-{@code null} rectangle; the {@code weight}
++         * can be unbounded.
++         */
++        public WeightedRectangle(Rect rect, int weight) {
++            this.rect = checkNotNull(rect, "rect must not be null");
++            this.weight = weight;
++        }
++
++        /**
++         * Convert to a metering rectangle, clipping any of the values to stay within range.
++         *
++         * <p>If values are clipped, a warning is printed to logcat.</p>
++         *
++         * @return a new metering rectangle
++         */
++        public MeteringRectangle toMetering() {
++            int weight = clip(this.weight,
++                    MeteringRectangle.METERING_WEIGHT_MIN,
++                    MeteringRectangle.METERING_WEIGHT_MAX,
++                    rect,
++                    "weight");
++
++            int x = clipLower(rect.left, /*lo*/0, rect, "left");
++            int y = clipLower(rect.top, /*lo*/0, rect, "top");
++            int w = clipLower(rect.width(), /*lo*/0, rect, "width");
++            int h = clipLower(rect.height(), /*lo*/0, rect, "height");
++
++            return new MeteringRectangle(x, y, w, h, weight);
++        }
++
++        /**
++         * Convert to a face; the rect is considered to be the bounds, and the weight
++         * is considered to be the score.
++         *
++         * <p>If the score is out of range of {@value Face#SCORE_MIN}, {@value Face#SCORE_MAX},
++         * the score is clipped first and a warning is printed to logcat.</p>
++         *
++         * <p>If the id is negative, the id is changed to 0 and a warning is printed to
++         * logcat.</p>
++         *
++         * <p>All other parameters are passed-through as-is.</p>
++         *
++         * @return a new face with the optional features set
++         */
++        public Face toFace(
++                int id, Point leftEyePosition, Point rightEyePosition, Point mouthPosition) {
++            int idSafe = clipLower(id, /*lo*/0, rect, "id");
++            int score = clip(weight,
++                    Face.SCORE_MIN,
++                    Face.SCORE_MAX,
++                    rect,
++                    "score");
++
++            return new Face(rect, score, idSafe, leftEyePosition, rightEyePosition, mouthPosition);
++        }
++
++        /**
++         * Convert to a face; the rect is considered to be the bounds, and the weight
++         * is considered to be the score.
++         *
++         * <p>If the score is out of range of {@value Face#SCORE_MIN}, {@value Face#SCORE_MAX},
++         * the score is clipped first and a warning is printed to logcat.</p>
++         *
++         * <p>All other parameters are passed-through as-is.</p>
++         *
++         * @return a new face without the optional features
++         */
++        public Face toFace() {
++            int score = clip(weight,
++                    Face.SCORE_MIN,
++                    Face.SCORE_MAX,
++                    rect,
++                    "score");
++
++            return new Face(rect, score);
++        }
++
++        private static int clipLower(int value, int lo, Rect rect, String name) {
++            return clip(value, lo, /*hi*/Integer.MAX_VALUE, rect, name);
++        }
++
++        private static int clip(int value, int lo, int hi, Rect rect, String name) {
++            if (value < lo) {
++                Log.w(TAG, "toMetering - Rectangle " + rect + " "
++                        + name + " too small, clip to " + lo);
++                value = lo;
++            } else if (value > hi) {
++                Log.w(TAG, "toMetering - Rectangle " + rect + " "
++                        + name + " too small, clip to " + hi);
++                value = hi;
++            }
++
++            return value;
++        }
++    }
++
++    private static final String TAG = "ParameterUtils";
++    private static final boolean DEBUG = false;
++
++    /** getZoomRatios stores zoom ratios in 1/100 increments, e.x. a zoom of 3.2 is 320 */
+     private static final int ZOOM_RATIO_MULTIPLIER = 100;
+ 
+-    /** Convert camera API1 sizes into framework sizes. */
+-    public static Size[] convertSizeListToArray(List<Camera.Size> sizeList) {
++    /**
++     * Convert a camera API1 size into a util size
++     */
++    public static Size convertSize(Camera.Size size) {
++        checkNotNull(size, "size must not be null");
++
++        return new Size(size.width, size.height);
++    }
++
++    /**
++     * Convert a camera API1 list of sizes into a util list of sizes
++     */
++    public static List<Size> convertSizeList(List<Camera.Size> sizeList) {
+         checkNotNull(sizeList, "sizeList must not be null");
+ 
+-        Size[] sizes = new Size[sizeList.size()];
+-        int index = 0;
+-        for (Camera.Size size : sizeList) {
+-            sizes[index++] = new Size(size.width, size.height);
++        List<Size> sizes = new ArrayList<>(sizeList.size());
++        for (Camera.Size s : sizeList) {
++            sizes.add(new Size(s.width, s.height));
+         }
+         return sizes;
+     }
+ 
+-    /** Return the largest supported picture size by area. */
+-    public static Size getLargestSupportedJpegSizeByArea(Camera.Parameters parameters) {
+-        checkNotNull(parameters, "parameters must not be null");
++    /**
++     * Convert a camera API1 list of sizes into an array of sizes
++     */
++    public static Size[] convertSizeListToArray(List<Camera.Size> sizeList) {
++        checkNotNull(sizeList, "sizeList must not be null");
++
++        Size[] array = new Size[sizeList.size()];
++        int ctr = 0;
++        for (Camera.Size s : sizeList) {
++            array[ctr++] = new Size(s.width, s.height);
++        }
++        return array;
++    }
++
++    /**
++     * Check if the camera API1 list of sizes contains a size with the given dimens.
++     */
++    public static boolean containsSize(List<Camera.Size> sizeList, int width, int height) {
++        checkNotNull(sizeList, "sizeList must not be null");
++        for (Camera.Size s : sizeList) {
++            if (s.height == height && s.width == width) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    /**
++     * Returns the largest supported picture size, as compared by its area.
++     */
++    public static Size getLargestSupportedJpegSizeByArea(Camera.Parameters params) {
++        checkNotNull(params, "params must not be null");
++
++        List<Size> supportedJpegSizes = convertSizeList(params.getSupportedPictureSizes());
++        return SizeAreaComparator.findLargestByArea(supportedJpegSizes);
++    }
++
++    /**
++     * Convert a camera area into a human-readable string.
++     */
++    public static String stringFromArea(Camera.Area area) {
++        if (area == null) {
++            return null;
++        } else {
++            StringBuilder sb = new StringBuilder();
++            Rect r = area.rect;
++
++            sb.setLength(0);
++            sb.append("(["); sb.append(r.left); sb.append(',');
++            sb.append(r.top); sb.append("]["); sb.append(r.right);
++            sb.append(','); sb.append(r.bottom); sb.append(']');
++
++            sb.append(',');
++            sb.append(area.weight);
++            sb.append(')');
++
++            return sb.toString();
++        }
++    }
++
++    /**
++     * Convert a camera area list into a human-readable string
++     * @param areaList a list of areas (null is ok)
++     */
++    public static String stringFromAreaList(List<Camera.Area> areaList) {
++        StringBuilder sb = new StringBuilder();
++
++        if (areaList == null) {
++            return null;
++        }
++
++        int i = 0;
++        for (Camera.Area area : areaList) {
++            if (area == null) {
++                sb.append("null");
++            } else {
++                sb.append(stringFromArea(area));
++            }
++
++            if (i != areaList.size() - 1) {
++                sb.append(", ");
++            }
++
++            i++;
++        }
++
++        return sb.toString();
++    }
++
++    /**
++     * Calculate the closest zoom index for the user-requested crop region by rounding
++     * up to the closest (largest or equal) possible zoom crop.
++     *
++     * <p>If the requested crop region exceeds the size of the active array, it is
++     * shrunk to fit inside of the active array first.</p>
++     *
++     * <p>Since all api1 camera devices only support a discrete set of zooms, we have
++     * to translate the per-pixel-granularity requested crop region into a per-zoom-index
++     * granularity.</p>
++     *
++     * <p>Furthermore, since the zoom index and zoom levels also depends on the field-of-view
++     * of the preview, the current preview {@code streamSize} is also used.</p>
++     *
++     * <p>The calculated crop regions are then written to in-place to {@code reportedCropRegion}
++     * and {@code previewCropRegion}, in coordinates relative to the active array.</p>
++     *
++     * @param params non-{@code null} camera api1 parameters
++     * @param activeArray active array dimensions, in sensor space
++     * @param streamSize stream size dimensions, in pixels
++     * @param cropRegion user-specified crop region, in active array coordinates
++     * @param reportedCropRegion (out parameter) what the result for {@code cropRegion} looks like
++     * @param previewCropRegion (out parameter) what the visual preview crop is
++     * @return
++     *          the zoom index inclusively between 0 and {@code Parameters#getMaxZoom},
++     *          where 0 means the camera is not zoomed
++     *
++     * @throws NullPointerException if any of the args were {@code null}
++     */
++    public static int getClosestAvailableZoomCrop(
++            Camera.Parameters params, Rect activeArray,
++            Size streamSize, Rect cropRegion,
++            /*out*/
++            Rect reportedCropRegion,
++            Rect previewCropRegion) {
++        checkNotNull(params, "params must not be null");
++        checkNotNull(activeArray, "activeArray must not be null");
++        checkNotNull(streamSize, "streamSize must not be null");
++        checkNotNull(reportedCropRegion, "reportedCropRegion must not be null");
++        checkNotNull(previewCropRegion, "previewCropRegion must not be null");
++
++        Rect actualCrop = new Rect(cropRegion);
++
++        /*
++         * Shrink requested crop region to fit inside of the active array size
++         */
++        if (!actualCrop.intersect(activeArray)) {
++            Log.w(TAG, "getClosestAvailableZoomCrop - Crop region out of range; " +
++                    "setting to active array size");
++            actualCrop.set(activeArray);
++        }
++
++        Rect previewCrop = getPreviewCropRectangleUnzoomed(activeArray, streamSize);
++
++        // Make the user-requested crop region the same aspect ratio as the preview stream size
++        Rect cropRegionAsPreview =
++                shrinkToSameAspectRatioCentered(previewCrop, actualCrop);
++
++        if (DEBUG) {
++            Log.v(TAG, "getClosestAvailableZoomCrop - actualCrop = " + actualCrop);
++            Log.v(TAG,
++                    "getClosestAvailableZoomCrop - previewCrop = " + previewCrop);
++            Log.v(TAG,
++                    "getClosestAvailableZoomCrop - cropRegionAsPreview = " + cropRegionAsPreview);
++        }
++
++        /*
++         * Iterate all available zoom rectangles and find the closest zoom index
++         */
++        Rect bestReportedCropRegion = null;
++        Rect bestPreviewCropRegion = null;
++        int bestZoomIndex = -1;
++
++        List<Rect> availableReportedCropRegions =
++                getAvailableZoomCropRectangles(params, activeArray);
++        List<Rect> availablePreviewCropRegions =
++                getAvailablePreviewZoomCropRectangles(params, activeArray, streamSize);
++
++        if (DEBUG) {
++            Log.v(TAG,
++                    "getClosestAvailableZoomCrop - availableReportedCropRegions = " +
++                            ListUtils.listToString(availableReportedCropRegions));
++            Log.v(TAG,
++                    "getClosestAvailableZoomCrop - availablePreviewCropRegions = " +
++                            ListUtils.listToString(availablePreviewCropRegions));
++        }
++
++        if (availableReportedCropRegions.size() != availablePreviewCropRegions.size()) {
++            throw new AssertionError("available reported/preview crop region size mismatch");
++        }
++
++        for (int i = 0; i < availableReportedCropRegions.size(); ++i) {
++            Rect currentPreviewCropRegion = availablePreviewCropRegions.get(i);
++            Rect currentReportedCropRegion = availableReportedCropRegions.get(i);
++
++            boolean isBest;
++            if (bestZoomIndex == -1) {
++                isBest = true;
++            } else if (currentPreviewCropRegion.width() >= cropRegionAsPreview.width() &&
++                    currentPreviewCropRegion.height() >= cropRegionAsPreview.height()) {
++                isBest = true;
++            } else {
++                isBest = false;
++            }
++
++            // Sizes are sorted largest-to-smallest, so once the available crop is too small,
++            // we the rest are too small. Furthermore, this is the final best crop,
++            // since its the largest crop that still fits the requested crop
++            if (isBest) {
++                bestPreviewCropRegion = currentPreviewCropRegion;
++                bestReportedCropRegion = currentReportedCropRegion;
++                bestZoomIndex = i;
++            } else {
++                break;
++            }
++        }
++
++        if (bestZoomIndex == -1) {
++            // Even in the worst case, we should always at least return 0 here
++            throw new AssertionError("Should've found at least one valid zoom index");
++        }
++
++        // Write the rectangles in-place
++        reportedCropRegion.set(bestReportedCropRegion);
++        previewCropRegion.set(bestPreviewCropRegion);
++
++        return bestZoomIndex;
++    }
++
++    /**
++     * Calculate the effective crop rectangle for this preview viewport;
++     * assumes the preview is centered to the sensor and scaled to fit across one of the dimensions
++     * without skewing.
++     *
++     * <p>The preview size must be a subset of the active array size; the resulting
++     * rectangle will also be a subset of the active array rectangle.</p>
++     *
++     * <p>The unzoomed crop rectangle is calculated only.</p>
++     *
++     * @param activeArray active array dimensions, in sensor space
++     * @param previewSize size of the preview buffer render target, in pixels (not in sensor space)
++     * @return a rectangle which serves as the preview stream's effective crop region (unzoomed),
++     *         in sensor space
++     *
++     * @throws NullPointerException
++     *          if any of the args were {@code null}
++     * @throws IllegalArgumentException
++     *          if {@code previewSize} is wider or taller than {@code activeArray}
++     */
++    private static Rect getPreviewCropRectangleUnzoomed(Rect activeArray, Size previewSize) {
++        if (previewSize.getWidth() > activeArray.width()) {
++            throw new IllegalArgumentException("previewSize must not be wider than activeArray");
++        } else if (previewSize.getHeight() > activeArray.height()) {
++            throw new IllegalArgumentException("previewSize must not be taller than activeArray");
++        }
++
++        float aspectRatioArray = activeArray.width() * 1.0f / activeArray.height();
++        float aspectRatioPreview = previewSize.getWidth() * 1.0f / previewSize.getHeight();
++
++        float cropH, cropW;
++        if (Math.abs(aspectRatioPreview - aspectRatioArray) < ASPECT_RATIO_TOLERANCE) {
++            cropH = activeArray.height();
++            cropW = activeArray.width();
++        } else if (aspectRatioPreview < aspectRatioArray) {
++            // The new width must be smaller than the height, so scale the width by AR
++            cropH = activeArray.height();
++            cropW = cropH * aspectRatioPreview;
++        } else {
++            // The new height must be smaller (or equal) than the width, so scale the height by AR
++            cropW = activeArray.width();
++            cropH = cropW / aspectRatioPreview;
++        }
++
++        Matrix translateMatrix = new Matrix();
++        RectF cropRect = new RectF(/*left*/0, /*top*/0, cropW, cropH);
++
++        // Now center the crop rectangle so its center is in the center of the active array
++        translateMatrix.setTranslate(activeArray.exactCenterX(), activeArray.exactCenterY());
++        translateMatrix.postTranslate(-cropRect.centerX(), -cropRect.centerY());
++
++        translateMatrix.mapRect(/*inout*/cropRect);
++
++        // Round the rect corners towards the nearest integer values
++        return ParamsUtils.createRect(cropRect);
++    }
++
++    /**
++     * Shrink the {@code shrinkTarget} rectangle to snugly fit inside of {@code reference};
++     * the aspect ratio of {@code shrinkTarget} will change to be the same aspect ratio as
++     * {@code reference}.
++     *
++     * <p>At most a single dimension will scale (down). Both dimensions will never be scaled.</p>
++     *
++     * @param reference the rectangle whose aspect ratio will be used as the new aspect ratio
++     * @param shrinkTarget the rectangle which will be scaled down to have a new aspect ratio
++     *
++     * @return a new rectangle, a subset of {@code shrinkTarget},
++     *          whose aspect ratio will match that of {@code reference}
++     */
++    private static Rect shrinkToSameAspectRatioCentered(Rect reference, Rect shrinkTarget) {
++        float aspectRatioReference = reference.width() * 1.0f / reference.height();
++        float aspectRatioShrinkTarget = shrinkTarget.width() * 1.0f / shrinkTarget.height();
++
++        float cropH, cropW;
++        if (aspectRatioShrinkTarget < aspectRatioReference) {
++            // The new width must be smaller than the height, so scale the width by AR
++            cropH = reference.height();
++            cropW = cropH * aspectRatioShrinkTarget;
++        } else {
++            // The new height must be smaller (or equal) than the width, so scale the height by AR
++            cropW = reference.width();
++            cropH = cropW / aspectRatioShrinkTarget;
++        }
++
++        Matrix translateMatrix = new Matrix();
++        RectF shrunkRect = new RectF(shrinkTarget);
++
++        // Scale the rectangle down, but keep its center in the same place as before
++        translateMatrix.setScale(cropW / reference.width(), cropH / reference.height(),
++                shrinkTarget.exactCenterX(), shrinkTarget.exactCenterY());
++
++        translateMatrix.mapRect(/*inout*/shrunkRect);
++
++        return ParamsUtils.createRect(shrunkRect);
++    }
++
++    /**
++     * Get the available 'crop' (zoom) rectangles for this camera that will be reported
++     * via a {@code CaptureResult} when a zoom is requested.
++     *
++     * <p>These crops ignores the underlying preview buffer size, and will always be reported
++     * the same values regardless of what configuration of outputs is used.</p>
++     *
++     * <p>When zoom is supported, this will return a list of {@code 1 + #getMaxZoom} size,
++     * where each crop rectangle corresponds to a zoom ratio (and is centered at the middle).</p>
++     *
++     * <p>Each crop rectangle is changed to have the same aspect ratio as {@code streamSize},
++     * by shrinking the rectangle if necessary.</p>
++     *
++     * <p>To get the reported crop region when applying a zoom to the sensor, use {@code streamSize}
++     * = {@code activeArray size}.</p>
++     *
++     * @param params non-{@code null} camera api1 parameters
++     * @param activeArray active array dimensions, in sensor space
++     * @param streamSize stream size dimensions, in pixels
++     *
++     * @return a list of available zoom rectangles, sorted from least zoomed to most zoomed
++     */
++    public static List<Rect> getAvailableZoomCropRectangles(
++            Camera.Parameters params, Rect activeArray) {
++        checkNotNull(params, "params must not be null");
++        checkNotNull(activeArray, "activeArray must not be null");
++
++        return getAvailableCropRectangles(params, activeArray, ParamsUtils.createSize(activeArray));
++    }
++
++    /**
++     * Get the available 'crop' (zoom) rectangles for this camera.
++     *
++     * <p>This is the effective (real) crop that is applied by the camera api1 device
++     * when projecting the zoom onto the intermediate preview buffer. Use this when
++     * deciding which zoom ratio to apply.</p>
++     *
++     * <p>When zoom is supported, this will return a list of {@code 1 + #getMaxZoom} size,
++     * where each crop rectangle corresponds to a zoom ratio (and is centered at the middle).</p>
++     *
++     * <p>Each crop rectangle is changed to have the same aspect ratio as {@code streamSize},
++     * by shrinking the rectangle if necessary.</p>
++     *
++     * <p>To get the reported crop region when applying a zoom to the sensor, use {@code streamSize}
++     * = {@code activeArray size}.</p>
++     *
++     * @param params non-{@code null} camera api1 parameters
++     * @param activeArray active array dimensions, in sensor space
++     * @param streamSize stream size dimensions, in pixels
++     *
++     * @return a list of available zoom rectangles, sorted from least zoomed to most zoomed
++     */
++    public static List<Rect> getAvailablePreviewZoomCropRectangles(Camera.Parameters params,
++            Rect activeArray, Size previewSize) {
++        checkNotNull(params, "params must not be null");
++        checkNotNull(activeArray, "activeArray must not be null");
++        checkNotNull(previewSize, "previewSize must not be null");
++
++        return getAvailableCropRectangles(params, activeArray, previewSize);
++    }
++
++    /**
++     * Get the available 'crop' (zoom) rectangles for this camera.
++     *
++     * <p>When zoom is supported, this will return a list of {@code 1 + #getMaxZoom} size,
++     * where each crop rectangle corresponds to a zoom ratio (and is centered at the middle).</p>
++     *
++     * <p>Each crop rectangle is changed to have the same aspect ratio as {@code streamSize},
++     * by shrinking the rectangle if necessary.</p>
++     *
++     * <p>To get the reported crop region when applying a zoom to the sensor, use {@code streamSize}
++     * = {@code activeArray size}.</p>
++     *
++     * @param params non-{@code null} camera api1 parameters
++     * @param activeArray active array dimensions, in sensor space
++     * @param streamSize stream size dimensions, in pixels
++     *
++     * @return a list of available zoom rectangles, sorted from least zoomed to most zoomed
++     */
++    private static List<Rect> getAvailableCropRectangles(Camera.Parameters params,
++            Rect activeArray, Size streamSize) {
++        checkNotNull(params, "params must not be null");
++        checkNotNull(activeArray, "activeArray must not be null");
++        checkNotNull(streamSize, "streamSize must not be null");
++
++        // TODO: change all uses of Rect activeArray to Size activeArray,
++        // since we want the crop to be active-array relative, not pixel-array relative
++
++        Rect unzoomedStreamCrop = getPreviewCropRectangleUnzoomed(activeArray, streamSize);
++
++        if (!params.isZoomSupported()) {
++            // Trivial case: No zoom -> only support the full size as the crop region
++            return new ArrayList<>(Arrays.asList(unzoomedStreamCrop));
++        }
++
++        List<Rect> zoomCropRectangles = new ArrayList<>(params.getMaxZoom() + 1);
++        Matrix scaleMatrix = new Matrix();
++        RectF scaledRect = new RectF();
++
++        for (int zoom : params.getZoomRatios()) {
++            float shrinkRatio = ZOOM_RATIO_MULTIPLIER * 1.0f / zoom; // normalize to 1.0 and smaller
++
++            // set scaledRect to unzoomedStreamCrop
++            ParamsUtils.convertRectF(unzoomedStreamCrop, /*out*/scaledRect);
++
++            scaleMatrix.setScale(
++                    shrinkRatio, shrinkRatio,
++                    activeArray.exactCenterX(),
++                    activeArray.exactCenterY());
++
++            scaleMatrix.mapRect(scaledRect);
++
++            Rect intRect = ParamsUtils.createRect(scaledRect);
++
++            // Round the rect corners towards the nearest integer values
++            zoomCropRectangles.add(intRect);
++        }
++
++        return zoomCropRectangles;
++    }
++
++    /**
++     * Get the largest possible zoom ratio (normalized to {@code 1.0f} and higher)
++     * that the camera can support.
++     *
++     * <p>If the camera does not support zoom, it always returns {@code 1.0f}.</p>
++     *
++     * @param params non-{@code null} camera api1 parameters
++     * @return normalized max zoom ratio, at least {@code 1.0f}
++     */
++    public static float getMaxZoomRatio(Camera.Parameters params) {
++        if (!params.isZoomSupported()) {
++            return 1.0f; // no zoom
++        }
++
++        List<Integer> zoomRatios = params.getZoomRatios(); // sorted smallest->largest
++        int zoom = zoomRatios.get(zoomRatios.size() - 1); // largest zoom ratio
++        float zoomRatio = zoom * 1.0f / ZOOM_RATIO_MULTIPLIER; // normalize to 1.0 and smaller
+ 
+-        Size[] jpegSizes = convertSizeListToArray(parameters.getSupportedPictureSizes());
+-        return android.hardware.camera2.utils.SizeAreaComparator.findLargestByArea(
+-                Arrays.asList(jpegSizes));
++        return zoomRatio;
+     }
+ 
+-    /** Return the maximum zoom ratio reported by the API1 camera. */
+-    public static float getMaxZoomRatio(Camera.Parameters parameters) {
+-        if (!parameters.isZoomSupported()) {
+-            return 1.0f;
++    /**
++     * Returns the component-wise zoom ratio (each greater or equal than {@code 1.0});
++     * largest values means more zoom.
++     *
++     * @param activeArraySize active array size of the sensor (e.g. max jpeg size)
++     * @param cropSize size of the crop/zoom
++     *
++     * @return {@link SizeF} with width/height being the component-wise zoom ratio
++     *
++     * @throws NullPointerException if any of the args were {@code null}
++     * @throws IllegalArgumentException if any component of {@code cropSize} was {@code 0}
++     */
++    private static SizeF getZoomRatio(Size activeArraySize, Size cropSize) {
++        checkNotNull(activeArraySize, "activeArraySize must not be null");
++        checkNotNull(cropSize, "cropSize must not be null");
++        checkArgumentPositive(cropSize.getWidth(), "cropSize.width must be positive");
++        checkArgumentPositive(cropSize.getHeight(), "cropSize.height must be positive");
++
++        float zoomRatioWidth = activeArraySize.getWidth() * 1.0f / cropSize.getWidth();
++        float zoomRatioHeight = activeArraySize.getHeight() * 1.0f / cropSize.getHeight();
++
++        return new SizeF(zoomRatioWidth, zoomRatioHeight);
++    }
++
++    /**
++     * Convert the user-specified crop region/zoom into zoom data; which can be used
++     * to set the parameters to a specific zoom index, or to report back to the user what
++     * the actual zoom was, or for other calculations requiring the current preview crop region.
++     *
++     * <p>None of the parameters are mutated.<p>
++     *
++     * @param activeArraySize active array size of the sensor (e.g. max jpeg size)
++     * @param cropRegion the user-specified crop region
++     * @param zoomRatio the user-specified zoom ratio
++     * @param previewSize the current preview size (in pixels)
++     * @param params the current camera parameters (not mutated)
++     *
++     * @return the zoom index, and the effective/reported crop regions (relative to active array)
++     */
++    public static ZoomData convertToLegacyZoom(Rect activeArraySize, Rect
++            cropRegion, Float zoomRatio, Size previewSize, Camera.Parameters params) {
++        final float FLOAT_EQUAL_THRESHOLD = 0.0001f;
++        if (zoomRatio != null &&
++                Math.abs(1.0f - zoomRatio) > FLOAT_EQUAL_THRESHOLD) {
++            // User uses CONTROL_ZOOM_RATIO to control zoom
++            return convertZoomRatio(activeArraySize, zoomRatio, previewSize, params);
+         }
+ 
+-        List<Integer> zoomRatios = parameters.getZoomRatios();
+-        int maximumRatio = zoomRatios.get(zoomRatios.size() - 1);
+-        return maximumRatio * 1.0f / ZOOM_RATIO_MULTIPLIER;
++        return convertScalerCropRegion(activeArraySize, cropRegion, previewSize, params);
+     }
+ 
++    /**
++     * Convert the user-specified zoom ratio into zoom data; which can be used
++     * to set the parameters to a specific zoom index, or to report back to the user what the
++     * actual zoom was, or for other calculations requiring the current preview crop region.
++     *
++     * <p>None of the parameters are mutated.</p>
++     *
++     * @param activeArraySize active array size of the sensor (e.g. max jpeg size)
++     * @param zoomRatio the current zoom ratio
++     * @param previewSize the current preview size (in pixels)
++     * @param params the current camera parameters (not mutated)
++     *
++     * @return the zoom index, and the effective/reported crop regions (relative to active array)
++     */
++    public static ZoomData convertZoomRatio(Rect activeArraySize, float zoomRatio,
++            Size previewSize, Camera.Parameters params) {
++        if (DEBUG) {
++            Log.v(TAG, "convertZoomRatio - user zoom ratio was " + zoomRatio);
++        }
++
++        List<Rect> availableReportedCropRegions =
++                getAvailableZoomCropRectangles(params, activeArraySize);
++        List<Rect> availablePreviewCropRegions =
++                getAvailablePreviewZoomCropRectangles(params, activeArraySize, previewSize);
++        if (availableReportedCropRegions.size() != availablePreviewCropRegions.size()) {
++            throw new AssertionError("available reported/preview crop region size mismatch");
++        }
++
++        // Find the best matched legacy zoom ratio for the requested camera2 zoom ratio.
++        int bestZoomIndex = 0;
++        Rect reportedCropRegion = new Rect(availableReportedCropRegions.get(0));
++        Rect previewCropRegion = new Rect(availablePreviewCropRegions.get(0));
++        float reportedZoomRatio = 1.0f;
++        if (params.isZoomSupported()) {
++            List<Integer> zoomRatios = params.getZoomRatios();
++            for (int i = 1; i < zoomRatios.size(); i++) {
++                if (zoomRatio * ZOOM_RATIO_MULTIPLIER >= zoomRatios.get(i)) {
++                    bestZoomIndex = i;
++                    reportedCropRegion = availableReportedCropRegions.get(i);
++                    previewCropRegion = availablePreviewCropRegions.get(i);
++                    reportedZoomRatio = zoomRatios.get(i);
++                } else {
++                    break;
++                }
++            }
++        }
++
++        if (DEBUG) {
++            Log.v(TAG, "convertZoomRatio - zoom calculated to: " +
++                    "zoomIndex = " + bestZoomIndex +
++                    ", reported crop region = " + reportedCropRegion +
++                    ", preview crop region = " + previewCropRegion +
++                    ", reported zoom ratio = " + reportedZoomRatio);
++        }
++
++        return new ZoomData(bestZoomIndex, reportedCropRegion,
++                previewCropRegion, reportedZoomRatio);
++    }
++
++    /**
++     * Convert the user-specified crop region into zoom data; which can be used
++     * to set the parameters to a specific zoom index, or to report back to the user what the
++     * actual zoom was, or for other calculations requiring the current preview crop region.
++     *
++     * <p>None of the parameters are mutated.</p>
++     *
++     * @param activeArraySize active array size of the sensor (e.g. max jpeg size)
++     * @param cropRegion the user-specified crop region
++     * @param previewSize the current preview size (in pixels)
++     * @param params the current camera parameters (not mutated)
++     *
++     * @return the zoom index, and the effective/reported crop regions (relative to active array)
++     */
++    public static ZoomData convertScalerCropRegion(Rect activeArraySize, Rect
++            cropRegion, Size previewSize, Camera.Parameters params) {
++        Rect activeArraySizeOnly = new Rect(
++                /*left*/0, /*top*/0,
++                activeArraySize.width(), activeArraySize.height());
++
++        Rect userCropRegion = cropRegion;
++
++        if (userCropRegion == null) {
++            userCropRegion = activeArraySizeOnly;
++        }
++
++        if (DEBUG) {
++            Log.v(TAG, "convertScalerCropRegion - user crop region was " + userCropRegion);
++        }
++
++        final Rect reportedCropRegion = new Rect();
++        final Rect previewCropRegion = new Rect();
++        final int zoomIdx = ParameterUtils.getClosestAvailableZoomCrop(params, activeArraySizeOnly,
++                previewSize, userCropRegion,
++                /*out*/reportedCropRegion, /*out*/previewCropRegion);
++        final float reportedZoomRatio = 1.0f;
++
++        if (DEBUG) {
++            Log.v(TAG, "convertScalerCropRegion - zoom calculated to: " +
++                    "zoomIndex = " + zoomIdx +
++                    ", reported crop region = " + reportedCropRegion +
++                    ", preview crop region = " + previewCropRegion +
++                    ", reported zoom ratio = " + reportedZoomRatio);
++        }
++
++        return new ZoomData(zoomIdx, previewCropRegion, reportedCropRegion, reportedZoomRatio);
++    }
++
++    /**
++     * Calculate the actual/effective/reported normalized rectangle data from a metering
++     * rectangle.
++     *
++     * <p>If any of the rectangles are out-of-range of their intended bounding box,
++     * the {@link #RECTANGLE_EMPTY empty rectangle} is substituted instead
++     * (with a weight of {@code 0}).</p>
++     *
++     * <p>The metering rectangle is bound by the crop region (effective/reported respectively).
++     * The metering {@link Camera.Area area} is bound by {@code [-1000, 1000]}.</p>
++     *
++     * <p>No parameters are mutated; returns the new metering data.</p>
++     *
++     * @param activeArraySize active array size of the sensor (e.g. max jpeg size)
++     * @param meteringRect the user-specified metering rectangle
++     * @param zoomData the calculated zoom data corresponding to this request
++     *
++     * @return the metering area, the reported/effective metering rectangles
++     */
++    public static MeteringData convertMeteringRectangleToLegacy(
++            Rect activeArray, MeteringRectangle meteringRect, ZoomData zoomData) {
++        Rect previewCrop = zoomData.previewCrop;
++
++        float scaleW = (NORMALIZED_RECTANGLE_MAX - NORMALIZED_RECTANGLE_MIN) * 1.0f /
++                previewCrop.width();
++        float scaleH = (NORMALIZED_RECTANGLE_MAX - NORMALIZED_RECTANGLE_MIN) * 1.0f /
++                previewCrop.height();
++
++        Matrix transform = new Matrix();
++        // Move the preview crop so that top,left is at (0,0), otherwise after scaling
++        // the corner bounds will be outside of [-1000, 1000]
++        transform.setTranslate(-previewCrop.left, -previewCrop.top);
++        // Scale into [0, 2000] range about the center of the preview
++        transform.postScale(scaleW, scaleH);
++        // Move so that top left of a typical rect is at [-1000, -1000]
++        transform.postTranslate(/*dx*/NORMALIZED_RECTANGLE_MIN, /*dy*/NORMALIZED_RECTANGLE_MIN);
++
++        /*
++         * Calculate the preview metering region (effective), and the camera1 api
++         * normalized metering region.
++         */
++        Rect normalizedRegionUnbounded = ParamsUtils.mapRect(transform, meteringRect.getRect());
++
++        /*
++         * Try to intersect normalized area with [-1000, 1000] rectangle; otherwise
++         * it's completely out of range
++         */
++        Rect normalizedIntersected = new Rect(normalizedRegionUnbounded);
++
++        Camera.Area meteringArea;
++        if (!normalizedIntersected.intersect(NORMALIZED_RECTANGLE_DEFAULT)) {
++            Log.w(TAG,
++                    "convertMeteringRectangleToLegacy - metering rectangle too small, " +
++                    "no metering will be done");
++            normalizedIntersected.set(RECTANGLE_EMPTY);
++            meteringArea = new Camera.Area(RECTANGLE_EMPTY,
++                    MeteringRectangle.METERING_WEIGHT_DONT_CARE);
++        } else {
++            meteringArea = new Camera.Area(normalizedIntersected,
++                    meteringRect.getMeteringWeight());
++        }
++
++        /*
++         * Calculate effective preview metering region
++         */
++        Rect previewMetering = meteringRect.getRect();
++        if (!previewMetering.intersect(previewCrop)) {
++            previewMetering.set(RECTANGLE_EMPTY);
++        }
++
++        /*
++         * Calculate effective reported metering region
++         * - Transform the calculated metering area back into active array space
++         * - Clip it to be a subset of the reported crop region
++         */
++        Rect reportedMetering;
++        {
++            Camera.Area normalizedAreaUnbounded = new Camera.Area(
++                    normalizedRegionUnbounded, meteringRect.getMeteringWeight());
++            WeightedRectangle reportedMeteringRect = convertCameraAreaToActiveArrayRectangle(
++                    activeArray, zoomData, normalizedAreaUnbounded, /*usePreviewCrop*/false);
++            reportedMetering = reportedMeteringRect.rect;
++        }
++
++        if (DEBUG) {
++            Log.v(TAG, String.format(
++                    "convertMeteringRectangleToLegacy - activeArray = %s, meteringRect = %s, " +
++                    "previewCrop = %s, meteringArea = %s, previewMetering = %s, " +
++                    "reportedMetering = %s, normalizedRegionUnbounded = %s",
++                    activeArray, meteringRect,
++                    previewCrop, stringFromArea(meteringArea), previewMetering,
++                    reportedMetering, normalizedRegionUnbounded));
++        }
++
++        return new MeteringData(meteringArea, previewMetering, reportedMetering);
++    }
++
++    /**
++     * Convert the normalized camera area from [-1000, 1000] coordinate space
++     * into the active array-based coordinate space.
++     *
++     * <p>Values out of range are clipped to be within the resulting (reported) crop
++     * region. It is possible to have values larger than the preview crop.</p>
++     *
++     * <p>Weights out of range of [0, 1000] are clipped to be within the range.</p>
++     *
++     * @param activeArraySize active array size of the sensor (e.g. max jpeg size)
++     * @param zoomData the calculated zoom data corresponding to this request
++     * @param area the normalized camera area
++     *
++     * @return the weighed rectangle in active array coordinate space, with the weight
++     */
++    public static WeightedRectangle convertCameraAreaToActiveArrayRectangle(
++            Rect activeArray, ZoomData zoomData, Camera.Area area) {
++        return convertCameraAreaToActiveArrayRectangle(activeArray, zoomData, area,
++                /*usePreviewCrop*/true);
++    }
++
++    /**
++     * Convert an api1 face into an active-array based api2 face.
++     *
++     * <p>Out-of-ranges scores and ids will be clipped to be within range (with a warning).</p>
++     *
++     * @param face a non-{@code null} api1 face
++     * @param activeArraySize active array size of the sensor (e.g. max jpeg size)
++     * @param zoomData the calculated zoom data corresponding to this request
++     *
++     * @return a non-{@code null} api2 face
++     *
++     * @throws NullPointerException if the {@code face} was {@code null}
++     */
++    public static Face convertFaceFromLegacy(Camera.Face face, Rect activeArray,
++            ZoomData zoomData) {
++        checkNotNull(face, "face must not be null");
++
++        Face api2Face;
++
++        Camera.Area fakeArea = new Camera.Area(face.rect, /*weight*/1);
++
++        WeightedRectangle faceRect =
++                convertCameraAreaToActiveArrayRectangle(activeArray, zoomData, fakeArea);
++
++        Point leftEye = face.leftEye, rightEye = face.rightEye, mouth = face.mouth;
++        if (leftEye != null && rightEye != null && mouth != null && leftEye.x != -2000 &&
++                leftEye.y != -2000 && rightEye.x != -2000 && rightEye.y != -2000 &&
++                mouth.x != -2000 && mouth.y != -2000) {
++            leftEye = convertCameraPointToActiveArrayPoint(activeArray, zoomData,
++                    leftEye, /*usePreviewCrop*/true);
++            rightEye = convertCameraPointToActiveArrayPoint(activeArray, zoomData,
++                    leftEye, /*usePreviewCrop*/true);
++            mouth = convertCameraPointToActiveArrayPoint(activeArray, zoomData,
++                    leftEye, /*usePreviewCrop*/true);
++
++            api2Face = faceRect.toFace(face.id, leftEye, rightEye, mouth);
++        } else {
++            api2Face = faceRect.toFace();
++        }
++
++        return api2Face;
++    }
++
++    private static Point convertCameraPointToActiveArrayPoint(
++            Rect activeArray, ZoomData zoomData, Point point, boolean usePreviewCrop) {
++        Rect pointedRect = new Rect(point.x, point.y, point.x, point.y);
++        Camera.Area pointedArea = new Camera.Area(pointedRect, /*weight*/1);
++
++        WeightedRectangle adjustedRect =
++                convertCameraAreaToActiveArrayRectangle(activeArray,
++                        zoomData, pointedArea, usePreviewCrop);
++
++        Point transformedPoint = new Point(adjustedRect.rect.left, adjustedRect.rect.top);
++
++        return transformedPoint;
++    }
++
++    private static WeightedRectangle convertCameraAreaToActiveArrayRectangle(
++            Rect activeArray, ZoomData zoomData, Camera.Area area, boolean usePreviewCrop) {
++        Rect previewCrop = zoomData.previewCrop;
++        Rect reportedCrop = zoomData.reportedCrop;
++
++        float scaleW = previewCrop.width() * 1.0f /
++                (NORMALIZED_RECTANGLE_MAX - NORMALIZED_RECTANGLE_MIN);
++        float scaleH = previewCrop.height() * 1.0f /
++                (NORMALIZED_RECTANGLE_MAX - NORMALIZED_RECTANGLE_MIN);
++
++        /*
++         * Calculate the reported metering region from the non-intersected normalized region
++         * by scaling and translating back into active array-relative coordinates.
++         */
++        Matrix transform = new Matrix();
++
++        // Move top left from (-1000, -1000) to (0, 0)
++        transform.setTranslate(/*dx*/NORMALIZED_RECTANGLE_MAX, /*dy*/NORMALIZED_RECTANGLE_MAX);
++
++        // Scale from [0, 2000] back into the preview rectangle
++        transform.postScale(scaleW, scaleH);
++
++        // Move the rect so that the [-1000,-1000] point ends up at the preview [left, top]
++        transform.postTranslate(previewCrop.left, previewCrop.top);
++
++        Rect cropToIntersectAgainst = usePreviewCrop ? previewCrop : reportedCrop;
++
++        // Now apply the transformation backwards to get the reported metering region
++        Rect reportedMetering = ParamsUtils.mapRect(transform, area.rect);
++        // Intersect it with the crop region, to avoid reporting out-of-bounds
++        // metering regions
++        if (!reportedMetering.intersect(cropToIntersectAgainst)) {
++            reportedMetering.set(RECTANGLE_EMPTY);
++        }
++
++        int weight = area.weight;
++        if (weight < MeteringRectangle.METERING_WEIGHT_MIN) {
++            Log.w(TAG,
++                    "convertCameraAreaToMeteringRectangle - rectangle "
++                            + stringFromArea(area) + " has too small weight, clip to 0");
++            weight = 0;
++        }
++
++        return new WeightedRectangle(reportedMetering, area.weight);
++    }
++
++
+     private ParameterUtils() {
+         throw new AssertionError();
+     }

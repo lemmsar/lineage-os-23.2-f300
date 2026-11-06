@@ -1,0 +1,38 @@
+#!/bin/bash
+# Runs inside the build container (started by ./f300 build): syncs the source, applies
+# legacy_support_patches and patches/, builds the zip, and makes the images TWRP writes with dd.
+# Environment: MANIFEST_BRANCH=<branch of this clone>, SYNC=1|0, JOBS=<parallel jobs>.
+set -eo pipefail
+R=/mnt/lineage-os-23.2-f300
+. "$R/build.env"
+export USE_CCACHE=1 CCACHE_EXEC=/usr/bin/ccache CCACHE_DIR=/ccache
+ccache -M "${CCACHE_SIZE:-60G}" >/dev/null
+cd /src
+
+if [ "$SYNC" = 1 ]; then
+  echo "[$(date)] sync ($MANIFEST_BRANCH)"
+  # This clone is the manifest repository; manifests/pinned.xml fixes every project's revision.
+  rm -rf .repo/local_manifests
+  repo init -u "file://$R" -b "$MANIFEST_BRANCH" -m manifests/pinned.xml $REPO_INIT_ARGS
+  # -d puts every project back on its manifest revision, dropping patches applied by a previous run.
+  for attempt in 1 2 3; do
+    repo sync -c -d --force-sync --no-tags --no-clone-bundle -j"${SYNC_JOBS:-8}" && break
+    [ "$attempt" = 3 ] && exit 1
+    sleep 30
+  done
+  echo "[$(date)] apply patches"
+  "$R/scripts/apply-patches.sh" /src
+  "$R/scripts/check-trees.sh" /src || echo "warning: the tree differs from the published build (see above)"
+fi
+
+echo "[$(date)] build"
+source build/envsetup.sh
+lunch "$LUNCH"
+m -j"$JOBS" bacon
+zip=$(ls -t "$OUT"/lineage-*-UNOFFICIAL-f300.zip | head -1)
+name=$(basename "$zip")
+cp "$zip" "/dist/$name"
+(cd /dist && sha256sum "$name" > "$name.sha256")
+echo "[$(date)] images for TWRP"
+python3 "$R/scripts/zip2img.py" "/dist/$name" "/dist/${name%.zip}"
+echo "[$(date)] BUILD OK: dist/$name, dist/${name%.zip}/"

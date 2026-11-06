@@ -1,0 +1,32 @@
+From 72985eeca9adfc52e0534368b6357a76a363286d Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 1 Nov 2026 01:53:22 +0900
+Subject: [PATCH] camera2 legacy: report a failed camera1 connect as a device
+ error
+
+Camera.connect() drops the service error, so camera1 reports every connect
+failure as -EACCES, which reached the app as ERROR_CAMERA_DISABLED. Camera2
+apps give up on that for good (Aperture closes), even when the camera only
+was busy or its HAL was restarting. A device error makes them reopen.
+---
+ .../hardware/camera2/legacy/CameraDeviceUserShim.java      | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java b/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
+index 243fda01b..beaf458c9 100644
+--- a/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
++++ b/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
+@@ -407,6 +407,13 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+         Camera legacyCamera = init.getCamera();
+         try {
+             int initErrors = init.waitForOpen(OPEN_CAMERA_TIMEOUT_MS);
++            // Camera.connect() drops the service error, so camera1 reports every connect
++            // failure (camera busy, HAL open failure) as -EACCES, which would reach the app as
++            // ERROR_CAMERA_DISABLED: camera2 apps give up on that for good. Report a device
++            // error instead, which they recover from by reopening.
++            if (initErrors == -EACCES) {
++                initErrors = LegacyExceptionUtils.INVALID_OPERATION;
++            }
+             LegacyExceptionUtils.throwOnServiceError(initErrors);
+ 
+             // Camera2 clients suppress shutter sounds through the API1 connection.

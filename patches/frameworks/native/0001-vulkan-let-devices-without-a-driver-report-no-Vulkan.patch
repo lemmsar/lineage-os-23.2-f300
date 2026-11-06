@@ -1,0 +1,91 @@
+From c0d3fd1454c3cf8064dde9c63f122ae97fcf4445 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Fri, 6 Nov 2026 20:57:53 +0900
+Subject: [PATCH] vulkan: let devices without a driver report no Vulkan
+
+Without a Vulkan driver the stub HAL still reports Vulkan 1.3 or 1.4 from
+vkEnumerateInstanceVersion() and creates instances that have no physical
+devices. Apps that pick their renderer from that abort on such a device (the
+KakaoNavi map SDK: "Cannot find any physical device"). With
+ro.vulkan.stub_incompatible_driver=true the loader reports Vulkan 1.0 and
+vkCreateInstance() returns VK_ERROR_INCOMPATIBLE_DRIVER, as the Khronos loader
+does when no driver is installed, and such apps fall back to OpenGL ES.
+Other devices are not affected.
+
+Change-Id: Ia55c10570809601ef718f013c39bc3b32b3bf47c
+---
+ vulkan/libvulkan/api.cpp     | 6 ++++++
+ vulkan/libvulkan/driver.cpp  | 4 ++++
+ vulkan/libvulkan/driver.h    | 1 +
+ vulkan/libvulkan/stubhal.cpp | 7 +++++++
+ 4 files changed, 18 insertions(+)
+
+diff --git a/vulkan/libvulkan/api.cpp b/vulkan/libvulkan/api.cpp
+index 8451ad1..9728155 100644
+--- a/vulkan/libvulkan/api.cpp
++++ b/vulkan/libvulkan/api.cpp
+@@ -1476,6 +1476,12 @@ VkResult EnumerateInstanceVersion(uint32_t* pApiVersion) {
+     if (!EnsureInitialized())
+         return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
++    if (driver::UsingStubHal() &&
++        android::base::GetBoolProperty("ro.vulkan.stub_incompatible_driver", false)) {
++        *pApiVersion = VK_API_VERSION_1_0;
++        return VK_SUCCESS;
++    }
++
+     *pApiVersion = flags::vulkan_1_4_instance_api() ? VK_API_VERSION_1_4 : VK_API_VERSION_1_3;
+     return VK_SUCCESS;
+ }
+diff --git a/vulkan/libvulkan/driver.cpp b/vulkan/libvulkan/driver.cpp
+index caa3020..f047b3a 100644
+--- a/vulkan/libvulkan/driver.cpp
++++ b/vulkan/libvulkan/driver.cpp
+@@ -865,6 +865,10 @@ bool OpenHAL() {
+     return Hal::Open();
+ }
+ 
++bool UsingStubHal() {
++    return &Hal::Device() == &stubhal::kDevice;
++}
++
+ PFN_vkVoidFunction GetInstanceProcAddr(VkInstance instance, const char* pName) {
+     const ProcHook* hook = GetProcHook(pName);
+     if (!hook)
+diff --git a/vulkan/libvulkan/driver.h b/vulkan/libvulkan/driver.h
+index fa85dd5..c12758a 100644
+--- a/vulkan/libvulkan/driver.h
++++ b/vulkan/libvulkan/driver.h
+@@ -103,6 +103,7 @@ struct DeviceData {
+ };
+ 
+ bool OpenHAL();
++bool UsingStubHal();
+ 
+ void QueryPresentationProperties(
+     VkPhysicalDevice physicalDevice,
+diff --git a/vulkan/libvulkan/stubhal.cpp b/vulkan/libvulkan/stubhal.cpp
+index 7404b94..1852261 100644
+--- a/vulkan/libvulkan/stubhal.cpp
++++ b/vulkan/libvulkan/stubhal.cpp
+@@ -30,6 +30,7 @@
+ #include <bitset>
+ #include <mutex>
+ 
++#include <android-base/properties.h>
+ #include <log/log.h>
+ #include <hardware/hwvulkan.h>
+ 
+@@ -67,6 +68,12 @@ EnumerateInstanceLayerProperties(uint32_t* count,
+ VKAPI_ATTR VkResult CreateInstance(const VkInstanceCreateInfo* /*create_info*/,
+                                    const VkAllocationCallbacks* /*allocator*/,
+                                    VkInstance* instance) {
++    // The Khronos loader result without a driver: apps then fall back to OpenGL ES.
++    static const bool kIncompatibleDriver =
++        android::base::GetBoolProperty("ro.vulkan.stub_incompatible_driver", false);
++    if (kIncompatibleDriver)
++        return VK_ERROR_INCOMPATIBLE_DRIVER;
++
+     std::lock_guard<std::mutex> lock(g_instance_mutex);
+     for (size_t i = 0; i < kMaxInstances; i++) {
+         if (!g_instance_used[i]) {

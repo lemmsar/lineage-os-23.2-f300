@@ -1,0 +1,294 @@
+From 135099b9d2d082b04e67b477675a948444d6994c Mon Sep 17 00:00:00 2001
+From: Eirikr Hinngart
+ <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
+Date: Thu, 8 Oct 2026 13:43:35 -0700
+Subject: [PATCH] CameraSource: deep-copy the recording native handle to
+ survive HAL1 reuse (#3)
+
+* CameraSource: deep-copy the recording native handle to survive HAL1 reuse
+
+In VIDEO_BUFFER_MODE_DATA_CALLBACK_METADATA the legacy HAL1 provider recycles or
+closes the native_handle it delivered to recordingFrameHandleCallbackTimestamp
+before the pull thread reaches CameraSource::read(), so the encoder marshals a
+dangling handle and mediaserver faults in Parcel::writeNativeHandleNoDup reading
+numFds/numInts. The binder contract says the handle lives until
+releaseRecordingFrameHandle, but the msm8974 provider (CameraHardwareInterface
+edits md->pHandle) violates it.
+
+dupRecordingHandle() snapshots the handle at receipt while it is valid: it
+native_handle_create()s a CameraSource-owned handle, dups every fd (holding the
+dma-buf alive independently of the provider) and copies the ints. The metadata
+carries the copy, so read() and the OMX HIDL client always marshal a live handle.
+mMetadataHandleCopies maps each copy to its camera-owned original; release closes
+and deletes the copy and hands the original back to the HAL, preserving the
+buffer-return contract. Both the single and batch receipt paths copy; on an
+allocation failure the frame is dropped and the original returned.
+
+Fixes the mediaserver SIGSEGV recording video with the HAL1 camera on the M8
+(m8whl, msm8974); confirmed as the lifetime cause by a held-debugger run faulting
+at the metadata handle field read with the buffer-size guard already passed.
+
+* CameraSource: roll back failed native handle copies
+
+Recording handles must keep duplicated fds valid and publish only copies with tracked ownership. Check every fd duplication and ownership-map insertion, dispose failed copies, and restore timing state for dropped frames in both callback paths. git diff --check passed; the lineage-22.2 compile command is unavailable because its build outputs contain no compile_commands.json or build.ninja.
+
+* CameraSource: check skip before waiting for a memory base; signal on copy failure
+
+The memory-base wait ran before shouldSkipFrameLocked(), so a frame the skip
+check already rejects (stopped recording, past the stop time, backward
+timestamp) blocked for up to kMemoryBaseAvailableTimeoutNs before it was
+dropped. The wait now follows the skip decision, and the timing snapshot is
+taken before the skip check so a wait timeout or a failed copy restores the
+state of the preceding accepted frame.
+
+The copy and mapping failure branches return the memory base without waking
+waiters on mMemoryBaseAvailableCond, so a second waiter could time out with
+storage available. Each failure branch now signals the condition.
+
+---------
+
+(cherry picked from commit c65777bb259885374c64efdb6669aa712b0db556)
+---
+ media/libstagefright/CameraSource.cpp         | 147 +++++++++++++++++-
+ .../include/media/stagefright/CameraSource.h  |   8 +
+ 2 files changed, 151 insertions(+), 4 deletions(-)
+
+diff --git a/media/libstagefright/CameraSource.cpp b/media/libstagefright/CameraSource.cpp
+index 1f1453a..aeaa7db 100644
+--- a/media/libstagefright/CameraSource.cpp
++++ b/media/libstagefright/CameraSource.cpp
+@@ -15,6 +15,8 @@
+  */
+ 
+ #include <inttypes.h>
++#include <unistd.h>
++#include <cutils/native_handle.h>
+ 
+ //#define LOG_NDEBUG 0
+ #define LOG_TAG "CameraSource"
+@@ -50,6 +52,40 @@ namespace android {
+ 
+ static const int64_t CAMERA_SOURCE_TIMEOUT_NS = 3000000000LL;
+ 
++// Deep-copy a recording native handle into a CameraSource-owned handle: dup each
++// fd (so the underlying dma-buf outlives the camera's reuse of the original) and
++// copy the ints verbatim. The legacy HAL1 provider recycles the original handle
++// before the pull thread reads it, so the metadata must carry this copy. Returns
++// nullptr if allocation fails; the caller then drops the frame.
++static native_handle_t* dupRecordingHandle(const native_handle_t* src) {
++    if (src == nullptr) {
++        return nullptr;
++    }
++    native_handle_t* dst = native_handle_create(src->numFds, src->numInts);
++    if (dst == nullptr) {
++        return nullptr;
++    }
++    for (int i = 0; i < src->numFds; ++i) {
++        dst->data[i] = -1;
++    }
++    for (int i = 0; i < src->numFds; ++i) {
++        if (src->data[i] < 0) {
++            dst->data[i] = src->data[i];
++            continue;
++        }
++        dst->data[i] = dup(src->data[i]);
++        if (dst->data[i] < 0) {
++            native_handle_close(dst);
++            native_handle_delete(dst);
++            return nullptr;
++        }
++    }
++    for (int i = 0; i < src->numInts; ++i) {
++        dst->data[src->numFds + i] = src->data[src->numFds + i];
++    }
++    return dst;
++}
++
+ struct CameraSourceListener : public CameraListener {
+     explicit CameraSourceListener(const sp<CameraSource> &source);
+ 
+@@ -982,6 +1018,23 @@ void CameraSource::releaseRecordingFrame(const sp<IMemory>& frame) {
+         }
+ 
+         if (handle != nullptr) {
++            // The metadata carries a CameraSource-owned copy; swap it for the
++            // camera-owned original to hand back, and free the copy's dup'd fds.
++            native_handle_t* original = nullptr;
++            {
++                Mutex::Autolock handleLock(mMetadataHandleLock);
++                ssize_t idx = mMetadataHandleCopies.indexOfKey(handle);
++                if (idx >= 0) {
++                    original = mMetadataHandleCopies.valueAt(idx);
++                    mMetadataHandleCopies.removeItemsAt(idx);
++                }
++            }
++            if (original != nullptr) {
++                native_handle_close(handle);
++                native_handle_delete(handle);
++                handle = original;
++            }
++
+             ssize_t offset;
+             size_t size;
+             sp<IMemoryHeap> heap = frame->getMemory(&offset, &size);
+@@ -1245,15 +1298,31 @@ void CameraSource::recordingFrameHandleCallbackTimestamp(int64_t timestampUs,
+     Mutex::Autolock autoLock(mLock);
+     if (handle == nullptr) return;
+ 
++    // Timing state is snapshotted before the skip decision so that every
++    // drop after this point, whether from a wait timeout or a failed copy,
++    // restores the state of the preceding accepted frame.
++    const int64_t previousStartTimeUs = mStartTimeUs;
++    const int64_t previousFirstFrameTimeUs = mFirstFrameTimeUs;
++    const int64_t previousLastFrameTimestampUs = mLastFrameTimestampUs;
++    const int32_t previousNumGlitches = mNumGlitches;
++    auto restoreTiming = [&] {
++        mStartTimeUs = previousStartTimeUs;
++        mFirstFrameTimeUs = previousFirstFrameTimeUs;
++        mLastFrameTimestampUs = previousLastFrameTimestampUs;
++        mNumGlitches = previousNumGlitches;
++    };
+     if (shouldSkipFrameLocked(timestampUs)) {
+         releaseRecordingFrameHandle(handle);
+         return;
+     }
+ 
++    // A frame that the skip check accepts waits for a memory base; a frame that
++    // the check rejects never reaches this wait.
+     while (mMemoryBases.empty()) {
+         if (mMemoryBaseAvailableCond.waitRelative(mLock, kMemoryBaseAvailableTimeoutNs) ==
+                 TIMED_OUT) {
+             ALOGW("Waiting on an available memory base timed out. Dropping a recording frame.");
++            restoreTiming();
+             releaseRecordingFrameHandle(handle);
+             return;
+         }
+@@ -1264,10 +1333,38 @@ void CameraSource::recordingFrameHandleCallbackTimestamp(int64_t timestampUs,
+     sp<IMemory> data = *mMemoryBases.begin();
+     mMemoryBases.erase(mMemoryBases.begin());
+ 
+-    // Wrap native handle in sp<IMemory> so it can be pushed to mFramesReceived.
++    // Wrap a CameraSource-owned copy of the native handle in sp<IMemory> so it
++    // survives the HAL1 provider recycling the original before the pull thread
++    // reads it. The original is handed back to the camera at release.
++    native_handle_t* handleCopy = dupRecordingHandle(handle);
++    if (handleCopy == nullptr) {
++        ALOGE("Failed to copy recording native handle; dropping frame");
++        mMemoryBases.push_back(data);
++        mMemoryBaseAvailableCond.signal();
++        --mNumFramesReceived;
++        restoreTiming();
++        releaseRecordingFrameHandle(handle);
++        return;
++    }
+     VideoNativeHandleMetadata *metadata = (VideoNativeHandleMetadata*)(data->unsecurePointer());
++    status_t mappingStatus;
++    {
++        Mutex::Autolock handleLock(mMetadataHandleLock);
++        mappingStatus = mMetadataHandleCopies.add(handleCopy, handle);
++    }
++    if (mappingStatus < 0) {
++        ALOGE("Failed to track recording native handle copy; dropping frame");
++        native_handle_close(handleCopy);
++        native_handle_delete(handleCopy);
++        mMemoryBases.push_back(data);
++        mMemoryBaseAvailableCond.signal();
++        --mNumFramesReceived;
++        restoreTiming();
++        releaseRecordingFrameHandle(handle);
++        return;
++    }
+     metadata->eType = kMetadataBufferTypeNativeHandleSource;
+-    metadata->pHandle = handle;
++    metadata->pHandle = handleCopy;
+ 
+     mFramesReceived.push_back(data);
+     int64_t timeUs = mStartTimeUs + (timestampUs - mFirstFrameTimeUs);
+@@ -1294,6 +1391,17 @@ void CameraSource::recordingFrameHandleCallbackTimestampBatch(
+         ALOGV("%s: timestamp %lld us", __FUNCTION__, (long long)timestampUs);
+         if (handle == nullptr) continue;
+ 
++        // Snapshot before the skip decision; see the single-frame callback.
++        const int64_t previousStartTimeUs = mStartTimeUs;
++        const int64_t previousFirstFrameTimeUs = mFirstFrameTimeUs;
++        const int64_t previousLastFrameTimestampUs = mLastFrameTimestampUs;
++        const int32_t previousNumGlitches = mNumGlitches;
++        auto restoreTiming = [&] {
++            mStartTimeUs = previousStartTimeUs;
++            mFirstFrameTimeUs = previousFirstFrameTimeUs;
++            mLastFrameTimestampUs = previousLastFrameTimestampUs;
++            mNumGlitches = previousNumGlitches;
++        };
+         if (shouldSkipFrameLocked(timestampUs)) {
+             releaseRecordingFrameHandle(handle);
+             continue;
+@@ -1304,6 +1412,7 @@ void CameraSource::recordingFrameHandleCallbackTimestampBatch(
+             if (mMemoryBaseAvailableCond.waitRelative(mLock, kMemoryBaseAvailableTimeoutNs) ==
+                     TIMED_OUT) {
+                 ALOGW("Waiting on an available memory base timed out. Dropping a recording frame.");
++                restoreTiming();
+                 releaseRecordingFrameHandle(handle);
+                 dropped = true;
+                 break;
+@@ -1316,10 +1425,40 @@ void CameraSource::recordingFrameHandleCallbackTimestampBatch(
+         sp<IMemory> data = *mMemoryBases.begin();
+         mMemoryBases.erase(mMemoryBases.begin());
+ 
+-        // Wrap native handle in sp<IMemory> so it can be pushed to mFramesReceived.
++        // Wrap a CameraSource-owned copy of the native handle in sp<IMemory> so
++        // it survives the HAL1 provider recycling the original before the pull
++        // thread reads it. The original is handed back to the camera at release.
++        native_handle_t* handleCopy = dupRecordingHandle(handle);
++        if (handleCopy == nullptr) {
++            ALOGE("Failed to copy recording native handle; dropping batched frame");
++            mMemoryBases.push_back(data);
++            mMemoryBaseAvailableCond.signal();
++            --batchSize;
++            --mNumFramesReceived;
++            restoreTiming();
++            releaseRecordingFrameHandle(handle);
++            continue;
++        }
+         VideoNativeHandleMetadata *metadata = (VideoNativeHandleMetadata*)(data->unsecurePointer());
++        status_t mappingStatus;
++        {
++            Mutex::Autolock handleLock(mMetadataHandleLock);
++            mappingStatus = mMetadataHandleCopies.add(handleCopy, handle);
++        }
++        if (mappingStatus < 0) {
++            ALOGE("Failed to track batched recording native handle copy; dropping frame");
++            native_handle_close(handleCopy);
++            native_handle_delete(handleCopy);
++            mMemoryBases.push_back(data);
++            mMemoryBaseAvailableCond.signal();
++            --batchSize;
++            --mNumFramesReceived;
++            restoreTiming();
++            releaseRecordingFrameHandle(handle);
++            continue;
++        }
+         metadata->eType = kMetadataBufferTypeNativeHandleSource;
+-        metadata->pHandle = handle;
++        metadata->pHandle = handleCopy;
+ 
+         mFramesReceived.push_back(data);
+         int64_t timeUs = mStartTimeUs + (timestampUs - mFirstFrameTimeUs);
+diff --git a/media/libstagefright/include/media/stagefright/CameraSource.h b/media/libstagefright/include/media/stagefright/CameraSource.h
+index bcaeef4..b3a7133 100644
+--- a/media/libstagefright/include/media/stagefright/CameraSource.h
++++ b/media/libstagefright/include/media/stagefright/CameraSource.h
+@@ -272,6 +272,14 @@ private:
+     KeyedVector<ANativeWindowBuffer*, BufferItem> mReceivedBufferItemMap;
+     sp<BufferQueueListener> mBufferQueueListener;
+ 
++    // Maps a CameraSource-owned metadata handle copy (the handle read() and the
++    // encoder marshal) to the camera-owned original handed back to the HAL at
++    // release. The legacy HAL1 provider recycles or closes the original before
++    // the pull thread reads it, so the metadata carries a copy that outlives
++    // that reuse. Protected by mMetadataHandleLock.
++    Mutex mMetadataHandleLock;
++    KeyedVector<native_handle_t*, native_handle_t*> mMetadataHandleCopies;
++
+     Mutex mBatchLock; // protecting access to mInflightXXXXX members below
+     // Start of members protected by mBatchLock
+     std::deque<uint32_t> mInflightBatchSizes;

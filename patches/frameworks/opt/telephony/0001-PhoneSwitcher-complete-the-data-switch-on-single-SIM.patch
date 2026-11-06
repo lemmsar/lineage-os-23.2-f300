@@ -1,0 +1,29 @@
+From 198f12c5728b1f3bfae20d0a85863fc84c6e8aeb Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sat, 31 Oct 2026 02:47:09 +0900
+Subject: [PATCH] PhoneSwitcher: complete the data switch on single SIM legacy
+ HALs
+
+With HAL_COMMAND_ALLOW_DATA on a single SIM device no command is sent, so
+onDdsSwitchResponse never ran, the active data subscription stayed -1 and
+SystemUI showed mobile data as off (exclamation mark) while data worked.
+---
+ .../com/android/internal/telephony/data/PhoneSwitcher.java   | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
+index f81b594..9c847d3 100644
+--- a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
++++ b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
+@@ -1243,6 +1243,11 @@ public class PhoneSwitcher extends Handler {
+             // Skip ALLOW_DATA for single SIM device
+             if (mActiveModemCount > 1) {
+                 PhoneFactory.getPhone(phoneId).mCi.setDataAllowed(isPhoneActive(phoneId), message);
++            } else {
++                // Nothing to send, but the switch is done: complete it so that the active data
++                // subscription is published (SystemUI otherwise shows mobile data as off).
++                AsyncResult.forMessage(message, null, null);
++                message.sendToTarget();
+             }
+         } else if (phoneId == mPreferredDataPhoneId) {
+             // Only setPreferredDataModem if the phoneId equals to current mPreferredDataPhoneId

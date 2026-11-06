@@ -1,0 +1,62 @@
+From 3a4271541de39c286ac1e70fd65a55908cade404 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sat, 31 Oct 2026 14:19:43 +0900
+Subject: [PATCH] CameraSource: state the recording handle and timing rules
+ once
+
+The reason for copying recording handles lives on mMetadataHandleCopies;
+dupRecordingHandle() now only states its contract. The timing snapshot
+comment states the shouldSkipFrameLocked() side effect it undoes, and
+the comment that restated the skip/wait order is gone.
+---
+ media/libstagefright/CameraSource.cpp | 16 +++++-----------
+ 1 file changed, 5 insertions(+), 11 deletions(-)
+
+diff --git a/media/libstagefright/CameraSource.cpp b/media/libstagefright/CameraSource.cpp
+index 61aa25b..5fc75c0 100644
+--- a/media/libstagefright/CameraSource.cpp
++++ b/media/libstagefright/CameraSource.cpp
+@@ -52,11 +52,8 @@ namespace android {
+ 
+ static const int64_t CAMERA_SOURCE_TIMEOUT_NS = 3000000000LL;
+ 
+-// Deep-copy a recording native handle into a CameraSource-owned handle: dup each
+-// fd (so the underlying dma-buf outlives the camera's reuse of the original) and
+-// copy the ints verbatim. The legacy HAL1 provider recycles the original handle
+-// before the pull thread reads it, so the metadata must carry this copy. Returns
+-// nullptr if allocation fails; the caller then drops the frame.
++// Returns a copy of src whose fds are dup'd, so it stays valid after the camera
++// reuses src, or nullptr on failure.
+ static native_handle_t* dupRecordingHandle(const native_handle_t* src) {
+     if (src == nullptr) {
+         return nullptr;
+@@ -1318,9 +1315,8 @@ void CameraSource::recordingFrameHandleCallbackTimestamp(int64_t timestampUs,
+     Mutex::Autolock autoLock(mLock);
+     if (handle == nullptr) return;
+ 
+-    // Timing state is snapshotted before the skip decision so that every
+-    // drop after this point, whether from a wait timeout or a failed copy,
+-    // restores the state of the preceding accepted frame.
++    // shouldSkipFrameLocked() advances the timing state when it accepts a frame;
++    // a frame dropped after that check must not leave it advanced.
+     const int64_t previousStartTimeUs = mStartTimeUs;
+     const int64_t previousFirstFrameTimeUs = mFirstFrameTimeUs;
+     const int64_t previousLastFrameTimestampUs = mLastFrameTimestampUs;
+@@ -1336,8 +1332,6 @@ void CameraSource::recordingFrameHandleCallbackTimestamp(int64_t timestampUs,
+         return;
+     }
+ 
+-    // A frame that the skip check accepts waits for a memory base; a frame that
+-    // the check rejects never reaches this wait.
+     while (mMemoryBases.empty()) {
+         if (mMemoryBaseAvailableCond.waitRelative(mLock, kMemoryBaseAvailableTimeoutNs) ==
+                 TIMED_OUT) {
+@@ -1392,7 +1386,7 @@ void CameraSource::recordingFrameHandleCallbackTimestampBatch(
+         ALOGV("%s: timestamp %lld us", __FUNCTION__, (long long)timestampUs);
+         if (handle == nullptr) continue;
+ 
+-        // Snapshot before the skip decision; see the single-frame callback.
++        // Timing state to restore on a drop; see recordingFrameHandleCallbackTimestamp().
+         const int64_t previousStartTimeUs = mStartTimeUs;
+         const int64_t previousFirstFrameTimeUs = mFirstFrameTimeUs;
+         const int64_t previousLastFrameTimestampUs = mLastFrameTimestampUs;

@@ -1,0 +1,99 @@
+From 9a14b251498fe843a80f85893f97922833321313 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 1 Nov 2026 01:53:22 +0900
+Subject: [PATCH] camera2 legacy: do not block the opener when the camera1 open
+ times out
+
+After the open timeout the opener released a camera that was not connected
+yet, then joined the looper thread, which waited as long as the connect
+itself (holding the CameraManager lock). The opener now returns at once,
+and the looper thread releases a connection that completes late.
+---
+ .../camera2/legacy/CameraDeviceUserShim.java  | 42 +++++++++++++------
+ 1 file changed, 30 insertions(+), 12 deletions(-)
+
+diff --git a/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java b/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
+index 2706f1b56..243fda01b 100644
+--- a/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
++++ b/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
+@@ -125,6 +125,10 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+         private final Camera mCamera = Camera.openUninitialized();
+         private final ConditionVariable mStartDone = new ConditionVariable();
+         private final Thread mThread;
++        // Guarded by this. Once waitForOpen() gives up, the looper thread owns the camera: it
++        // releases a connection that completes late, and nobody joins it.
++        private boolean mOpened;
++        private boolean mAbandoned;
+ 
+         /**
+          * Spin up a new thread, immediately open the camera in the background.
+@@ -156,18 +160,30 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+             // Save the looper so that we can terminate this thread
+             // after we are done with it.
+             mLooper = Looper.myLooper();
+-            mInitErrors = mCamera.cameraInitForLegacyShim(mCameraId, mContext,
++            int initErrors = mCamera.cameraInitForLegacyShim(mCameraId, mContext,
+                     mCompatInfo);
++            synchronized (this) {
++                if (mAbandoned) {
++                    mCamera.release();
++                    return;
++                }
++                mInitErrors = initErrors;
++                mOpened = true;
++            }
+             mStartDone.open();
+             Looper.loop();  // Blocks forever until #close is called.
+         }
+ 
++        public synchronized boolean isAbandoned() {
++            return mAbandoned;
++        }
++
+         /**
+          * Quit the looper safely; then join until the thread shuts down.
+          */
+         @Override
+         public void close() {
+-            if (mLooper == null) {
++            if (mLooper == null || isAbandoned()) {
+                 return;
+             }
+ 
+@@ -193,15 +209,15 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+         public int waitForOpen(int timeoutMs) {
+             // Block until the camera is open asynchronously
+             if (!mStartDone.block(timeoutMs)) {
+-                Log.e(TAG, "waitForOpen - Camera failed to open after timeout of "
+-                        + OPEN_CAMERA_TIMEOUT_MS + " ms");
+-                try {
+-                    mCamera.release();
+-                } catch (RuntimeException e) {
+-                    Log.e(TAG, "connectBinderShim - Failed to release camera after timeout ", e);
++                synchronized (this) {
++                    if (!mOpened) {
++                        Log.e(TAG, "waitForOpen - Camera failed to open after timeout of "
++                                + OPEN_CAMERA_TIMEOUT_MS + " ms");
++                        mAbandoned = true;
++                        throw new ServiceSpecificException(
++                                ICameraService.ERROR_INVALID_OPERATION);
++                    }
+                 }
+-
+-                throw new ServiceSpecificException(ICameraService.ERROR_INVALID_OPERATION);
+             }
+ 
+             return mInitErrors;
+@@ -407,8 +423,10 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+                 throw e;
+             }
+         } catch (RuntimeException e) {
+-            legacyCamera.release();
+-            init.close();
++            if (!init.isAbandoned()) {
++                legacyCamera.release();
++                init.close();
++            }
+             throw e;
+         }
+     }

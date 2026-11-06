@@ -1,0 +1,32 @@
+From f386ea04c39e395dc497cad20c9c7afa67f94733 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 01:31:23 +0900
+Subject: [PATCH] fonts: do not build fonts_customization.xml for devices with
+ their own
+
+Disable the module when the lineage_fonts target_provides_customization
+Soong config variable is set (TARGET_PROVIDES_FONTS_CUSTOMIZATION, see
+vendor/lineage config/BoardConfigSoong.mk). Soong writes install rules
+for every enabled module, installed by the product or not, so a device
+module that installs /product/etc/fonts_customization.xml failed kati
+with "overriding commands for target".
+---
+ fonts/etc/Android.bp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/fonts/etc/Android.bp b/fonts/etc/Android.bp
+index 008fea6..daa82d1 100644
+--- a/fonts/etc/Android.bp
++++ b/fonts/etc/Android.bp
+@@ -8,4 +8,11 @@ prebuilt_etc {
+ 
+     src: "fonts_customization.xml",
+     product_specific: true,
++
++    // Devices with TARGET_PROVIDES_FONTS_CUSTOMIZATION install their own
++    // file at the same path.
++    enabled: select(soong_config_variable("lineage_fonts", "target_provides_customization"), {
++        true: false,
++        default: true,
++    }),
+ }

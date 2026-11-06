@@ -1,0 +1,44 @@
+From b86b1e7afe4641ef8386d86c9430ea8588727676 Mon Sep 17 00:00:00 2001
+From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
+Date: Sun, 27 Sep 2026 03:34:09 -0700
+Subject: [PATCH] CameraSource: add ro.camera.record_force_yuv to skip metadata
+ recording
+
+A legacy HAL1 device delivers recording frames through
+CameraSource::dataCallbackTimestamp as metadata whose pHandle is a pointer valid
+only in the camera process; the out-of-process encoder faults dereferencing it in
+Parcel::writeNativeHandleNoDup. When ro.camera.record_force_yuv is set,
+initWithCameraAccess skips the buffer-queue and metadata probes and uses
+VIDEO_BUFFER_MODE_DATA_CALLBACK_YUV, so real pixels ship through the shared
+camera_memory_t (valid cross-process, one copy per frame) and the encoder takes
+raw input. The default is false, so every other device's mode negotiation is
+unchanged. The M8 (m8whl, msm8974) device tree sets the property.
+
+(cherry picked from commit 8a5f036f24a9c064e2a8c4ee72758b086624ed3c)
+---
+ media/libstagefright/CameraSource.cpp | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/media/libstagefright/CameraSource.cpp b/media/libstagefright/CameraSource.cpp
+index 7ef3d78..1f1453a 100644
+--- a/media/libstagefright/CameraSource.cpp
++++ b/media/libstagefright/CameraSource.cpp
+@@ -667,8 +667,17 @@ status_t CameraSource::initWithCameraAccess(
+     }
+ 
+     // By default, store real data in video buffers.
++    // A legacy HAL1 device whose recording metadata carries a buffer handle
++    // valid only in the camera process sets ro.camera.record_force_yuv, so the
++    // out-of-process encoder never dereferences that pointer: skip the
++    // buffer-queue and metadata probes and ship raw YUV through shared memory.
+     mVideoBufferMode = hardware::ICamera::VIDEO_BUFFER_MODE_DATA_CALLBACK_YUV;
+-    if (OK == mCamera->setVideoBufferMode(hardware::ICamera::VIDEO_BUFFER_MODE_BUFFER_QUEUE)) {
++    bool forceYuv = property_get_bool("ro.camera.record_force_yuv", false);
++    if (forceYuv) {
++        ALOGI("%s: ro.camera.record_force_yuv set; forcing DATA_CALLBACK_YUV",
++                __FUNCTION__);
++    } else if (OK == mCamera->setVideoBufferMode(
++            hardware::ICamera::VIDEO_BUFFER_MODE_BUFFER_QUEUE)) {
+         mVideoBufferMode = hardware::ICamera::VIDEO_BUFFER_MODE_BUFFER_QUEUE;
+     } else if (OK == mCamera->setVideoBufferMode(
+             hardware::ICamera::VIDEO_BUFFER_MODE_DATA_CALLBACK_METADATA)) {

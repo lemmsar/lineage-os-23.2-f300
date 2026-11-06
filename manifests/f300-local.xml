@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- LineageOS 23.2 for the LG Vu 3 (F300): the projects added to the LineageOS 23.2
+       manifest. Put it into .repo/local_manifests/, repo sync, then run
+       scripts/apply-patches.sh. It follows branch heads; manifests/pinned.xml has the
+       exact revisions the patches were made against. -->
+  <remote name="ul" fetch="https://github.com/Ultra-Legacy-Hippeastrum/" />
+
+  <!-- msm8974 CAF HALs (LineageOS dropped them), the LineageOS-UL caf-msm8974 branches the 21.0
+       build used: they match the LG CAF kernel headers (ion heap_mask, msm_mdp.h MDSS revisions,
+       media/ headers) and the gralloc handle and libqdMetaData layout the LG camera and Adreno
+       blobs were built against. The Ultra-Legacy-Hippeastrum lineage-22.2 repositories are the AOSP
+       hardware/qcom variants hammerhead uses and do not build against this kernel. -->
+  <project path="hardware/qcom-caf/msm8974/audio"   name="LineageOS-UL/android_hardware_qcom_audio"   remote="github" revision="lineage-21.0-caf-msm8974" />
+  <project path="hardware/qcom-caf/msm8974/display" name="LineageOS-UL/android_hardware_qcom_display" remote="github" revision="lineage-21.0-caf-msm8974" />
+  <project path="hardware/qcom-caf/msm8974/media"   name="LineageOS-UL/android_hardware_qcom_media"   remote="github" revision="lineage-21.0-caf-msm8974" />
+
+  <!-- Patches that legacy devices need on LineageOS 23.2 (applied with legacy_support_patches/apply.sh) -->
+  <project path="legacy_support_patches" name="legacy_support_patches" remote="ul" revision="lineage-23.2" />
+
+  <!-- Shim for libqomx_jpegenc (old BoringSSL symbols) -->
+  <project path="external/sony/boringssl-compat" name="LineageOS/android_external_sony_boringssl-compat" remote="github" revision="lineage-18.1" />
+
+  <!-- msm8974 SELinux policy for Qualcomm blobs; LineageOS 23.2 only ships sepolicy-legacy-um.
+       Ultra-Legacy-Hippeastrum keeps the legacy branch (hammerhead 23.2 includes it). -->
+  <project path="device/qcom/sepolicy-legacy" name="android_device_qcom_sepolicy" remote="ul" revision="lineage-23.2-legacy" />
+
+  <!-- LineageOS 23.2 links the CAF pickup files only up to msm8998; add msm8974 back as 21.0 had it,
+       so hardware/qcom-caf/msm8974/{audio,display,media} build only for products that put
+       hardware/qcom-caf/msm8974 into PRODUCT_SOONG_NAMESPACES (BoardConfigQcom.mk does). -->
+  <extend-project name="LineageOS/android_hardware_qcom-caf_common" path="hardware/qcom-caf/common">
+    <linkfile src="os_pickup.mk" dest="hardware/qcom-caf/msm8974/Android.mk" />
+  </extend-project>
+
+  <!-- BCM20791 NFC HAL (nfc_nci.bcm2079x.default) for the g2-common NFC HIDL impl; LineageOS 23.2
+       dropped it. Its last branch is lineage-18.1, the same commit the 21.0 build used -->
+  <project path="hardware/broadcom/nfc" name="LineageOS/android_hardware_broadcom_nfc" remote="github" revision="lineage-18.1" />
+
+  <!-- TimeKeep (RTC offset keeper for Qualcomm devices that cannot set the RTC); LineageOS keeps
+       a lineage-23.2 branch, but the 23.2 manifest no longer lists it -->
+  <project path="hardware/sony/timekeep" name="LineageOS/android_hardware_sony_timekeep" remote="github" revision="lineage-23.2" />
+
+  <!-- dtbToolLineage: g2-common/releasetools/mkbootimg.mk packs the QCDT dt.img the LG bootloader
+       expects (mkbootimg dt option); LineageOS 23.2 no longer has it. lineage-18.1 is its last branch and the same
+       commit (ffd4bcb) the 21.0 build used -->
+  <project path="system/tools/dtbtool" name="LineageOS/android_system_tools_dtbtool" remote="github" revision="lineage-18.1" />
+
+  <!-- PhhIms: open-source IMS service (MMTEL ImsService with SIP, AKA and RTP in the app) for
+       VoLTE: acroreiser/ims branch hammerhead (a fork of phhusson/ims) and the f300 changes,
+       branch phhims of this repository (below). Its git submodules are nested projects (repo
+       does not fetch submodules), at the commits of its gitlinks. -->
+  <project path="packages/apps/PhhIms/app/jni/rnnoise" name="amikhasenko/rnnoise" remote="github"
+           revision="f94e734aa504e34100516c7d486cf69fc4174f00" upstream="android-build" />
+  <project path="packages/apps/PhhIms/app/jni/webrtc-aec3" name="ewan-xu/AEC3" remote="github"
+           revision="6b11f0f31cd10f6bf68025ccad771f545d87dbce" upstream="master" />
+  <project path="packages/apps/PhhIms/app/jni/webrtc-aec3/base/abseil" name="abseil/abseil-cpp"
+           remote="github" revision="852fc61f31b3d68df58ba6a167dff73fee04558f" />
+
+  <!-- device, g2-common, kernel, vendor and phhims: branches of this repository -->
+  <remote name="f300" fetch="https://github.com/lemmsar/" />
+  <project path="device/lge/f300" name="lineage-os-23.2-f300" remote="f300" revision="refs/heads/device" />
+  <project path="device/lge/g2-common" name="lineage-os-23.2-f300" remote="f300" revision="refs/heads/g2-common" />
+  <project path="kernel/lge/msm8974" name="lineage-os-23.2-f300" remote="f300" revision="refs/heads/kernel" />
+  <project path="vendor/lge/f300" name="lineage-os-23.2-f300" remote="f300" revision="refs/heads/vendor" />
+  <project path="packages/apps/PhhIms" name="lineage-os-23.2-f300" remote="f300" revision="refs/heads/phhims" />
+</manifest>

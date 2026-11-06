@@ -1,0 +1,67 @@
+From 7c264ed52da4d9e062a2096288cfd5c80f8c5377 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 01:31:23 +0900
+Subject: [PATCH] config: let devices provide their own fonts customization
+
+With TARGET_PROVIDES_FONTS_CUSTOMIZATION := true, fonts_customization.xml
+and the GoogleSansFlex font, which only that file uses, are not installed,
+so a device can install its own /product/etc/fonts_customization.xml.
+FontGoogleSansFlexOverlay stays: it only selects the google-sans-flex
+families by name, and the device file defines them with its own fonts.
+
+The variable also goes to Soong as lineage_fonts
+target_provides_customization, which disables the fonts_customization.xml
+module (packages/overlays/Lineage): Soong writes install rules for every
+enabled module, installed by the product or not, so two modules for the
+same path fail with "overriding commands for target".
+---
+ config/BoardConfigSoong.mk   |  3 +++
+ config/common_mobile_full.mk | 12 +++++++++++-
+ 2 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/config/BoardConfigSoong.mk b/config/BoardConfigSoong.mk
+index 9b0598d..7c12a76 100644
+--- a/config/BoardConfigSoong.mk
++++ b/config/BoardConfigSoong.mk
+@@ -46,6 +46,9 @@ lineage_charger_density := $(PRODUCT_AAPT_PREF_CONFIG)
+ endif
+ $(call soong_config_set,lineage_charger,density,$(lineage_charger_density))
+ 
++# Fonts
++$(call soong_config_set_bool,lineage_fonts,target_provides_customization,$(TARGET_PROVIDES_FONTS_CUSTOMIZATION))
++
+ # Libui
+ ifneq ($(TARGET_ADDITIONAL_GRALLOC_10_USAGE_BITS),)
+     $(call soong_config_set,libui,additional_gralloc_10_usage_bits,$(TARGET_ADDITIONAL_GRALLOC_10_USAGE_BITS))
+diff --git a/config/common_mobile_full.mk b/config/common_mobile_full.mk
+index 4de1d42..23251ce 100644
+--- a/config/common_mobile_full.mk
++++ b/config/common_mobile_full.mk
+@@ -4,7 +4,9 @@ $(call inherit-product, vendor/lineage/config/common_mobile.mk)
+ PRODUCT_SIZE := full
+ 
+ # Include GoogleSansFlex font
++ifneq ($(TARGET_PROVIDES_FONTS_CUSTOMIZATION),true)
+ $(call inherit-product-if-exists, external/google-fonts/google-sans-flex/fonts.mk)
++endif
+ 
+ # Apps
+ PRODUCT_PACKAGES += \
+@@ -31,8 +33,16 @@ PRODUCT_PACKAGES += \
+     zstd
+ 
+ # Fonts
++# Devices that install their own /product/etc/fonts_customization.xml set
++# TARGET_PROVIDES_FONTS_CUSTOMIZATION := true to leave out Lineage's file and
++# the GoogleSansFlex font it uses. Their file must define the google-sans-flex
++# families that FontGoogleSansFlexOverlay selects.
++ifneq ($(TARGET_PROVIDES_FONTS_CUSTOMIZATION),true)
++PRODUCT_PACKAGES += \
++    fonts_customization.xml
++endif
++
+ PRODUCT_PACKAGES += \
+-    fonts_customization.xml \
+     FontGoogleSansFlexOverlay
+ 
+ # Include Lineage LatinIME dictionaries

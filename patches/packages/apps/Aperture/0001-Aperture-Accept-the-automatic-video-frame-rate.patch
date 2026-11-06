@@ -1,0 +1,35 @@
+From b4b28925af8ae6cd5dd3ab610af50822bd90e494 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Mon, 2 Nov 2026 15:36:21 +0900
+Subject: [PATCH] Aperture: Accept the automatic video frame rate
+
+A camera that offers no fixed frame rate for a video quality (a camera2
+LEGACY device lists only variable AE target fps ranges) gets no frame rate
+from the view model, which the UI shows as auto and setFrameRate() passes
+on as no target. loadData() still required a supported frame rate and
+threw when switching to video mode or to such a camera.
+---
+ .../main/java/org/lineageos/aperture/CameraActivity.kt   | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+index edae6e0..509aa46 100644
+--- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
++++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
+@@ -1545,10 +1545,13 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+                     cameraConfiguration.videoQuality
+                 ] ?: error("Video quality not supported by the camera")
+ 
++                // No frame rate (shown as auto) leaves the frame rate to CameraX; the view
++                // model picks that when the camera offers no fixed frame rate for the quality
+                 require(
+-                    videoQualityInfo.supportedFrameRates.contains(
+-                        cameraConfiguration.videoFrameRate
+-                    )
++                    cameraConfiguration.videoFrameRate == null ||
++                            videoQualityInfo.supportedFrameRates.contains(
++                                cameraConfiguration.videoFrameRate
++                            )
+                 ) {
+                     "Video frame rate not supported with the requested video quality"
+                 }

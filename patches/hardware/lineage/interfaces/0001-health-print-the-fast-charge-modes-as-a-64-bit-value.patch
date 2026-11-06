@@ -1,0 +1,35 @@
+From b3adb2f2014ab76f4fa79dd628946d8ec2e2c073 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 1 Nov 2026 18:47:58 +0900
+Subject: [PATCH] health: print the fast charge modes as a 64-bit value
+
+supportedFastChargeModes is an int64_t; "%ld" only matches it on LP64.
+32-bit targets fail with -Werror,-Wformat ("format specifies type 'long'
+but the argument has type 'int64_t'"). Use PRId64.
+
+Change-Id: I1fac152239e8d5e3d9a0cdf0795242697aae29d0
+---
+ health/aidl/default/FastCharge.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/health/aidl/default/FastCharge.cpp b/health/aidl/default/FastCharge.cpp
+index 7b97f7a..01f6991 100644
+--- a/health/aidl/default/FastCharge.cpp
++++ b/health/aidl/default/FastCharge.cpp
+@@ -9,6 +9,7 @@
+ #include <android-base/file.h>
+ #include <android-base/logging.h>
+ #include <android-base/strings.h>
++#include <cinttypes>
+ #include <map>
+ 
+ #define LOG_TAG "vendor.lineage.health-service.default"
+@@ -71,7 +72,7 @@ binder_status_t FastCharge::dump(int fd, const char** args, uint32_t numArgs) {
+     FastChargeMode fastChargeMode;
+     getFastChargeMode(&fastChargeMode);
+ 
+-    dprintf(fd, "Fast charge supported modes: %ld\n", supportedFastChargeModes);
++    dprintf(fd, "Fast charge supported modes: %" PRId64 "\n", supportedFastChargeModes);
+     dprintf(fd, "Fast charge mode: %d\n", fastChargeMode);
+ 
+     return STATUS_OK;

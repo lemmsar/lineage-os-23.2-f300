@@ -1,0 +1,159 @@
+From 3573aa8e21f766bec02a4a36c1ea8c20efbd6f65 Mon Sep 17 00:00:00 2001
+From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
+Date: Sun, 27 Sep 2026 18:20:10 -0700
+Subject: [PATCH] camera2 legacy: register the AF move callback only when the
+ AF run or mode changes
+
+LegacyFocusStateMapper.processRequestTriggers called
+Camera.setAutoFocusMoveCallback on every request, which sends
+CAMERA_CMD_ENABLE_FOCUS_MOVE_MSG through cameraserver to the HAL once per
+frame (589 camera_send_command lines in one build 095 Aperture run). The
+callback captures the AF run and mode, so it now registers when either
+differs from the registered pair; an AF trigger bumps the run after
+registration and the next request re-registers, as before.
+
+(cherry picked from commit cf7771b60bc0ef10bccb4e37249255951dc43ab1)
+---
+ .../legacy/LegacyFocusStateMapper.java        | 115 ++++++++++--------
+ 1 file changed, 66 insertions(+), 49 deletions(-)
+
+diff --git a/core/java/android/hardware/camera2/legacy/LegacyFocusStateMapper.java b/core/java/android/hardware/camera2/legacy/LegacyFocusStateMapper.java
+index 5a907ae53..6e9596774 100644
+--- a/core/java/android/hardware/camera2/legacy/LegacyFocusStateMapper.java
++++ b/core/java/android/hardware/camera2/legacy/LegacyFocusStateMapper.java
+@@ -51,6 +51,14 @@ public class LegacyFocusStateMapper {
+     /** Guard access with mLock */
+     private int mAfState = CONTROL_AF_STATE_INACTIVE;
+ 
++    /**
++     * AF run and mode the registered move callback captured. Registration sends
++     * CAMERA_CMD_ENABLE_FOCUS_MOVE_MSG through cameraserver to the HAL, so it
++     * is repeated only when either value changes. Accessed on the request thread.
++     */
++    private int mAfMoveCallbackRun = -1;
++    private String mAfMoveCallbackMode = null;
++
+     /**
+      * Instantiate a new focus state mapper.
+      *
+@@ -62,6 +70,59 @@ public class LegacyFocusStateMapper {
+         mCamera = checkNotNull(camera, "camera must not be null");
+     }
+ 
++    private void registerAfMoveCallback(final String afMode, final int currentAfRun) {
++        Camera.AutoFocusMoveCallback afMoveCallback = new Camera.AutoFocusMoveCallback() {
++            @Override
++            public void onAutoFocusMoving(boolean start, Camera camera) {
++                synchronized (mLock) {
++                    int latestAfRun = mAfRun;
++
++                    if (DEBUG) {
++                        Log.v(TAG,
++                                "onAutoFocusMoving - start " + start + " latest AF run " +
++                                        latestAfRun + ", last AF run " + currentAfRun
++                        );
++                    }
++
++                    if (currentAfRun != latestAfRun) {
++                        Log.d(TAG,
++                                "onAutoFocusMoving - ignoring move callbacks from old af run"
++                                        + currentAfRun
++                        );
++                        return;
++                    }
++
++                    int newAfState = start ?
++                            CONTROL_AF_STATE_PASSIVE_SCAN :
++                            CONTROL_AF_STATE_PASSIVE_FOCUSED;
++                    // We never send CONTROL_AF_STATE_PASSIVE_UNFOCUSED
++
++                    switch (afMode) {
++                        case Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE:
++                        case Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO:
++                            break;
++                        // This callback should never be sent in any other AF mode
++                        default:
++                            Log.w(TAG, "onAutoFocus - got unexpected onAutoFocus in mode "
++                                    + afMode);
++
++                    }
++
++                    mAfState = newAfState;
++                }
++            }
++        };
++
++        // Only set move callback if we can call autofocus.
++        switch (afMode) {
++            case Camera.Parameters.FOCUS_MODE_AUTO:
++            case Camera.Parameters.FOCUS_MODE_MACRO:
++            case Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE:
++            case Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO:
++                mCamera.setAutoFocusMoveCallback(afMoveCallback);
++        }
++    }
++
+     /**
+      * Process the AF triggers from the request as a camera1 autofocus routine.
+      *
+@@ -113,55 +174,11 @@ public class LegacyFocusStateMapper {
+                 currentAfRun = mAfRun;
+             }
+ 
+-            Camera.AutoFocusMoveCallback afMoveCallback = new Camera.AutoFocusMoveCallback() {
+-                @Override
+-                public void onAutoFocusMoving(boolean start, Camera camera) {
+-                    synchronized (mLock) {
+-                        int latestAfRun = mAfRun;
+-
+-                        if (DEBUG) {
+-                            Log.v(TAG,
+-                                    "onAutoFocusMoving - start " + start + " latest AF run " +
+-                                            latestAfRun + ", last AF run " + currentAfRun
+-                            );
+-                        }
+-
+-                        if (currentAfRun != latestAfRun) {
+-                            Log.d(TAG,
+-                                    "onAutoFocusMoving - ignoring move callbacks from old af run"
+-                                            + currentAfRun
+-                            );
+-                            return;
+-                        }
+-
+-                        int newAfState = start ?
+-                                CONTROL_AF_STATE_PASSIVE_SCAN :
+-                                CONTROL_AF_STATE_PASSIVE_FOCUSED;
+-                        // We never send CONTROL_AF_STATE_PASSIVE_UNFOCUSED
+-
+-                        switch (afMode) {
+-                            case Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE:
+-                            case Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO:
+-                                break;
+-                            // This callback should never be sent in any other AF mode
+-                            default:
+-                                Log.w(TAG, "onAutoFocus - got unexpected onAutoFocus in mode "
+-                                        + afMode);
+-
+-                        }
+-
+-                        mAfState = newAfState;
+-                    }
+-                }
+-            };
+-
+-            // Only set move callback if we can call autofocus.
+-            switch (afMode) {
+-                case Camera.Parameters.FOCUS_MODE_AUTO:
+-                case Camera.Parameters.FOCUS_MODE_MACRO:
+-                case Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE:
+-                case Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO:
+-                    mCamera.setAutoFocusMoveCallback(afMoveCallback);
++            if (currentAfRun != mAfMoveCallbackRun
++                    || !Objects.equals(afMode, mAfMoveCallbackMode)) {
++                mAfMoveCallbackRun = currentAfRun;
++                mAfMoveCallbackMode = afMode;
++                registerAfMoveCallback(afMode, currentAfRun);
+             }
+         }
+ 

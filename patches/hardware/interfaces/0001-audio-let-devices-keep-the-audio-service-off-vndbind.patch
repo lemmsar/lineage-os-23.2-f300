@@ -1,0 +1,30 @@
+From 24d9048187e1141d28fc3754f639b97c80f95a1f Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sat, 31 Oct 2026 02:17:03 +0900
+Subject: [PATCH] audio: let devices keep the audio service off vndbinder
+
+With vndbinder the Bluetooth audio AIDL provider loaded into the audio
+service registered with vndservicemanager, and the Bluetooth stack hung
+waiting for it on servicemanager.
+---
+ audio/common/all-versions/default/service/service.cpp | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/audio/common/all-versions/default/service/service.cpp b/audio/common/all-versions/default/service/service.cpp
+index 1557a95..86ca88a 100644
+--- a/audio/common/all-versions/default/service/service.cpp
++++ b/audio/common/all-versions/default/service/service.cpp
+@@ -75,7 +75,12 @@ static bool registerExternalServiceImplementation(const std::string& libName,
+ int main(int /* argc */, char* /* argv */ []) {
+     signal(SIGPIPE, SIG_IGN);
+ 
+-    if (::android::ProcessState::isVndservicemanagerEnabled()) {
++    // libbinder_ndk shares this ProcessState, so with vndbinder the Bluetooth audio provider
++    // loaded below registers with vndservicemanager instead of servicemanager, where the
++    // Bluetooth stack waits for it. Devices that register nothing on vndbinder set
++    // ro.vendor.audio.service.vndbinder=false.
++    if (::android::ProcessState::isVndservicemanagerEnabled() &&
++        property_get_bool("ro.vendor.audio.service.vndbinder", true)) {
+         ::android::ProcessState::initWithDriver("/dev/vndbinder");
+         ::android::ProcessState::self()->startThreadPool();
+     }

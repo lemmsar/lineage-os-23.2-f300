@@ -1,0 +1,67 @@
+From 1b6bda76614e9c2847b191d7b9162bbd078a3c8a Mon Sep 17 00:00:00 2001
+From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
+Date: Wed, 23 Sep 2026 23:22:44 -0700
+Subject: [PATCH] libcameraservice: copy HALv1 face metadata field by field
+ into camera_face_t
+
+CameraHardwareInterface::dataCallback cast the HIDL vector of
+V1_0::CameraFace, 48 bytes each, to camera_face_t, which system/core's
+camera.h extends with twelve vendor fields to 96 bytes. ICameraClient then
+serialized sizeof(camera_face_t) per face, so a single face read 48 bytes
+past the HIDL buffer and every face after the first came from the wrong
+offset. The callback now builds a zero-initialized camera_face_t per HIDL
+face from its rect, score, id, eyes and mouth. The file compiles with the
+libcameraservice soong cflags with no warning before or after the change.
+
+Change-Id: I4274d4ff2f2fc3667f9a2e199f42e4f7ab70c93e
+(cherry picked from commit 3dd8a2a8800076fe5a4f49f016d35bb32bad9e93)
+
+(cherry picked from commit f8a2b88bb5316d0b08f0029c1c84326be91ff6da)
+---
+ .../device1/CameraHardwareInterface.cpp       | 25 +++++++++++++++++--
+ 1 file changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/services/camera/libcameraservice/device1/CameraHardwareInterface.cpp b/services/camera/libcameraservice/device1/CameraHardwareInterface.cpp
+index 379c344..06e652f 100644
+--- a/services/camera/libcameraservice/device1/CameraHardwareInterface.cpp
++++ b/services/camera/libcameraservice/device1/CameraHardwareInterface.cpp
+@@ -17,6 +17,7 @@
+ //#define LOG_NDEBUG 0
+ 
+ #include <inttypes.h>
++#include <vector>
+ #include <media/hardware/HardwareAPI.h> // For VideoNativeHandleMetadata
+ #include "CameraHardwareInterface.h"
+ #include "common/hidl/HidlProviderInfo.h"
+@@ -130,9 +131,29 @@ hardware::Return<void> CameraHardwareInterface::dataCallback(
+         }
+         mem = mHidlMemPoolMap.at(data);
+     }
++    // V1_0::CameraFace carries the AOSP face fields only, while camera_face_t
++    // from system/core's camera.h also carries the vendor extension fields
++    // after mouth, so ICameraClient serializes sizeof(camera_face_t) per face.
++    // Each face is copied field by field into a zeroed camera_face_t rather
++    // than reinterpreting the HIDL vector with the larger stride.
++    std::vector<camera_face_t> faces(metadata.faces.size());
++    for (size_t i = 0; i < faces.size(); i++) {
++        const hardware::camera::device::V1_0::CameraFace& in = metadata.faces[i];
++        camera_face_t& out = faces[i];
++        for (int k = 0; k < 4; k++) {
++            out.rect[k] = in.rect[k];
++        }
++        out.score = in.score;
++        out.id = in.id;
++        for (int k = 0; k < 2; k++) {
++            out.left_eye[k] = in.leftEye[k];
++            out.right_eye[k] = in.rightEye[k];
++            out.mouth[k] = in.mouth[k];
++        }
++    }
+     camera_frame_metadata_t md;
+-    md.number_of_faces = metadata.faces.size();
+-    md.faces = (camera_face_t*) metadata.faces.data();
++    md.number_of_faces = faces.size();
++    md.faces = faces.data();
+     sDataCb((int32_t) msgType, mem, bufferIndex, &md, this);
+     return hardware::Void();
+ }

@@ -1,0 +1,57 @@
+From 9446005d126849dcefca0660794e7add69af5d2c Mon Sep 17 00:00:00 2001
+From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
+Date: Sun, 27 Sep 2026 23:02:56 -0700
+Subject: [PATCH] camera2 legacy: report zoom ratios in camera2 units and keep
+ crop roles
+
+convertZoomRatio reported CONTROL_ZOOM_RATIO as the HAL1 zoom-ratios entry,
+which counts hundredths, so a 2.0 request reported 200.0; it compared the
+request against the table after a float multiply, so 1.17f, 2.09f and 2.35f
+(products just below 117, 209, 235) selected the step below; and it passed
+the reported and preview crops to ZoomData in each other's positions, which
+reported the preview's crop as SCALER_CROP_REGION and computed metering areas
+from the active-array crop when the preview aspect differs from the sensor's.
+The ratio is now divided by 100, the request is rounded to hundredths before
+the table walk, and ZoomData gets its crops in declaration order. A host run
+of convertZoomRatio against the M8's 60-entry zoom-ratios table, with 16:9 and
+4:3 previews, selects the exact entry for every request and reports the
+active-array-aspect crop.
+
+(cherry picked from commit 2cc6c78f4894689bfcfaa66b0a3daf719c36d7b8)
+---
+ .../hardware/camera2/legacy/ParameterUtils.java       | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/core/java/android/hardware/camera2/legacy/ParameterUtils.java b/core/java/android/hardware/camera2/legacy/ParameterUtils.java
+index 480df4414..9289b0ead 100644
+--- a/core/java/android/hardware/camera2/legacy/ParameterUtils.java
++++ b/core/java/android/hardware/camera2/legacy/ParameterUtils.java
+@@ -798,12 +798,15 @@ public class ParameterUtils {
+         float reportedZoomRatio = 1.0f;
+         if (params.isZoomSupported()) {
+             List<Integer> zoomRatios = params.getZoomRatios();
++            // zoom-ratios holds hundredths; rounding keeps a requested ratio such as 1.17f, whose
++            // float product with 100 falls just below 117, on its own table entry.
++            int requestedHundredths = Math.round(zoomRatio * ZOOM_RATIO_MULTIPLIER);
+             for (int i = 1; i < zoomRatios.size(); i++) {
+-                if (zoomRatio * ZOOM_RATIO_MULTIPLIER >= zoomRatios.get(i)) {
++                if (requestedHundredths >= zoomRatios.get(i)) {
+                     bestZoomIndex = i;
+                     reportedCropRegion = availableReportedCropRegions.get(i);
+                     previewCropRegion = availablePreviewCropRegions.get(i);
+-                    reportedZoomRatio = zoomRatios.get(i);
++                    reportedZoomRatio = zoomRatios.get(i) * 1.0f / ZOOM_RATIO_MULTIPLIER;
+                 } else {
+                     break;
+                 }
+@@ -818,8 +821,8 @@ public class ParameterUtils {
+                     ", reported zoom ratio = " + reportedZoomRatio);
+         }
+ 
+-        return new ZoomData(bestZoomIndex, reportedCropRegion,
+-                previewCropRegion, reportedZoomRatio);
++        return new ZoomData(bestZoomIndex, previewCropRegion,
++                reportedCropRegion, reportedZoomRatio);
+     }
+ 
+     /**

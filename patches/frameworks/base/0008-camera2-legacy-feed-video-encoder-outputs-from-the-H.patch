@@ -1,0 +1,658 @@
+From 244f8dd48bf0b1c903d2ee6a35515fe697ad6d07 Mon Sep 17 00:00:00 2001
+From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
+Date: Sun, 27 Sep 2026 22:59:32 -0700
+Subject: [PATCH] camera2 legacy: feed video encoder outputs from the HAL1
+ recording stream
+
+HAL1 video-mode 2 runs 60 fps only on the recording stream while preview runs
+at half the sensor rate, and the shim encoded by drawing preview into the
+encoder surface, so 60 fps requests recorded 15 fps. A back camera video
+encoder output of a HAL video size now leaves the GL path: the shim starts
+the recording stream with VIDEO_BUFFER_MODE_DATA_CALLBACK_YUV when a request
+first targets it, and a CAMERA_MSG_VIDEO_FRAME sink installed on the Java
+camera's JNI context copies each NV12 frame into the encoder surface with the
+HAL timestamp and returns it to the HAL at once. debug.camera.legacy_record_stream
+set to false keeps the preview path. Both JNI files compile with the
+libandroid_runtime flags, their undefined symbols resolve against its
+libraries, and the Java compiles against framework.jar.
+
+[Forward port to Android 16 QPR2: the recording bridge is created with sp<>::make().]
+
+(cherry picked from commit ef0850b8ed9bbe630cd7ffc009470790c5d9a6c2)
+---
+ .../camera2/legacy/LegacyCameraDevice.java    |  30 +++
+ .../camera2/legacy/RequestThreadManager.java  | 116 ++++++++++
+ core/jni/android_hardware_Camera.cpp          |  56 +++++
+ core/jni/android_hardware_Camera.h            |  40 ++++
+ ...ware_camera2_legacy_LegacyCameraDevice.cpp | 211 ++++++++++++++++++
+ 5 files changed, 453 insertions(+)
+ create mode 100644 core/jni/android_hardware_Camera.h
+
+diff --git a/core/java/android/hardware/camera2/legacy/LegacyCameraDevice.java b/core/java/android/hardware/camera2/legacy/LegacyCameraDevice.java
+index 153fc4d35..f72ac7a4b 100644
+--- a/core/java/android/hardware/camera2/legacy/LegacyCameraDevice.java
++++ b/core/java/android/hardware/camera2/legacy/LegacyCameraDevice.java
+@@ -740,6 +740,31 @@ public class LegacyCameraDevice implements AutoCloseable {
+         LegacyExceptionUtils.throwOnError(nativeDisconnectSurface(surface));
+     }
+ 
++    /**
++     * Start the HAL1 recording stream of {@code camera} with its frames delivered as YUV
++     * data callbacks, and copy each frame into {@code surface}, a video encoder input
++     * surface of {@code width} by {@code height} that no other producer is connected to.
++     * The recording stream carries the rates the HAL gives only to recording, such as the
++     * 60 fps of the HTC {@code video-mode} 2.
++     */
++    static void startRecordingStream(Camera camera, Surface surface, int width, int height)
++            throws BufferQueueAbandonedException {
++        checkNotNull(camera);
++        checkNotNull(surface);
++        LegacyExceptionUtils.throwOnError(nativeStartRecordingStream(camera, surface, width,
++                height));
++    }
++
++    /**
++     * Stop the recording stream started by {@link #startRecordingStream} and disconnect
++     * {@code surface}.
++     */
++    static void stopRecordingStream(Camera camera, Surface surface)
++            throws BufferQueueAbandonedException {
++        checkNotNull(camera);
++        LegacyExceptionUtils.throwOnError(nativeStopRecordingStream(camera, surface));
++    }
++
+     static void produceFrame(Surface surface, byte[] pixelBuffer, int width,
+                              int height, int pixelFormat)
+             throws BufferQueueAbandonedException {
+@@ -879,5 +904,10 @@ public class LegacyCameraDevice implements AutoCloseable {
+ 
+     private static native int nativeDisconnectSurface(Surface surface);
+ 
++    private static native int nativeStartRecordingStream(Camera camera, Surface surface,
++            int width, int height);
++
++    private static native int nativeStopRecordingStream(Camera camera, Surface surface);
++
+     static native int nativeGetJpegFooterSize();
+ }
+diff --git a/core/java/android/hardware/camera2/legacy/RequestThreadManager.java b/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
+index f9a5029bf..533e793c5 100644
+--- a/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
++++ b/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
+@@ -28,6 +28,7 @@ import android.os.ConditionVariable;
+ import android.os.Handler;
+ import android.os.Message;
+ import android.os.SystemClock;
++import android.os.SystemProperties;
+ import android.util.Log;
+ import android.util.MutableLong;
+ import android.util.Pair;
+@@ -111,6 +112,18 @@ public class RequestThreadManager {
+     // limitations for (b/17379185).
+     private static final boolean USE_BLOB_FORMAT_OVERRIDE = true;
+ 
++    /*
++     * A back camera video encoder output is fed from the HAL1 recording stream, which runs at
++     * the recording fps range and video-mode, rather than from preview; false keeps it on the
++     * preview GL path.
++     */
++    private static final String RECORD_STREAM_PROPERTY = "debug.camera.legacy_record_stream";
++
++    // Video encoder output fed by the HAL1 recording stream, or null.
++    private Surface mRecordOutput;
++    private Size mRecordOutputSize;
++    private boolean mRecordStreamRunning = false;
++
+     /**
+      * Container object for Configure messages.
+      */
+@@ -343,6 +356,61 @@ public class RequestThreadManager {
+         }
+     }
+ 
++    private static boolean isRecordStreamOutput(Surface s, int facing) {
++        if (facing != CameraCharacteristics.LENS_FACING_BACK
++                || !SystemProperties.getBoolean(RECORD_STREAM_PROPERTY, true)) {
++            return false;
++        }
++        try {
++            return LegacyCameraDevice.isVideoEncoderConsumer(s);
++        } catch (IllegalArgumentException e) {
++            return false;
++        }
++    }
++
++    /**
++     * Start the recording stream when a request first targets the recording output, and stop
++     * it when a repeating request no longer does. Single captures, such as a still during a
++     * recording, leave the stream running.
++     */
++    private void updateRecordStream(RequestHolder holder, boolean repeating) {
++        if (mRecordOutput == null) {
++            return;
++        }
++        boolean targeted;
++        try {
++            targeted = LegacyCameraDevice.containsSurfaceId(mRecordOutput,
++                    LegacyCameraDevice.getSurfaceIds(holder.getHolderTargets()));
++        } catch (LegacyExceptionUtils.BufferQueueAbandonedException e) {
++            holder.setOutputAbandoned();
++            return;
++        }
++        if (targeted && !mRecordStreamRunning) {
++            try {
++                LegacyCameraDevice.startRecordingStream(mCamera, mRecordOutput,
++                        mRecordOutputSize.getWidth(), mRecordOutputSize.getHeight());
++                mRecordStreamRunning = true;
++            } catch (LegacyExceptionUtils.BufferQueueAbandonedException e) {
++                Log.w(TAG, "Recording output abandoned, not starting the recording stream", e);
++                holder.setOutputAbandoned();
++            }
++        } else if (!targeted && mRecordStreamRunning && repeating) {
++            stopRecordStream();
++        }
++    }
++
++    private void stopRecordStream() {
++        if (!mRecordStreamRunning) {
++            return;
++        }
++        mRecordStreamRunning = false;
++        try {
++            LegacyCameraDevice.stopRecordingStream(mCamera, mRecordOutput);
++        } catch (LegacyExceptionUtils.BufferQueueAbandonedException e) {
++            Log.w(TAG, "Recording output abandoned while stopping the recording stream", e);
++        }
++    }
++
+     private void configureOutputs(Collection<Pair<Surface, Size>> outputs) {
+         if (DEBUG) {
+             String outputsStr = outputs == null ? "null" : (outputs.size() + " surfaces");
+@@ -350,6 +418,7 @@ public class RequestThreadManager {
+         }
+ 
+         try {
++            stopRecordStream();
+             stopPreview();
+         }  catch (RuntimeException e) {
+             Log.e(TAG, "Received device exception in configure call: ", e);
+@@ -386,6 +455,8 @@ public class RequestThreadManager {
+         mCallbackOutputs.clear();
+         mJpegSurfaceIds.clear();
+         mPreviewTexture = null;
++        mRecordOutput = null;
++        mRecordOutputSize = null;
+ 
+         List<Size> previewOutputSizes = new ArrayList<>();
+         List<Size> callbackOutputSizes = new ArrayList<>();
+@@ -415,6 +486,11 @@ public class RequestThreadManager {
+                             LegacyCameraDevice.connectSurface(s);
+                             break;
+                         default:
++                            if (mRecordOutput == null && isRecordStreamOutput(s, facing)) {
++                                mRecordOutput = s;
++                                mRecordOutputSize = outSize;
++                                break;
++                            }
+                             LegacyCameraDevice.setScalingMode(s, LegacyCameraDevice.
+                                     NATIVE_WINDOW_SCALING_MODE_SCALE_TO_WINDOW);
+                             mPreviewOutputs.add(s);
+@@ -435,6 +511,42 @@ public class RequestThreadManager {
+             return;
+         }
+ 
++        if (mRecordOutput != null) {
++            /*
++             * The recording stream runs beside preview, which paces request completion, and it
++             * produces only the HAL's video sizes; otherwise the output stays on the GL path.
++             */
++            List<Camera.Size> videoSizes = mParams.getSupportedVideoSizes();
++            if (videoSizes == null) {
++                videoSizes = mParams.getSupportedPreviewSizes();
++            }
++            boolean videoSizeSupported = false;
++            for (Camera.Size v : videoSizes) {
++                if (v.width == mRecordOutputSize.getWidth()
++                        && v.height == mRecordOutputSize.getHeight()) {
++                    videoSizeSupported = true;
++                    break;
++                }
++            }
++            if (videoSizeSupported && !mPreviewOutputs.isEmpty()) {
++                mParams.set("video-size", mRecordOutputSize.getWidth() + "x"
++                        + mRecordOutputSize.getHeight());
++                Log.i(TAG, "configureOutputs - recording stream feeds the " + mRecordOutputSize
++                        + " video encoder output");
++            } else {
++                try {
++                    LegacyCameraDevice.setScalingMode(mRecordOutput, LegacyCameraDevice.
++                            NATIVE_WINDOW_SCALING_MODE_SCALE_TO_WINDOW);
++                    mPreviewOutputs.add(mRecordOutput);
++                    previewOutputSizes.add(mRecordOutputSize);
++                } catch (LegacyExceptionUtils.BufferQueueAbandonedException e) {
++                    Log.w(TAG, "Surface abandoned, skipping...", e);
++                }
++                mRecordOutput = null;
++                mRecordOutputSize = null;
++            }
++        }
++
+         List<int[]> supportedFpsRanges = mParams.getSupportedPreviewFpsRange();
+         int[] bestRange = getPhotoPreviewFpsRange(supportedFpsRanges);
+         if (DEBUG) {
+@@ -835,6 +947,7 @@ public class RequestThreadManager {
+                             // face detection or auto focus
+                             if (holder.hasPreviewTargets()) {
+                                 doPreviewCapture(holder);
++                                updateRecordStream(holder, burstHolder.isRepeating());
+                             }
+                             if (holder.hasJpegTargets()) {
+                                 while(!mCaptureCollector.waitForPreviewsEmpty(PREVIEW_FRAME_TIMEOUT,
+@@ -977,6 +1090,9 @@ public class RequestThreadManager {
+                         mDeviceState.setError(
+                                 CameraDeviceImpl.CameraDeviceCallbacks.ERROR_CAMERA_DEVICE);
+                     }
++                    if (mCamera != null) {
++                        stopRecordStream();
++                    }
+                     if (mGLThreadManager != null) {
+                         mGLThreadManager.quit();
+                         mGLThreadManager = null;
+diff --git a/core/jni/android_hardware_Camera.cpp b/core/jni/android_hardware_Camera.cpp
+index eb3d539c9..d1aac3502 100644
+--- a/core/jni/android_hardware_Camera.cpp
++++ b/core/jni/android_hardware_Camera.cpp
+@@ -38,6 +38,7 @@
+ #include <utils/Log.h>
+ #include <utils/Vector.h>
+ 
++#include "android_hardware_Camera.h"
+ #include "core_jni_helpers.h"
+ #include "jni.h"
+ 
+@@ -93,6 +94,7 @@ public:
+     void addCallbackBuffer(JNIEnv *env, jbyteArray cbb, int msgType);
+     void setCallbackMode(JNIEnv *env, bool installed, bool manualMode);
+     sp<Camera> getCamera() { Mutex::Autolock _l(mLock); return mCamera; }
++    sp<CameraRecordingFrameSink> setRecordingFrameSink(const sp<CameraRecordingFrameSink>& sink);
+     bool isRawImageCallbackBufferAvailable() const;
+     void release();
+ 
+@@ -110,6 +112,13 @@ private:
+     jclass      mPointClass;  // strong reference to Point class
+     Mutex       mLock;
+ 
++    /*
++     * Receiver of CAMERA_MSG_VIDEO_FRAME data. mRecordingSinkLock is separate
++     * from mLock so a sink copying a frame never blocks the Java callbacks.
++     */
++    Mutex       mRecordingSinkLock;
++    sp<CameraRecordingFrameSink> mRecordingSink;
++
+     /*
+      * Global reference application-managed raw image buffer queue.
+      *
+@@ -153,6 +162,30 @@ sp<Camera> get_native_camera(JNIEnv *env, jobject thiz, JNICameraContext** pCont
+     return camera;
+ }
+ 
++sp<Camera> android::android_hardware_Camera_setRecordingFrameSink(JNIEnv* env, jobject camera,
++        const sp<CameraRecordingFrameSink>& sink, sp<CameraRecordingFrameSink>* previous)
++{
++    JNICameraContext* context;
++    sp<Camera> nativeCamera = get_native_camera(env, camera, &context);
++    if (nativeCamera == nullptr) {
++        return nullptr;
++    }
++    sp<CameraRecordingFrameSink> replaced = context->setRecordingFrameSink(sink);
++    if (previous != nullptr) {
++        *previous = replaced;
++    }
++    return nativeCamera;
++}
++
++sp<CameraRecordingFrameSink> JNICameraContext::setRecordingFrameSink(
++        const sp<CameraRecordingFrameSink>& sink)
++{
++    Mutex::Autolock _l(mRecordingSinkLock);
++    sp<CameraRecordingFrameSink> previous = mRecordingSink;
++    mRecordingSink = sink;
++    return previous;
++}
++
+ JNICameraContext::JNICameraContext(JNIEnv* env, jobject weak_this, jclass clazz, const sp<Camera>& camera)
+ {
+     mCameraJObjectWeak = env->NewGlobalRef(weak_this);
+@@ -200,6 +233,10 @@ void JNICameraContext::release()
+     }
+     clearCallbackBuffers_l(env);
+     mCamera.clear();
++    {
++        Mutex::Autolock _sl(mRecordingSinkLock);
++        mRecordingSink.clear();
++    }
+ }
+ 
+ void JNICameraContext::notify(int32_t msgType, int32_t ext1, int32_t ext2)
+@@ -361,6 +398,25 @@ void JNICameraContext::postData(int32_t msgType, const sp<IMemory>& dataPtr,
+ 
+ void JNICameraContext::postDataTimestamp(nsecs_t timestamp, int32_t msgType, const sp<IMemory>& dataPtr)
+ {
++    if (msgType == CAMERA_MSG_VIDEO_FRAME) {
++        // A recording frame belongs to the HAL's video buffer pool: it goes to the
++        // installed sink, which returns it, or straight back to the HAL.
++        sp<CameraRecordingFrameSink> sink;
++        {
++            Mutex::Autolock _l(mRecordingSinkLock);
++            sink = mRecordingSink;
++        }
++        sp<Camera> camera = getCamera();
++        if (camera == nullptr) {
++            return;
++        }
++        if (sink != nullptr) {
++            sink->onRecordingFrame(camera, timestamp, dataPtr);
++        } else {
++            camera->releaseRecordingFrame(dataPtr);
++        }
++        return;
++    }
+     // TODO: plumb up to Java. For now, just drop the timestamp
+     postData(msgType, dataPtr, NULL);
+ }
+diff --git a/core/jni/android_hardware_Camera.h b/core/jni/android_hardware_Camera.h
+new file mode 100644
+index 000000000..99060586a
+--- /dev/null
++++ b/core/jni/android_hardware_Camera.h
+@@ -0,0 +1,40 @@
++#ifndef _ANDROID_HARDWARE_CAMERA_H
++#define _ANDROID_HARDWARE_CAMERA_H
++
++#include <binder/IMemory.h>
++#include <camera/Camera.h>
++#include <utils/RefBase.h>
++#include <utils/Timers.h>
++
++#include "jni.h"
++
++namespace android {
++
++/*
++ * Receiver of the HAL1 recording stream (CAMERA_MSG_VIDEO_FRAME data callbacks)
++ * of an android.hardware.Camera object. onRecordingFrame runs on the binder
++ * thread that delivers the frame, and the sink returns every frame it receives
++ * to the HAL through Camera::releaseRecordingFrame, since the HAL recording
++ * stream runs from a fixed pool of video buffers.
++ */
++class CameraRecordingFrameSink : public virtual RefBase {
++public:
++    virtual void onRecordingFrame(const sp<Camera>& camera, nsecs_t timestamp,
++            const sp<IMemory>& frame) = 0;
++    // Waits for an in-progress onRecordingFrame; later frames only return to the HAL.
++    virtual void deactivate() = 0;
++};
++
++/*
++ * Installs sink (or clears it, for a null sink) as the recording-frame receiver
++ * of the Java android.hardware.Camera object `camera`, and returns the sink it
++ * replaces through `previous`. With no sink installed, recording frames return
++ * to the HAL on arrival. Returns the native camera, or null after
++ * Camera.release(), in which case a RuntimeException is pending.
++ */
++sp<Camera> android_hardware_Camera_setRecordingFrameSink(JNIEnv* env, jobject camera,
++        const sp<CameraRecordingFrameSink>& sink, sp<CameraRecordingFrameSink>* previous);
++
++} // namespace android
++
++#endif // _ANDROID_HARDWARE_CAMERA_H
+diff --git a/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp b/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp
+index 960a5fcff..49a827733 100644
+--- a/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp
++++ b/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp
+@@ -24,6 +24,7 @@
+ 
+ #include "jni.h"
+ #include <nativehelper/JNIHelp.h>
++#include "android_hardware_Camera.h"
+ #include "core_jni_helpers.h"
+ #include "android_runtime/android_view_Surface.h"
+ #include "android_runtime/android_graphics_SurfaceTexture.h"
+@@ -36,6 +37,7 @@
+ #include <system/camera_metadata.h>
+ #include <system/window.h>
+ #include <ui/GraphicBuffer.h>
++#include <utils/Mutex.h>
+ 
+ #include <stdint.h>
+ #include <inttypes.h>
+@@ -440,6 +442,140 @@ static sp<Surface> getSurface(JNIEnv* env, jobject surface) {
+     return s;
+ }
+ 
++/*
++ * Copies the HAL1 recording stream into a video encoder input surface.
++ *
++ * With VIDEO_BUFFER_MODE_DATA_CALLBACK_YUV the HAL delivers each recording
++ * frame as NV12 pixels in shared memory, laid out as the Venus encoder input
++ * (Y stride aligned to 128, Y scanlines to 32, chroma scanlines to 16, chroma
++ * after the padded luma plane), or tightly packed. Each frame is copied row by
++ * row into a buffer dequeued from the encoder surface, stamped with the HAL
++ * timestamp, and returned to the HAL before onRecordingFrame returns, so the
++ * HAL's fixed video buffer pool never waits on the encoder. A frame that finds
++ * no free encoder buffer within kDequeueTimeoutNs is dropped.
++ */
++class RecordingStreamBridge : public CameraRecordingFrameSink {
++public:
++    RecordingStreamBridge(const sp<Surface>& surface, uint32_t width, uint32_t height)
++            : mSurface(surface), mWidth(width), mHeight(height) {}
++
++    void onRecordingFrame(const sp<Camera>& camera, nsecs_t timestamp,
++            const sp<IMemory>& frame) override {
++        {
++            Mutex::Autolock _l(mLock);
++            if (mActive && frame != nullptr) {
++                copyFrame_l(timestamp, frame);
++            }
++        }
++        camera->releaseRecordingFrame(frame);
++    }
++
++    void deactivate() override {
++        Mutex::Autolock _l(mLock);
++        mActive = false;
++        ALOGI("%s: %ux%u recording stream: %" PRIu64 " frames copied, %" PRIu64 " dropped",
++                __FUNCTION__, mWidth, mHeight, mCopied, mDropped);
++    }
++
++    static constexpr nsecs_t dequeueTimeoutNs() { return kDequeueTimeoutNs; }
++
++private:
++    static constexpr nsecs_t kDequeueTimeoutNs = 20000000; // 20 ms
++
++    void copyFrame_l(nsecs_t timestamp, const sp<IMemory>& frame) {
++        const uint8_t* src = static_cast<const uint8_t*>(frame->unsecurePointer());
++        const size_t srcSize = frame->size();
++        const size_t chromaRows = (mHeight + 1) / 2;
++        size_t srcYStride = ALIGN(mWidth, 128);
++        size_t srcChromaOffset = srcYStride * ALIGN(mHeight, 32);
++        if (src == nullptr || srcSize < srcChromaOffset + srcYStride * chromaRows) {
++            srcYStride = mWidth;
++            srcChromaOffset = static_cast<size_t>(mWidth) * mHeight;
++            if (src == nullptr || srcSize < srcChromaOffset + srcYStride * chromaRows) {
++                ALOGE("%s: %zu-byte frame is too small for %ux%u NV12", __FUNCTION__, srcSize,
++                        mWidth, mHeight);
++                mDropped++;
++                return;
++            }
++        }
++
++        ANativeWindow* anw = mSurface.get();
++        ANativeWindowBuffer* anb;
++        status_t err = native_window_dequeue_buffer_and_wait(anw, &anb);
++        if (err != NO_ERROR) {
++            if (mDropped++ == 0 || err != TIMED_OUT) {
++                ALOGW("%s: no encoder buffer, dropping frame: %s (%d)", __FUNCTION__,
++                        strerror(-err), err);
++            }
++            return;
++        }
++        sp<GraphicBuffer> buf(GraphicBuffer::from(anb));
++        android_ycbcr ycbcr = android_ycbcr();
++        err = buf->lockYCbCr(GRALLOC_USAGE_SW_WRITE_OFTEN, &ycbcr);
++        if (err != NO_ERROR) {
++            ALOGE("%s: lockYCbCr failed: %s (%d)", __FUNCTION__, strerror(-err), err);
++            anw->cancelBuffer(anw, anb, /*fenceFd*/-1);
++            mDropped++;
++            return;
++        }
++        if (mCopied == 0) {
++            ALOGI("%s: %ux%u source %zu bytes, y stride %zu, chroma at %zu; target y stride %zu,"
++                    " c stride %zu, chroma step %zu, cb at %td, cr at %td", __FUNCTION__, mWidth,
++                    mHeight, srcSize, srcYStride, srcChromaOffset, ycbcr.ystride, ycbcr.cstride,
++                    ycbcr.chroma_step, static_cast<uint8_t*>(ycbcr.cb) -
++                    static_cast<uint8_t*>(ycbcr.y), static_cast<uint8_t*>(ycbcr.cr) -
++                    static_cast<uint8_t*>(ycbcr.y));
++        }
++
++        uint8_t* dstY = static_cast<uint8_t*>(ycbcr.y);
++        for (size_t row = 0; row < mHeight; row++) {
++            memcpy(dstY + row * ycbcr.ystride, src + row * srcYStride, mWidth);
++        }
++        const uint8_t* srcC = src + srcChromaOffset;
++        uint8_t* dstCb = static_cast<uint8_t*>(ycbcr.cb);
++        uint8_t* dstCr = static_cast<uint8_t*>(ycbcr.cr);
++        for (size_t row = 0; row < chromaRows; row++) {
++            const uint8_t* in = srcC + row * srcYStride;
++            if (ycbcr.chroma_step == 2 && dstCr == dstCb + 1) {
++                memcpy(dstCb + row * ycbcr.cstride, in, mWidth & ~1u);
++                continue;
++            }
++            uint8_t* cb = dstCb + row * ycbcr.cstride;
++            uint8_t* cr = dstCr + row * ycbcr.cstride;
++            for (size_t col = 0; col < mWidth / 2; col++) {
++                cb[col * ycbcr.chroma_step] = in[2 * col];
++                cr[col * ycbcr.chroma_step] = in[2 * col + 1];
++            }
++        }
++
++        err = buf->unlock();
++        if (err == NO_ERROR) {
++            err = native_window_set_buffers_timestamp(anw, timestamp);
++        }
++        if (err != NO_ERROR) {
++            ALOGE("%s: unable to finish buffer: %s (%d)", __FUNCTION__, strerror(-err), err);
++            anw->cancelBuffer(anw, anb, /*fenceFd*/-1);
++            mDropped++;
++            return;
++        }
++        err = anw->queueBuffer(anw, anb, /*fenceFd*/-1);
++        if (err != NO_ERROR) {
++            ALOGE("%s: queueBuffer failed: %s (%d)", __FUNCTION__, strerror(-err), err);
++            mDropped++;
++            return;
++        }
++        mCopied++;
++    }
++
++    Mutex mLock;
++    const sp<Surface> mSurface;
++    const uint32_t mWidth;
++    const uint32_t mHeight;
++    bool mActive = true;
++    uint64_t mCopied = 0;
++    uint64_t mDropped = 0;
++};
++
+ extern "C" {
+ 
+ static jint LegacyCameraDevice_nativeDisconnectSurface(JNIEnv* env, jobject thiz,
+@@ -663,6 +799,75 @@ static jint LegacyCameraDevice_nativeSetScalingMode(JNIEnv* env, jobject thiz, j
+     return NO_ERROR;
+ }
+ 
++static jint LegacyCameraDevice_nativeStartRecordingStream(JNIEnv* env, jobject thiz,
++        jobject camera, jobject surface, jint width, jint height) {
++    ALOGV("nativeStartRecordingStream");
++    if (width <= 0 || height <= 0) {
++        return BAD_VALUE;
++    }
++    sp<Surface> s = getSurface(env, surface);
++    if (s == nullptr) {
++        return BAD_VALUE;
++    }
++    status_t err = connectSurface(s, CAMERA_DEVICE_BUFFER_SLACK);
++    if (err == NO_ERROR) {
++        err = native_window_set_buffers_dimensions(s.get(), width, height);
++    }
++    if (err == NO_ERROR) {
++        err = native_window_set_buffers_format(s.get(), HAL_PIXEL_FORMAT_YCbCr_420_888);
++    }
++    if (err != NO_ERROR) {
++        ALOGE("%s: unable to configure encoder surface: %s (%d)", __FUNCTION__,
++                strerror(-err), err);
++        native_window_api_disconnect(s.get(), NATIVE_WINDOW_API_CAMERA);
++        OVERRIDE_SURFACE_ERROR(err);
++        return err;
++    }
++    s->setDequeueTimeout(RecordingStreamBridge::dequeueTimeoutNs());
++
++    sp<RecordingStreamBridge> bridge = sp<RecordingStreamBridge>::make(s,
++            static_cast<uint32_t>(width), static_cast<uint32_t>(height));
++    sp<CameraRecordingFrameSink> previous;
++    sp<Camera> c = android_hardware_Camera_setRecordingFrameSink(env, camera, bridge, &previous);
++    if (c == nullptr) {
++        native_window_api_disconnect(s.get(), NATIVE_WINDOW_API_CAMERA);
++        return NO_INIT;
++    }
++    err = c->setVideoBufferMode(hardware::ICamera::VIDEO_BUFFER_MODE_DATA_CALLBACK_YUV);
++    if (err == NO_ERROR) {
++        err = c->startRecording();
++    }
++    if (err != NO_ERROR) {
++        ALOGE("%s: unable to start the recording stream: %s (%d)", __FUNCTION__,
++                strerror(-err), err);
++        android_hardware_Camera_setRecordingFrameSink(env, camera, previous, nullptr);
++        bridge->deactivate();
++        native_window_api_disconnect(s.get(), NATIVE_WINDOW_API_CAMERA);
++        return err;
++    }
++    ALOGI("%s: %dx%d recording stream feeds the encoder surface", __FUNCTION__, width, height);
++    return NO_ERROR;
++}
++
++static jint LegacyCameraDevice_nativeStopRecordingStream(JNIEnv* env, jobject thiz,
++        jobject camera, jobject surface) {
++    ALOGV("nativeStopRecordingStream");
++    sp<CameraRecordingFrameSink> previous;
++    sp<Camera> c = android_hardware_Camera_setRecordingFrameSink(env, camera, nullptr, &previous);
++    if (c == nullptr) {
++        return NO_INIT;
++    }
++    c->stopRecording();
++    if (previous != nullptr) {
++        previous->deactivate();
++    }
++    sp<ANativeWindow> anw = getNativeWindow(env, surface);
++    if (anw != nullptr) {
++        native_window_api_disconnect(anw.get(), NATIVE_WINDOW_API_CAMERA);
++    }
++    return NO_ERROR;
++}
++
+ static jint LegacyCameraDevice_nativeGetJpegFooterSize(JNIEnv* env, jobject thiz) {
+     ALOGV("nativeGetJpegFooterSize");
+     return static_cast<jint>(sizeof(struct camera3_jpeg_blob));
+@@ -701,6 +906,12 @@ static const JNINativeMethod gCameraDeviceMethods[] = {
+     { "nativeDisconnectSurface",
+     "(Landroid/view/Surface;)I",
+     (void *)LegacyCameraDevice_nativeDisconnectSurface },
++    { "nativeStartRecordingStream",
++    "(Landroid/hardware/Camera;Landroid/view/Surface;II)I",
++    (void *)LegacyCameraDevice_nativeStartRecordingStream },
++    { "nativeStopRecordingStream",
++    "(Landroid/hardware/Camera;Landroid/view/Surface;)I",
++    (void *)LegacyCameraDevice_nativeStopRecordingStream },
+ };
+ 
+ // Get all the required offsets in java class and register native functions

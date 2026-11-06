@@ -1,0 +1,27 @@
+From 5cee2da4fa57362b2115847524830b31bc290aa7 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Fri, 30 Oct 2026 20:44:07 +0900
+Subject: [PATCH] p_seal: use EVP_CIPHER_CTX accessors; EVP_CIPHER is opaque on
+ Android 14
+
+Change-Id: I7379a35d995b651be38270bfee666e8601df7a0c
+---
+ p_seal.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/p_seal.c b/p_seal.c
+index 38ffef2..425d381 100644
+--- a/p_seal.c
++++ b/p_seal.c
+@@ -70,9 +70,9 @@
+ 
+ int EVP_CIPHER_CTX_rand_key(EVP_CIPHER_CTX *ctx, unsigned char *key)
+ 	{
+-	if (ctx->cipher->flags & EVP_CIPH_RAND_KEY)
++	if (EVP_CIPHER_CTX_flags(ctx) & EVP_CIPH_RAND_KEY)
+ 		return EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_RAND_KEY, 0, key);
+-	if (RAND_bytes(key, ctx->key_len) <= 0)
++	if (RAND_bytes(key, EVP_CIPHER_CTX_key_length(ctx)) <= 0)
+ 		return 0;
+ 	return 1;
+ 	}

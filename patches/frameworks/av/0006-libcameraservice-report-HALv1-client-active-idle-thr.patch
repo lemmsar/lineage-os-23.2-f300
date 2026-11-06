@@ -1,0 +1,121 @@
+From 7ba25a421d42ad40ea71519b38f5c49944d8b5a6 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sat, 31 Oct 2026 14:17:24 +0900
+Subject: [PATCH] libcameraservice: report HALv1 client active/idle through one
+ pair of helpers
+
+Every idle transition repeated the same streaming-ops finish and the
+full logIdle() argument list. notifyActive() and notifyIdle() keep the
+ops pairing and the proxy logging together; the calls and their order
+are unchanged.
+---
+ .../libcameraservice/api1/CameraClient.cpp    | 44 +++++++------------
+ .../libcameraservice/api1/CameraClient.h      |  7 +--
+ 2 files changed, 21 insertions(+), 30 deletions(-)
+
+diff --git a/services/camera/libcameraservice/api1/CameraClient.cpp b/services/camera/libcameraservice/api1/CameraClient.cpp
+index 71171ed..dc3eb9b 100644
+--- a/services/camera/libcameraservice/api1/CameraClient.cpp
++++ b/services/camera/libcameraservice/api1/CameraClient.cpp
+@@ -64,17 +64,23 @@ CameraClient::CameraClient(const sp<CameraService>& cameraService,
+     LOG1("CameraClient::CameraClient X (pid %d, id %d)", callingPid, cameraId);
+ }
+ 
+-void CameraClient::startStreamingOpsIfNeeded() {
+-    if (mStreamingOpsActive) return;
+-    if (startCameraStreamingOps() == OK) {
++void CameraClient::notifyActive() {
++    if (!mStreamingOpsActive && startCameraStreamingOps() == OK) {
+         mStreamingOpsActive = true;
+     }
++    mCameraServiceProxyWrapper->logActive(mCameraIdStr, /*maxPreviewFps*/0.f);
+ }
+ 
+-void CameraClient::finishStreamingOpsIfNeeded() {
+-    if (!mStreamingOpsActive) return;
+-    finishCameraStreamingOps();
+-    mStreamingOpsActive = false;
++void CameraClient::notifyIdle() {
++    if (mStreamingOpsActive) {
++        finishCameraStreamingOps();
++        mStreamingOpsActive = false;
++    }
++    mCameraServiceProxyWrapper->logIdle(mCameraIdStr,
++            /*requestCount*/0, /*resultErrorCount*/0, /*deviceError*/false,
++            /*userTag*/"", /*videoStabilizationMode*/0, /*usedUltraWide*/false,
++            /*usedZoomOverride*/false, /*mostRequestedFpsRange*/{0, 0},
++            /*streamStats*/{});
+ }
+ 
+ status_t CameraClient::initialize(sp<CameraProviderManager> manager,
+@@ -286,12 +292,7 @@ binder::Status CameraClient::disconnect() {
+     // Turn off all messages.
+     disableMsgType(CAMERA_MSG_ALL_MSGS);
+     mHardware->stopPreview();
+-    finishStreamingOpsIfNeeded();
+-    mCameraServiceProxyWrapper->logIdle(mCameraIdStr,
+-            /*requestCount*/0, /*resultErrorCount*/0, /*deviceError*/false,
+-            /*userTag*/"", /*videoStabilizationMode*/0, /*usedUltraWide*/false,
+-            /*usedZoomOverride*/false, /*mostRequestedFpsRange*/{0, 0},
+-            /*streamStats*/{});
++    notifyIdle();
+     mHardware->cancelPicture();
+     // Release the hardware resources.
+     mHardware->release();
+@@ -449,8 +450,7 @@ status_t CameraClient::startPreviewMode() {
+     mHardware->setPreviewWindow(mPreviewWindow);
+     result = mHardware->startPreview();
+     if (result == NO_ERROR) {
+-        startStreamingOpsIfNeeded();
+-        mCameraServiceProxyWrapper->logActive(mCameraIdStr, /*maxPreviewFps*/0.f);
++        notifyActive();
+     }
+     return result;
+ }
+@@ -491,12 +491,7 @@ void CameraClient::stopPreview() {
+ 
+     disableMsgType(CAMERA_MSG_PREVIEW_FRAME);
+     mHardware->stopPreview();
+-    finishStreamingOpsIfNeeded();
+-    mCameraServiceProxyWrapper->logIdle(mCameraIdStr,
+-            /*requestCount*/0, /*resultErrorCount*/0, /*deviceError*/false,
+-            /*userTag*/"", /*videoStabilizationMode*/0, /*usedUltraWide*/false,
+-            /*usedZoomOverride*/false, /*mostRequestedFpsRange*/{0, 0},
+-            /*streamStats*/{});
++    notifyIdle();
+     mPreviewBuffer.clear();
+ }
+ 
+@@ -986,12 +981,7 @@ void CameraClient::handleShutter(void) {
+ 
+     // Shutters only happen in response to takePicture, so mark device as
+     // idle now, until preview is restarted
+-    finishStreamingOpsIfNeeded();
+-    mCameraServiceProxyWrapper->logIdle(mCameraIdStr,
+-            /*requestCount*/0, /*resultErrorCount*/0, /*deviceError*/false,
+-            /*userTag*/"", /*videoStabilizationMode*/0, /*usedUltraWide*/false,
+-            /*usedZoomOverride*/false, /*mostRequestedFpsRange*/{0, 0},
+-            /*streamStats*/{});
++    notifyIdle();
+ 
+     mLock.unlock();
+ }
+diff --git a/services/camera/libcameraservice/api1/CameraClient.h b/services/camera/libcameraservice/api1/CameraClient.h
+index 1714923..5be68c8 100644
+--- a/services/camera/libcameraservice/api1/CameraClient.h
++++ b/services/camera/libcameraservice/api1/CameraClient.h
+@@ -110,10 +110,11 @@ public:
+ private:
+     std::shared_ptr<CameraServiceProxyWrapper> mCameraServiceProxyWrapper;
+ 
+-    // HAL1 has no device-idle callback, so keep the streaming ops paired here.
++    // HAL1 has no device-idle callback, so the client reports active and idle itself
++    // and keeps the streaming ops paired.
+     bool mStreamingOpsActive = false;
+-    void startStreamingOpsIfNeeded();
+-    void finishStreamingOpsIfNeeded();
++    void notifyActive();
++    void notifyIdle();
+ 
+     // check whether the calling process matches mClientPid.
+     status_t                checkPid() const;

@@ -1,0 +1,49 @@
+From c72ff1c7a03cbf5c0fe0ba7e44d2e4b8dc95f1ec Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 1 Nov 2026 20:43:02 +0900
+Subject: [PATCH] Skip the policy tests with SELINUX_IGNORE_NEVERALLOWS again
+
+The Android.mk rules that the selinux_policy_system phony replaced added
+the policy tests (sepolicy_test, sepolicy_compat_test,
+sepolicy_dev_type_test, treble_sepolicy_tests_*) only when the build had
+neither ASAN nor SELINUX_IGNORE_NEVERALLOWS. The blueprint select skips
+them only when both are set, so legacy devices that rely on
+SELINUX_IGNORE_NEVERALLOWS (pre-Treble policies such as
+device/qcom/sepolicy-legacy, which labels vendor types on /system and
+/data) now fail the full build in sepolicy_test.
+
+Skip the tests when either is set, as before.
+
+Change-Id: I61c5768e78e829679e9003b10fa977de884c8dd0
+---
+ Android.bp | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/Android.bp b/Android.bp
+index 7c667c8..3280fef 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -1250,8 +1250,10 @@ phony {
+         soong_config_variable("ANDROID", "ASAN_ENABLED"),
+         product_variable("selinux_ignore_neverallows"),
+     ), {
+-        (true, true): [
+-        ],
++        // Like the Android.mk rules this replaced: no policy tests with ASAN or with
++        // SELINUX_IGNORE_NEVERALLOWS.
++        (true, default): [],
++        (default, true): [],
+         (default, default): [
+             "sepolicy_compat_test",
+             "sepolicy_test",
+@@ -1269,8 +1271,8 @@ phony {
+         soong_config_variable("ANDROID", "ASAN_ENABLED"),
+         product_variable("selinux_ignore_neverallows"),
+     ), {
+-        ("202504", true, true): [],
+-        (default, true, true): [],
++        (default, true, default): [],
++        (default, default, true): [],
+         (default, default, default): [
+             "treble_sepolicy_tests_202504",
+         ],

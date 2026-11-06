@@ -1,0 +1,68 @@
+From 49ff43238dd2f173006bb9bde6a33d5ffcef5a01 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Mon, 2 Nov 2026 16:04:54 +0900
+Subject: [PATCH] libmeminfo: do not abort on a missing GPU memory map
+
+The BpfMapRO constructor aborts the process when it cannot open its map,
+so the isValid() checks after it never run. Kernels without the
+gpu_mem_total tracepoint never get /sys/fs/bpf/map_gpuMem_gpu_mem_total_map,
+and every Debug.getGpuTotalUsageKb() call took system_server down: dumpsys
+meminfo, the Settings memory screens, statsd memory pulls and the
+ActivityManager low-memory report, which then repeats after each restart.
+
+Check that the map is readable before opening it and report the GPU usage
+as unavailable otherwise, logging that once per process.
+---
+ sysmeminfo.cpp | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/sysmeminfo.cpp b/sysmeminfo.cpp
+index 767335f..99c2c34 100644
+--- a/sysmeminfo.cpp
++++ b/sysmeminfo.cpp
+@@ -29,6 +29,7 @@
+ #include <fstream>
+ #include <functional>
+ #include <iterator>
++#include <mutex>
+ #if defined(__ANDROID__) && !defined(__ANDROID_APEX__) && !defined(__ANDROID_VNDK__)
+ #include "bpf/BpfMap.h"
+ #endif
+@@ -380,10 +381,28 @@ bool ReadDmabufHeapTotalExportedKb(uint64_t* size, const std::string& dma_heap_r
+     return true;
+ }
+ 
++#if defined(__ANDROID__) && !defined(__ANDROID_APEX__) && !defined(__ANDROID_VNDK__)
++// BpfMapRO aborts the process when it cannot open the map, and on kernels without the
++// gpu_mem_total tracepoint the gpuMem map is never created. Check for the map first; system_server
++// reads GPU usage for every memory report, so say once that it is missing.
++static bool GpuMemTotalMapReadable(const char* path) {
++    if (access(path, R_OK) == 0) return true;
++    int saved_errno = errno;
++    static std::once_flag logged;
++    std::call_once(logged, [&] {
++        LOG(WARNING) << "No GPU memory map " << path << ": " << strerror(saved_errno)
++                     << "; GPU memory usage is not available";
++    });
++    return false;
++}
++#endif
++
+ bool ReadPerProcessGpuMem([[maybe_unused]] std::unordered_map<uint32_t, uint64_t>* out) {
+ #if defined(__ANDROID__) && !defined(__ANDROID_APEX__) && !defined(__ANDROID_VNDK__)
+     static constexpr const char kBpfGpuMemTotalMap[] = "/sys/fs/bpf/map_gpuMem_gpu_mem_total_map";
+ 
++    if (!GpuMemTotalMapReadable(kBpfGpuMemTotalMap)) return false;
++
+     // Use the read-only wrapper BpfMapRO to properly retrieve the read-only map.
+     auto map = bpf::BpfMapRO<uint64_t, uint64_t>(kBpfGpuMemTotalMap);
+     if (!map.isValid()) {
+@@ -438,6 +457,8 @@ bool ReadProcessGpuUsageKb([[maybe_unused]] uint32_t pid, [[maybe_unused]] uint3
+     // BPF Key [32-bits GPU ID | 32-bits PID]
+     uint64_t kBpfKeyGpuUsage = ((uint64_t)gpu_id << 32) | pid;
+ 
++    if (!GpuMemTotalMapReadable(kBpfGpuMemTotalMap)) return false;
++
+     // Use the read-only wrapper BpfMapRO to properly retrieve the read-only map.
+     auto map = bpf::BpfMapRO<uint64_t, uint64_t>(kBpfGpuMemTotalMap);
+     if (!map.isValid()) {

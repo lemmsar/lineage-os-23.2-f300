@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# f300: build and install LineageOS 23.2 for the LG Vu 3 (F300) from this repository.
+#
+#   ./f300 build [--no-sync]              build the zip and the TWRP images into $WORK_DIR/dist (Linux + Docker)
+#   ./f300 images <zip> [<dir>]           make the TWRP images (boot.img, system.raw.img.gz, SHA256SUMS) from a zip
+#   ./f300 flash <images dir|zip> [--gapps <zip>] [--wipe]
+#                                         write system and boot from TWRP (needs adb; --wipe = factory reset)
+#   ./f300 pin                            point manifests/pinned.xml at the current component branches
+#   ./f300 check                          verify the pins (also run by build)
+#
+# Settings come from config.env next to this script (see config.env.example).
+set -eo pipefail
+TOP=$(cd "$(dirname "$0")" && pwd)
+. "$TOP/build.env"
+[ -f "$TOP/config.env" ] && . "$TOP/config.env"
+WORK_DIR=${WORK_DIR:-$HOME/$NAME-work}
+CPUS=${CPUS:-24}
+MEMORY=${MEMORY:-64g}
+NICE=${NICE:-0}
+JOBS=${JOBS:-$CPUS}
+# Block devices and the TWRP directory the images are copied to before dd.
+BLK=/dev/block/platform/msm_sdcc.1/by-name
+STAGE=/data/media/0/f300-flash
+
+die() { echo "f300: $*" >&2; exit 1; }
+say() { echo "f300: $*"; }
+
+# repo fetches the component projects from this clone, so their branches have to exist locally.
+# Existing local branches are only fast-forwarded, never reset, so unpushed commits stay.
+prepare_clone() {
+  local b
+  for b in $COMPONENTS; do
+    if git -C "$TOP" rev-parse -q --verify "refs/heads/$b" >/dev/null; then
+      git -C "$TOP" fetch -q origin "refs/heads/$b:refs/heads/$b" 2>/dev/null \
+        || say "branch $b: kept the local branch (origin unreachable or not a fast-forward)"
+    elif git -C "$TOP" fetch -q origin "refs/heads/$b:refs/heads/$b" 2>/dev/null; then
+      :
+    elif git -C "$TOP" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null; then
+      git -C "$TOP" branch -q "$b" "origin/$b"
+    else
+      die "branch $b not found; clone the whole repository (not --single-branch)"
+    fi
+  done
+  # Pinned revisions are not always branch tips.
+  git -C "$TOP" config uploadpack.allowReachableSHA1InWant true
+  if [ -n "$(git -C "$TOP" status --porcelain -- manifests)" ]; then
+    say "warning: uncommitted changes in manifests/ are not used; repo reads the committed branch"
+  fi
+}
+
+cmd_build() {
+  local sync=1 branch
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --no-sync) sync=0 ;;
+      *) die "unknown option: $1" ;;
+    esac
+    shift
+  done
+  [ "$(uname -s)" = Linux ] || die "building needs a Linux x86-64 host with Docker"
+  command -v docker >/dev/null || die "docker not found"
+  # repo init reads the manifest from this branch, so a pull request branch builds its own pins.
+  branch=$(git -C "$TOP" symbolic-ref -q --short HEAD) || die "check out a branch (HEAD is detached)"
+  cmd_check
+  mkdir -p "$WORK_DIR/src" "$WORK_DIR/ccache" "$WORK_DIR/dist" "$WORK_DIR/logs"
+  say "build environment image $NAME-env"
+  docker build -q -t "$NAME-env" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" "$TOP/docker" >/dev/null
+  local log="$WORK_DIR/logs/build-$(date +%Y%m%d-%H%M%S).log"
+  say "building $branch ($CPUS cores, $MEMORY, nice $NICE); log: $log"
+  docker rm -f "$NAME-build" >/dev/null 2>&1 || true
+  docker run --rm --name "$NAME-build" --cpus="$CPUS" --memory="$MEMORY" --memory-swap="$MEMORY" \
+    -v "$TOP:/mnt/$NAME:ro" -v "$WORK_DIR/src:/src" -v "$WORK_DIR/ccache:/ccache" -v "$WORK_DIR/dist:/dist" \
+    -e MANIFEST_BRANCH="$branch" -e SYNC="$sync" -e JOBS="$JOBS" -e SYNC_JOBS="${SYNC_JOBS:-8}" -e CCACHE_SIZE="${CCACHE_SIZE:-60G}" \
+    "$NAME-env" nice -n "$NICE" "/mnt/$NAME/scripts/in-container.sh" 2>&1 | tee "$log"
+}
+
+sha_of() {  # <file>
+  if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+sum_for() {  # <dir> <name>: the checksum SHA256SUMS lists for name
+  awk -v n="$2" '$2 == n { print $1 }' "$1/SHA256SUMS"
+}
+
+cmd_images() {
+  local zip=$1 dir=$2
+  [ -f "$zip" ] || die "usage: ./f300 images <zip> [<dir>]"
+  dir=${dir:-${zip%.zip}}
+  command -v python3 >/dev/null || die "python3 not found"
+  say "making the TWRP images in $dir"
+  python3 "$TOP/scripts/zip2img.py" "$zip" "$dir"
+}
+
+adb_state() { adb get-state 2>/dev/null || true; }
+
+wait_state() {  # <state> <seconds>
+  local i=0
+  while [ "$(adb_state)" != "$1" ]; do
+    i=$((i + 3))
+    [ $i -le "$2" ] || die "phone did not reach '$1' within $2 s"
+    sleep 3
+  done
+}
+
+to_recovery() {
+  case "$(adb_state)" in
+    recovery) ;;
+    device) say "rebooting to recovery"; adb reboot recovery ;;
+    *) die "no phone over adb (connect it directly and allow USB debugging)" ;;
+  esac
+  wait_state recovery 180
+}
+
+# Runs a script in the TWRP shell and fails unless its last output line is OK. (The TWRP adbd does
+# not return the exit status of adb shell.)
+twrp_sh() {  # <script>
+  local out
+  out=$(adb shell "$1; echo RESULT=\$?" | tr -d '\r')
+  printf '%s\n' "$out" | grep -v '^RESULT=' || true
+  [ "$(printf '%s\n' "$out" | tail -1)" = RESULT=0 ]
+}
+
+cmd_flash() {
+  local src="" gapps="" wipe=0 answer dir sys_sha boot_sha boot_size gz_sha
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --gapps) gapps=$2; shift ;;
+      --wipe) wipe=1 ;;
+      -*) die "unknown option: $1" ;;
+      *) src=$1 ;;
+    esac
+    shift
+  done
+  [ -n "$src" ] || die "usage: ./f300 flash <images dir|zip> [--gapps <zip>] [--wipe]"
+  [ -z "$gapps" ] || [ -f "$gapps" ] || die "no such file: $gapps"
+  command -v adb >/dev/null || die "adb not found"
+  if [ -f "$src" ]; then
+    dir=${src%.zip}
+    [ -f "$dir/SHA256SUMS" ] || cmd_images "$src" "$dir"
+  else
+    dir=$src
+  fi
+  [ -f "$dir/SHA256SUMS" ] && [ -f "$dir/system.raw.img.gz" ] && [ -f "$dir/boot.img" ] \
+    || die "$dir needs boot.img, system.raw.img.gz and SHA256SUMS (./f300 images <zip>)"
+  sys_sha=$(sum_for "$dir" system.raw.img)
+  boot_sha=$(sum_for "$dir" boot.img)
+  gz_sha=$(sum_for "$dir" system.raw.img.gz)
+  [ -n "$sys_sha" ] && [ -n "$boot_sha" ] && [ -n "$gz_sha" ] || die "$dir/SHA256SUMS is incomplete"
+  [ "$(sha_of "$dir/boot.img")" = "$boot_sha" ] || die "boot.img does not match SHA256SUMS"
+  [ "$(sha_of "$dir/system.raw.img.gz")" = "$gz_sha" ] || die "system.raw.img.gz does not match SHA256SUMS"
+  boot_size=$(wc -c < "$dir/boot.img" | tr -d ' ')
+  [ "$boot_size" -le 16777216 ] || die "boot.img is larger than the 16 MB boot partition"
+  say "images checked: system $sys_sha, boot $boot_sha"
+  if [ "$wipe" = 1 ]; then
+    printf "f300: --wipe is a factory reset: apps and settings are erased (internal storage stays). Type yes to continue: "
+    read -r answer
+    [ "$answer" = yes ] || die "cancelled"
+  fi
+  to_recovery
+
+  say "copying the images to $STAGE"
+  adb shell "rm -rf $STAGE; mkdir -p $STAGE"
+  adb push "$dir/system.raw.img.gz" "$STAGE/system.raw.img.gz"
+  adb push "$dir/boot.img" "$STAGE/boot.img"
+  [ -z "$gapps" ] || adb push "$gapps" "$STAGE/gapps.zip"
+
+  say "writing system and boot"
+  twrp_sh "umount /system 2>/dev/null; umount /system_root 2>/dev/null; zcat $STAGE/system.raw.img.gz | dd of=$BLK/system bs=4194304 \
+    && dd if=$STAGE/boot.img of=$BLK/boot bs=1048576 && sync" || die "writing the partitions failed"
+  say "checking the partitions"
+  twrp_sh "s=\$(head -c $((SYSTEM_BLOCKS * 4096)) $BLK/system | sha256sum | cut -d' ' -f1); \
+    b=\$(head -c $boot_size $BLK/boot | sha256sum | cut -d' ' -f1); echo system \$s; echo boot \$b; \
+    [ \$s = $sys_sha ] && [ \$b = $boot_sha ]" || die "partition checksums differ from SHA256SUMS; do not reboot, write again"
+
+  if [ "$wipe" = 1 ]; then
+    say "factory reset (twrp wipe data, cache, dalvik)"
+    adb shell 'twrp wipe data; twrp wipe cache; twrp wipe dalvik'
+  fi
+  if [ -n "$gapps" ]; then
+    say "installing $(basename "$gapps")"
+    # The MindTheGapps installer compares its arch with ro.bionic.arch, which TWRP 3.7.0 does not set.
+    adb shell "setprop ro.bionic.arch arm; twrp install $STAGE/gapps.zip"
+    twrp_sh 'grep "Updater process ended" /tmp/recovery.log | tail -1 | grep -q "RC=0"' \
+      || die "GApps install failed; see adb shell cat /tmp/recovery.log"
+  fi
+  adb shell "rm -rf $STAGE"
+  say "rebooting"
+  adb reboot
+}
+
+# Every f300 project in pinned.xml must name a commit this clone has; a pin that differs from
+# its branch tip is reported (the build still uses the pin).
+cmd_check() {
+  prepare_clone
+  local line branch sha tip bad=0
+  while read -r line; do
+    branch=$(printf '%s\n' "$line" | sed -n 's/.* upstream="\([^"]*\)".*/\1/p')
+    sha=$(printf '%s\n' "$line" | sed -n 's/.* revision="\([0-9a-f]\{40\}\)".*/\1/p')
+    if [ -z "$branch" ] || [ -z "$sha" ]; then
+      say "cannot parse pin: $line"; bad=1; continue
+    fi
+    if ! git -C "$TOP" cat-file -e "$sha^{commit}" 2>/dev/null; then
+      say "pin for $branch ($sha) is not in this repository; was the branch rewritten?"; bad=1; continue
+    fi
+    tip=$(git -C "$TOP" rev-parse "refs/heads/$branch")
+    if [ "$tip" = "$sha" ]; then
+      say "$branch: pinned at the branch tip ${sha:0:12}"
+    elif git -C "$TOP" merge-base --is-ancestor "$sha" "$tip"; then
+      say "$branch: pinned at ${sha:0:12}, branch tip ${tip:0:12} is newer (./f300 pin to take it)"
+    else
+      say "$branch: pinned ${sha:0:12} is not in the branch history (tip ${tip:0:12})"; bad=1
+    fi
+  done <<EOF
+$(grep 'remote="f300"' "$TOP/manifests/pinned.xml")
+EOF
+  [ "$bad" = 0 ] || die "pin check failed"
+}
+
+cmd_pin() {
+  prepare_clone
+  python3 - "$TOP" <<'PY'
+import re, subprocess, sys
+top = sys.argv[1]
+path = top + "/manifests/pinned.xml"
+s = open(path).read()
+def repin(m):
+    tag = m.group(0)
+    branch = re.search(r' upstream="([^"]+)"', tag).group(1)
+    sha = subprocess.check_output(["git", "-C", top, "rev-parse", "refs/heads/" + branch], text=True).strip()
+    print("%-10s %s" % (branch, sha[:12]))
+    return re.sub(r' revision="[0-9a-f]{40}"', ' revision="%s"' % sha, tag)
+s = re.sub(r'<project [^>]*remote="f300"[^>]*/>', repin, s)
+open(path, "w").write(s)
+PY
+  say "manifests/pinned.xml updated; commit it so the next build uses it"
+}
+
+case "${1:-}" in
+  build) shift; cmd_build "$@" ;;
+  images) shift; cmd_images "$@" ;;
+  flash) shift; cmd_flash "$@" ;;
+  pin) shift; cmd_pin "$@" ;;
+  check) shift; cmd_check "$@" ;;
+  ""|-h|--help|help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown command: $1 (try ./f300 help)" ;;
+esac

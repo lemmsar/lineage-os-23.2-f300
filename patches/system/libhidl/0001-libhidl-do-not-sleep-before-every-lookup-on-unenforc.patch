@@ -1,0 +1,39 @@
+From 5a5673e35d8771d00e9c07ce9b5e3c6d81e2cdc1 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sat, 31 Oct 2026 01:54:16 +0900
+Subject: [PATCH] libhidl: do not sleep before every lookup on unenforced
+ devices
+
+Without PRODUCT_ENFORCE_VINTF_MANIFEST each getService slept one second.
+Telephony probes IRadio 1.6 down to 1.1 at startup, so com.android.phone
+missed its startup deadline and was killed in a loop.
+---
+ transport/ServiceManagement.cpp | 15 +++++++--------
+ 1 file changed, 7 insertions(+), 8 deletions(-)
+
+diff --git a/transport/ServiceManagement.cpp b/transport/ServiceManagement.cpp
+index 447701f..1dd7600 100644
+--- a/transport/ServiceManagement.cpp
++++ b/transport/ServiceManagement.cpp
+@@ -927,14 +927,13 @@ sp<::android::hidl::base::V1_0::IBase> getRawServiceInternal(const std::string&
+     const bool allowLegacy = !kEnforceVintfManifest || (trebleTestingOverride && isDebuggable());
+     const bool vintfLegacy = (transport == Transport::EMPTY) && allowLegacy;
+ 
+-    if (!kEnforceVintfManifest) {
+-        ALOGE("getService: Potential race detected. The VINTF manifest is not being enforced. If "
+-              "a HAL server has a delay in starting and it is not in the manifest, it will not be "
+-              "retrieved. Please make sure all HALs on this device are in the VINTF manifest and "
+-              "enable PRODUCT_ENFORCE_VINTF_MANIFEST on this device (this is also enabled by "
+-              "PRODUCT_FULL_TREBLE). PRODUCT_ENFORCE_VINTF_MANIFEST will ensure that no race "
+-              "condition is possible here.");
+-        sleep(1);
++    // HALs in the manifest are waited for below whether or not it is enforced. Only an
++    // undeclared HAL gets a single lookup, without the one-second sleep upstream adds before
++    // every lookup on unenforced devices: clients probe undeclared versions in turn
++    // (IRadio 1.6 down to 1.1) and the sleeps add up past app startup timeouts.
++    if (vintfLegacy) {
++        ALOGI("getService: %s/%s is not in the VINTF manifest; looking it up once.",
++              descriptor.c_str(), instance.c_str());
+     }
+ 
+     for (int tries = 0; !getStub && (vintfHwbinder || vintfLegacy); tries++) {

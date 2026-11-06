@@ -1,0 +1,29 @@
+From ceecdfe93a40c39c9e37dc671765ac190b9b50ac Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sat, 31 Oct 2026 03:02:23 +0900
+Subject: [PATCH] lmkd: ignore LMK_START_MONITORING with the in-kernel LMK
+
+It tried to set up PSI or vmpressure monitors, which a kernel without them
+cannot provide, and exited once at every boot completion.
+
+Change-Id: Id2d9a2d784f20683cf92f0d00749b2a088845ef8
+---
+ lmkd.cpp | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/lmkd.cpp b/lmkd.cpp
+index b2cc335..189a76c 100644
+--- a/lmkd.cpp
++++ b/lmkd.cpp
+@@ -1586,8 +1586,9 @@ static void ctrl_command_handler(int dsock_idx) {
+     case LMK_START_MONITORING:
+         if (nargs != 0)
+             goto wronglen;
+-        // Registration is needed only if it was skipped earlier.
+-        if (monitors_initialized)
++        // Registration is needed only if it was skipped earlier. The in-kernel low memory
++        // killer needs no monitors.
++        if (monitors_initialized || use_inkernel_interface)
+             return;
+         if (!property_get_bool("sys.boot_completed", false)) {
+             ALOGE("LMK_START_MONITORING cannot be handled before boot completed");

@@ -1,0 +1,46 @@
+From 3bf4763fa36685e892610ec2180156a96421ca48 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Mon, 2 Nov 2026 20:07:46 +0900
+Subject: [PATCH] SetupWizard: skip the navigation page on devices without a
+ navigation bar
+
+The page is skipped for hardware keys only when the device has an app
+switch key. A device with home, back and menu keys and no software
+navigation bar (config_showNavigationBar false) was offered the gesture
+and three-button modes, although neither shows unless the user turns the
+navigation bar on.
+
+Also skip the page when the framework shows no navigation bar by default
+and the user did not enable it, storing the same three-button option as
+the existing skip.
+---
+ .../setupwizard/NavigationSettingsActivity.java          | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/src/org/lineageos/setupwizard/NavigationSettingsActivity.java b/src/org/lineageos/setupwizard/NavigationSettingsActivity.java
+index 0736318..0ef3cd2 100644
+--- a/src/org/lineageos/setupwizard/NavigationSettingsActivity.java
++++ b/src/org/lineageos/setupwizard/NavigationSettingsActivity.java
+@@ -48,6 +48,9 @@ public class NavigationSettingsActivity extends BaseSetupWizardActivity {
+         int deviceKeys = getResources().getInteger(
+                 org.lineageos.platform.internal.R.integer.config_deviceHardwareKeys);
+         boolean hasHomeKey = (deviceKeys & KEY_MASK_APP_SWITCH) != 0;
++        // Hardware key devices may show no navigation bar at all, app switch key or not
++        boolean hasNavBarByDefault = getResources().getBoolean(
++                com.android.internal.R.bool.config_showNavigationBar);
+ 
+         getGlifLayout().setDescriptionText(getString(R.string.navigation_summary));
+         setNextText(R.string.next);
+@@ -65,9 +68,9 @@ public class NavigationSettingsActivity extends BaseSetupWizardActivity {
+             available--;
+         }
+ 
+-        // Hide this page if the device has hardware keys but didn't enable navbar
+-        // or if there's <= 1 available navigation modes
+-        if (!navBarEnabled && hasHomeKey || available <= 1) {
++        // Hide this page if the device has hardware keys or no navbar by default but didn't
++        // enable navbar, or if there's <= 1 available navigation modes
++        if (!navBarEnabled && (hasHomeKey || !hasNavBarByDefault) || available <= 1) {
+             mSetupWizardApp.getSettingsBundle().putString(NAVIGATION_OPTION_KEY,
+                     NAV_BAR_MODE_3BUTTON_OVERLAY);
+             finishAction(RESULT_OK);

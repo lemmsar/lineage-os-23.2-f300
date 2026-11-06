@@ -1,0 +1,75 @@
+From 8f9e50b49250f6a1b434a7145f37f33c29452db8 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Mon, 2 Nov 2026 20:07:34 +0900
+Subject: [PATCH] LineageSettingsProvider: let devices set the default menu key
+ actions
+
+PhoneWindowManager and the button settings read KEY_MENU_ACTION and
+KEY_MENU_LONG_PRESS_ACTION but fall back to fixed defaults when they are
+unset; a device could change the long press only, through
+config_longPressOnMenuBehavior, and the short press not at all.
+
+Load both settings from def_key_menu_action and
+def_key_menu_long_press_action when the system table is created. They
+default to -1, which leaves the settings unset as before.
+---
+ .../res/values/defaults.xml                   |  6 ++++++
+ .../LineageDatabaseHelper.java                | 21 +++++++++++++++++++
+ 2 files changed, 27 insertions(+)
+
+diff --git a/packages/LineageSettingsProvider/res/values/defaults.xml b/packages/LineageSettingsProvider/res/values/defaults.xml
+index 1d59bac..8c170b0 100644
+--- a/packages/LineageSettingsProvider/res/values/defaults.xml
++++ b/packages/LineageSettingsProvider/res/values/defaults.xml
+@@ -71,6 +71,12 @@
+     -->
+     <integer name="def_clock_position">2</integer>
+ 
++    <!-- Defaults for LineageSettings.System.KEY_MENU_ACTION and KEY_MENU_LONG_PRESS_ACTION,
++         as values of DeviceKeysConstants.Action (0: nothing, 1: menu, 2: recent apps, ...).
++         -1 leaves the setting unset, so the menu key follows the framework defaults. -->
++    <integer name="def_key_menu_action">-1</integer>
++    <integer name="def_key_menu_long_press_action">-1</integer>
++
+     <!-- Defaults for AOSP Global -->
+ 
+     <!-- Default for Settings.Global.DISABLE_WINDOW_BLURS -->
+diff --git a/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java b/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java
+index 2057bee..aba73e7 100644
+--- a/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java
++++ b/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java
+@@ -488,6 +488,12 @@ public class LineageDatabaseHelper extends SQLiteOpenHelper{
+             loadIntegerSetting(stmt, LineageSettings.System.STATUS_BAR_CLOCK,
+                     R.integer.def_clock_position);
+ 
++            loadOptionalIntegerSetting(stmt, LineageSettings.System.KEY_MENU_ACTION,
++                    R.integer.def_key_menu_action);
++
++            loadOptionalIntegerSetting(stmt, LineageSettings.System.KEY_MENU_LONG_PRESS_ACTION,
++                    R.integer.def_key_menu_long_press_action);
++
+             if (mContext.getResources().getBoolean(R.bool.def_notification_pulse_custom_enable)) {
+                 loadStringSetting(stmt, LineageSettings.System.NOTIFICATION_LIGHT_PULSE_CUSTOM_VALUES,
+                         R.string.def_notification_pulse_custom_value);
+@@ -594,6 +600,21 @@ public class LineageDatabaseHelper extends SQLiteOpenHelper{
+                 Integer.toString(mContext.getResources().getInteger(resId)));
+     }
+ 
++    /**
++     * Loads an integer resource into a database table like
++     * {@link #loadIntegerSetting(SQLiteStatement, String, int)}, unless the resource is negative:
++     * then the setting stays unset and its readers use their own default.
++     * @param stmt The SQLLiteStatement (transaction) for this setting.
++     * @param name The name of the value to insert into the table.
++     * @param resId The name of the integer resource.
++     */
++    private void loadOptionalIntegerSetting(SQLiteStatement stmt, String name, int resId) {
++        int value = mContext.getResources().getInteger(resId);
++        if (value >= 0) {
++            loadSetting(stmt, name, Integer.toString(value));
++        }
++    }
++
+     private void loadSetting(SQLiteStatement stmt, String key, Object value) {
+         stmt.bindString(1, key);
+         stmt.bindString(2, value.toString());
