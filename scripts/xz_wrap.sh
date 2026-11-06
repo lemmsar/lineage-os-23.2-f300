@@ -20,8 +20,7 @@ case $SRCARCH in
 	sparc)          BCJ=--sparc ;;
 esac
 
-# Some xz builds (e.g. the Android build-tools prebuilt) lack the BCJ filters; the filter
-# only improves the ratio, so compress without it there.
+# Some xz builds lack the BCJ filters, which only improve the ratio.
 if [ -n "$BCJ" ] && ! echo | xz --check=crc32 $BCJ --lzma2=$LZMA2OPTS,dict=32MiB >/dev/null 2>&1; then
 	BCJ=
 fi

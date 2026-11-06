@@ -215,6 +215,7 @@ struct bpf_prog *bpf_patch_insn_single(struct bpf_prog *prog, u32 off,
 #ifdef CONFIG_BPF_JIT
 /* All BPF JIT sysctl knobs here. */
 int bpf_jit_enable   __read_mostly = IS_BUILTIN(CONFIG_BPF_JIT_ALWAYS_ON);
+/* Only Android's BPF loader may write this sysctl, and it does not. */
 int bpf_jit_harden   __read_mostly = 1;
 long bpf_jit_limit   __read_mostly;
 
@@ -460,12 +461,7 @@ int bpf_get_kallsym(unsigned int symnum, unsigned long *value, char *type,
 	return ret;
 }
 
-/*
- * JIT images are placed in the module area, the only range ARM's
- * set_memory_ro()/set_memory_x() accept. Without CONFIG_MODULES there is
- * no module_alloc()/module_free(), so ARM allocates and frees that range
- * the way arch/arm/kernel/module.c and the generic module_free() do.
- */
+/* ARM's set_memory_ro()/set_memory_x() accept only the module area. */
 static void *bpf_jit_alloc_exec(unsigned long size)
 {
 #ifdef CONFIG_MODULES

@@ -1210,7 +1210,6 @@ qpnp_chg_charge_pause(struct qpnp_chg_chip *chip, int enable)
 			enable ? CHGR_CHG_PAUSE : 0, 1);
 }
 
-/* Charging is paused through at_charge, or disabled (running on battery). */
 static bool
 qpnp_chg_charging_held(struct qpnp_chg_chip *chip)
 {
@@ -1456,11 +1455,7 @@ qpnp_chg_usb_chg_gone_irq_handler(int irq, void *_chip)
 
 	printk("chg_gone triggered\n");
 #ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
-	/*
-	 * A charge pause (at_charge) makes the PMIC raise chg-gone although the
-	 * charger is still there. Forcing the phone onto the battery here would
-	 * drain it while charging is held and re-raise this interrupt every second.
-	 */
+	/* at_charge pauses raise chg-gone although the charger is present. */
 	if (qpnp_chg_charging_held(chip))
 		return IRQ_HANDLED;
 #endif

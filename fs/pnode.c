@@ -391,6 +391,7 @@ static void __propagate_umount(struct mount *mnt)
 			list_del_init(&child->mnt_child);
 			list_move_tail(&child->mnt_hash, &mnt->mnt_hash);
 		}
+		/* __lookup_mnt() finds only one of mnt's stacked copies. */
 		list_for_each_entry_safe(child, next, &m->mnt_mounts, mnt_child) {
 			if (child->mnt_mountpoint == mnt->mnt_mountpoint &&
 			    list_empty(&child->mnt_mounts) && propagated_from(child, mnt)) {

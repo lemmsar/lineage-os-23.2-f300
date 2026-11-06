@@ -134,12 +134,7 @@ extern unsigned int kobjsize(const void *objp);
 #define VM_CAN_NONLINEAR 0x08000000	/* Has ->fault & does nonlinear pages */
 #define VM_MIXEDMAP	0x10000000	/* Can contain "struct page" and pure PFN pages */
 #define VM_SAO		0x20000000	/* Strong Access Ordering (powerpc) */
-/*
- * Upstream uses 0x02000000 for VM_WIPEONFORK, but this 3.4 tree still has
- * VM_INSERTPAGE there, and every other bit is taken. VM_SAO is only ever set
- * by powerpc's arch_calc_vm_prot_bits(), so on this ARM-only tree its bit
- * carries VM_WIPEONFORK.
- */
+/* VM_SAO is powerpc-only; upstream's 0x02000000 is VM_INSERTPAGE here. */
 #define VM_WIPEONFORK	0x20000000	/* Wipe VMA contents in child. */
 #define VM_PFN_AT_MMAP	0x40000000	/* PFNMAP vma that is fully mapped at mmap time */
 #define VM_MERGEABLE	0x80000000	/* KSM may merge identical pages */
