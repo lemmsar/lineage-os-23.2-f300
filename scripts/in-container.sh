@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs inside the build container (started by ./f300 build): syncs the source, applies
-# legacy_support_patches and patches/, builds the zip, and makes the images TWRP writes with dd.
+# legacy_support_patches and patches/, builds the zip, and makes the flash images.
 # Environment: MANIFEST_BRANCH=<branch of this clone>, SYNC=1|0, JOBS=<parallel jobs>,
 # SYNC_JOBS=<repo sync jobs>, CCACHE_SIZE=<ccache limit>.
 set -eo pipefail

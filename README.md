@@ -26,41 +26,49 @@ MindTheGapps 16.0.0 arm. SELinux is enforcing.
   reason history are lost at reboot.
 - Skipping the setup wizard leaves mobile data and assisted GPS off.
 - Tombstones carry no registers or backtrace.
+- GPS: no XTRA since the GPS week rollover and no time injection, so without mobile data (no SUPL)
+  the first fix is a cold start ([gps.md](docs/gps.md#gps-week-rollover)).
 
 **Untested:** Bluetooth beyond turning it on (pairing, audio, calls), hotspot clients (the hotspot
 starts), USB tethering, NFC tags and IR transmission (their HALs run), Android Auto; VoLTE hold,
 DTMF and calls over an hour; GPS assistance with KT and LG U+ SIMs; updates through the Updater
-app; the F300K and F300L.
+app; `./f300 flash` end to end (its steps were run by hand); the F300K and F300L.
 
 ## Build
 
-Needs Linux x86-64, Docker, about 300 GB of disk and 64 GB of RAM (less RAM: fewer jobs, see
-[build.md](docs/build.md#resources)).
+Needs Linux x86-64, Docker, about 300 GB of disk and 64 GB of RAM. The repository is private:
+cloning it, and the f300 projects of `manifests/f300-local.xml`, need an invited GitHub account.
 
 ```sh
 git clone https://github.com/lemmsar/lineage-os-23.2-f300
 cd lineage-os-23.2-f300
-cp config.env.example config.env    # optional: work dir, CPUs, memory, jobs
-./f300 build                        # -> $WORK_DIR/dist/: the zip and its TWRP images
+cp config.env.example config.env    # set WORK_DIR, CPUS, MEMORY and JOBS for this host
+./f300 build                        # -> $WORK_DIR/dist/: the zip and its flash images
 ```
+
+The defaults (24 CPUs, 64 GB, 24 jobs) fail on smaller hosts: Docker refuses more CPUs than the
+host has, and a first build needs about 4 GB per job ([build.md](docs/build.md#resources)).
 
 `./f300 build` syncs the pinned tree, applies the patches, checks the patched trees and builds.
 `./f300 build --no-sync` rebuilds the existing tree.
 
 ## Install
 
-Needs adb and, in the recovery partition, TWRP 3.7.0 with this ROM's kernel (`twrp-3.7.0-f300-lineage23-kernel.img.gz`
-in the [`originals` release](https://github.com/lemmsar/lineage-os-23.2-f300/releases/tag/originals)):
-TWRP's own kernel cannot run the Android 16 updater. The phone must run this ROM, or LineageOS
-21.0 or 18.1 for the F300.
+The phone must run this ROM, or LineageOS 21.0 or 18.1 for the F300. No ROM zip is released yet:
+build it (above).
 
-- **Install and update** from TWRP like any ROM zip; addon.d keeps GApps across updates.
-- **First install** (from 21.0 or 18.1): factory reset in TWRP, the zip, then MindTheGapps 16.0.0
-  arm.
-- **From a computer**, with either TWRP: `./f300 flash <images dir> [--wipe] [--gapps <zip>]` writes
-  the system and boot images with dd and verifies them; GApps go in again with every update.
+- **From TWRP**, with TWRP 3.7.0 on this ROM's kernel in the recovery partition
+  (`twrp-3.7.0-f300-lineage23-kernel.img.gz` in the [`originals` release][originals]; TWRP's own
+  kernel cannot run the Android 16 updater): install the zip like any ROM zip; addon.d keeps GApps
+  across updates. First install, from 21.0 or 18.1: factory reset, the zip, then MindTheGapps
+  16.0.0 arm.
+- **From a computer**, with either TWRP (needs adb, python3 and brotli):
+  `./f300 flash <flash images dir> [--wipe] [--gapps <zip>]` writes the system and boot images with
+  dd and verifies them; GApps go in again with every update.
 
 [flashing.md](docs/flashing.md) has the steps, including writing the TWRP image.
+
+[originals]: https://github.com/lemmsar/lineage-os-23.2-f300/releases/tag/originals
 
 ## Releases
 
@@ -79,7 +87,7 @@ mainline modules get fixes. [releasing.md](docs/releasing.md) has the policy and
 | `vendor` | `vendor/lge/f300`: LG and Qualcomm blobs |
 | `phhims` | `packages/apps/PhhIms`: the IMS service for VoLTE |
 
-- `manifests/pinned.xml` pins every project to an exact commit, the five branches above included:
+- `manifests/pinned.xml` pins every project to an exact commit, the component branches included:
   one commit of `main` fixes the whole source tree. `./f300 check` (run by `build`) verifies the
   pins.
 - `patches/<project path>/` holds the changes to upstream projects, applied after the

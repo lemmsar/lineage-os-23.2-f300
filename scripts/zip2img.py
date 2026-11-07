@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Turns a lineage-23.2-…-UNOFFICIAL-f300.zip into the images that TWRP writes with dd.
+"""Turns a lineage-23.2-…-UNOFFICIAL-f300.zip into the flash images ./f300 flash writes with dd.
 
   scripts/zip2img.py <zip> <output directory> [--raw]
 
-TWRP 3.7.0 cannot run the Android 16 updater (see docs/flashing.md), so the zip is not installed
-as a package. This script does what the updater's block_image_update would have done:
+TWRP 3.7.0 on its own kernel cannot run the Android 16 updater (see docs/flashing.md); ./f300 flash
+writes these images instead, with either TWRP. This script does what the updater's
+block_image_update does:
 
   1. system.new.dat.br -> system.new.dat (brotli; the python brotli module or the brotli tool);
   2. the "new" ranges of system.transfer.list, in order, become the raw ext4 image;

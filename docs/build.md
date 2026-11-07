@@ -9,7 +9,7 @@ Settings live in `config.env` (copy of `config.env.example`): `WORK_DIR`, `CPUS`
 `NICE` (0 = normal; about 10 on a shared host), `JOBS` (default `CPUS`), `SYNC_JOBS` (default 8)
 and `CCACHE_SIZE` (default 60G).
 
-`WORK_DIR` holds `src/` (the source tree), `ccache/`, `dist/` (zips, sha256 and the TWRP images)
+`WORK_DIR` holds `src/` (the source tree), `ccache/`, `dist/` (zips, sha256 and the flash images)
 and `logs/`.
 
 ## Resources
@@ -36,7 +36,7 @@ and `logs/`.
    4. `scripts/check-trees.sh` compares every patched project with `manifests/trees.txt` and warns
       when one differs from the expected tree;
    5. `lunch lineage_f300-bp4a-userdebug && m bacon`; the zip and its sha256 go to `/dist`;
-   6. `scripts/zip2img.py` makes the TWRP images next to it (`dist/<zip name>/`:
+   6. `scripts/zip2img.py` makes the flash images next to it (`dist/<zip name>/`:
       `boot.img`, `system.raw.img.gz`, `SHA256SUMS`; see [flashing.md](flashing.md)).
 
 repo reads the **committed** manifest; `patches/` is read from the working tree.
@@ -74,7 +74,7 @@ git commit -am "pin: …" && git push
 2. **patches/<project path>/**: this port's changes, `git format-patch` series on top of step 1.
 
 Changes to upstream projects: commit in `WORK_DIR/src/<project>` on top of the applied series, then
-`git format-patch --binary --no-signature -o <clone>/patches/<project> <first commit>^..HEAD`
+`git format-patch -N --binary --no-signature -o <clone>/patches/<project> <first commit>^..HEAD`
 (remove the old files first; numbering restarts at 0001), and update the project's line in
 `manifests/trees.txt` with `git -C WORK_DIR/src/<project> rev-parse HEAD^{tree}`.
 

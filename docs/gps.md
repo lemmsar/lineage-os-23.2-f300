@@ -40,8 +40,8 @@ framework uses the LPP profile it kept from the carrier config, after the overla
 Do not add a `gps_debug.conf` (or bind-mount gps.conf over it): the framework applies it after the
 carrier config, so a SUPL server there would replace every carrier's.
 
-The modem accepts only the XTRA2 files from xtrapath1 and its mirror xtra1.gpsonextra.net (the files
-are identical); it rejects the other servers' files.
+Before the GPS week rollover the modem accepted only the XTRA2 files from xtrapath1 and its mirror
+xtra1.gpsonextra.net (the files are identical) and rejected the other servers' files.
 
 ## SUPL
 
@@ -74,7 +74,8 @@ SUPL_VER=0x20000
 - In weak-signal cold starts SKT's server gave first fixes more often than Google's 7276; Google's
   port 7275 gives no assistance.
 - SUPL runs over the mobile data connection: with mobile data off telephony refuses the SUPL
-  network request (`DATA_DISABLED`) and the first fix is a cold start.
+  network request (`DATA_DISABLED`), and with no time aiding either the first fix is a cold
+  start.
 
 ## GPS week rollover
 
@@ -88,13 +89,33 @@ the multiple of 1024 weeks that brings a time closest to the system clock (2026-
 clock is not set) to position timestamps and to the dates of RMC and ZDA sentences, whose checksums
 it updates. This holds for any system clock within 9.8 years of the true date.
 
-The modem also cannot use a time past its window. Once it takes an injected UTC time from week
-2443 on, it discards the GPS ephemerides it decodes or gets from SUPL: it predicts the wrong GPS
-satellites, the satellites it tracks have no position and it gets no GPS fix, while GLONASS stays
-right. The state can last across reboots. The modem rejects a time moved back by 1024 weeks
-(`QMI_LOC_INJECT_UTC_TIME`: general failure). So `LocEngAdapter::setTime` injects no time past the
-window (`isPastModemGpsWeekWindow`): the modem takes its time from SUPL, whose 10-bit GPS week it
-maps into its window, or from the satellites.
+The rollover can also stop the engine: it predicts the wrong GPS satellites, the GPS satellites
+it tracks get no position and it finds no GPS fix, while GLONASS stays right. Observed:
+
+- with the network time injected at every session start and an XTRA file accepted, 20 hours without
+  the fault (2026-11-05/06);
+- the fault after boots on 2026-11-07, with the time injected and XTRA rejected; injecting the time
+  again did not clear it;
+- once, the fault with no time injected since the HAL started; an injected time and an accepted
+  XTRA file then cleared it;
+- with the assistance data deleted, a session with the network time injected found no GPS fix in
+  4 minutes, while sessions without a time got SUPL ephemerides within 12 s and fixed;
+- the modem rejects a time moved back by 1024 weeks into its window (`QMI_LOC_INJECT_UTC_TIME`:
+  general failure).
+
+The fault seems to come from mixing the true GPS week (an injected time, XTRA data) with the week
+mapped into the window (decoded data, and presumably SUPL's 10-bit week). `LocEngAdapter::setTime`
+therefore injects no time past the window (`isPastModemGpsWeekWindow`), and with XTRA rejected the
+modem works with the mapped week only: no fault in 48 self-tests over 9 hours since. The cost
+is slower first fixes by the same window: a median of about 19 s, against about 10 s with the time
+and XTRA.
+
+If the fault appears, stop every GPS session (the modem refuses the delete while one runs), clear
+the assistance data, then start a session:
+
+```sh
+adb shell cmd location providers send-extra-command gps delete_aiding_data
+```
 
 ## XTRA injection
 
@@ -102,8 +123,8 @@ The modem takes XTRA data only while no session runs and it knows GPS time, i.e.
 fix. It requests the data when a session starts, while it is busy, and does not ask again.
 `LocApiV02::setXtraData()` reports success even when the modem refuses the data, so
 `loc_eng_xtra.cpp` keeps any data injected while the modem could refuse it and injects it again
-when a session stops after a fix. Since the rollover the modem rejects the XTRA files
-(`INVALID_PARAMETER`): SUPL alone assists the first fix.
+when a session stops after a fix. Since 2026-11-07 the modem has rejected every XTRA file
+(`INVALID_PARAMETER`; it accepted some on 2026-11-05): SUPL alone assists the first fix.
 
 ## Setup wizard
 

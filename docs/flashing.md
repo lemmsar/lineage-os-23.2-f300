@@ -9,7 +9,7 @@ hold volume down + power.
 TWRP 3.7.0 for the F300 runs on its own LG 3.4 kernel, which has no `MADV_WIPEONFORK`. The Android
 16 `update-binary` uses `arc4random`, whose fork safety needs that flag, and aborts before it
 writes anything. This ROM's kernel has the backport, so the same TWRP with this ROM's kernel
-installs the zip. Both images are in the [`originals` release](https://github.com/lemmsar/lineage-os-23.2-f300/releases/tag/originals), with their SHA256SUMS:
+installs the zip. Both images are in the [`originals` release][originals], with their SHA256SUMS:
 
 | Image | Kernel | Installs the zip |
 |---|---|---|
@@ -18,10 +18,13 @@ installs the zip. Both images are in the [`originals` release](https://github.co
 
 `scripts/twrp-image.py <boot.img> twrp-3.7.0-f300-recovery.img.gz <output>` makes the first from
 the second: TWRP's ramdisk and command line with the kernel, device tree and load addresses of a
-boot.img of this ROM (the released image: the 2026-11-06 build), the LG bump magic, padded to the
-16 MiB partition. TWRP does not have to follow kernel updates.
+boot.img of this ROM, the LG bump magic, padded to the 16 MiB partition. The released image comes
+from the boot.img of the 2026-11-06 build (sha256 `818144c58cf23799…`, kernel branch at
+`f1665bff`); another build's boot.img gives an image with another hash. TWRP does not have to
+follow kernel updates.
 
-Write it from TWRP, or from this ROM after `adb root` (with /data/local/tmp instead of /tmp):
+Write it from TWRP, or from this ROM after `adb root` (Developer options > Rooted debugging; use
+/data/local/tmp instead of /tmp):
 
 ```sh
 gunzip twrp-3.7.0-f300-lineage23-kernel.img.gz
@@ -30,14 +33,19 @@ adb shell 'dd if=/tmp/twrp.img of=/dev/block/platform/msm_sdcc.1/by-name/recover
 adb shell sha256sum /dev/block/platform/msm_sdcc.1/by-name/recovery     # as in SHA256SUMS
 ```
 
-If the new TWRP does not start, the phone still boots this ROM: write the other image back the
-same way.
+`adb reboot recovery` then starts it. If it does not start, the phone still boots the installed
+ROM (the boot partition is untouched): write the other image back the same way.
+
+[originals]: https://github.com/lemmsar/lineage-os-23.2-f300/releases/tag/originals
 
 The system image carries the LineageOS recovery files of the OTA packaging (`install-recovery.sh`,
 `recovery.img`) but not applypatch, which would write them: "Update recovery" in the Updater
 settings has no effect, and TWRP stays.
 
 ## From TWRP
+
+Wait for the TWRP main screen first (about 20 s after adb appears: TWRP re-enumerates USB when it
+starts MTP).
 
 ```sh
 adb push lineage-23.2-…-UNOFFICIAL-f300.zip /data/media/0/
@@ -46,7 +54,9 @@ adb shell twrp install /data/media/0/lineage-23.2-…-UNOFFICIAL-f300.zip    # o
 
 The zip checks the device name, the bootloader (`aboot` with `mdss_mdp.panel=`) and the TrustZone
 version (`TZ.BF.2.0-2.0.0086` or `0091`), writes the system and boot partitions and runs the
-addon.d scripts, so GApps installed on /system stay across updates.
+addon.d scripts, so GApps installed on /system stay across updates. TWRP's adb returns no exit
+status: the install worked if `adb shell grep "Updater process ended" /tmp/recovery.log` shows
+`RC=0`.
 
 First install, coming from 21.0 or 18.1 (an upgrade over their data is untested):
 
@@ -57,7 +67,8 @@ adb push MindTheGapps-16.0.0-arm-….zip /data/media/0/gapps.zip
 adb shell 'setprop ro.bionic.arch arm; twrp install /data/media/0/gapps.zip'
 ```
 
-The MindTheGapps installer compares its arch with `ro.bionic.arch`, which TWRP 3.7.0 leaves empty.
+The MindTheGapps installer compares its arch with `ro.bionic.arch`, which TWRP 3.7.0 leaves
+empty; setting it spares the comparison a shell error.
 
 ## With ./f300
 
@@ -127,8 +138,8 @@ adb shell 'setprop ro.bionic.arch arm; twrp install /data/media/0/f300-flash/gap
 # which removes /data/misc/adb).
 adb push ~/.android/adbkey.pub /tmp/adbkey.pub
 adb shell 'mkdir -p /data/misc/adb && cat /tmp/adbkey.pub > /data/misc/adb/adb_keys &&
-  chown 1000:2000 /data/misc/adb/adb_keys && chmod 0640 /data/misc/adb/adb_keys &&
-  chcon u:object_r:adb_keys_file:s0 /data/misc/adb/adb_keys'
+  chown 1000:2000 /data/misc/adb /data/misc/adb/adb_keys && chmod 2750 /data/misc/adb &&
+  chmod 0640 /data/misc/adb/adb_keys && chcon -R u:object_r:adb_keys_file:s0 /data/misc/adb'
 
 adb shell rm -rf /data/media/0/f300-flash
 adb reboot

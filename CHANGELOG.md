@@ -83,9 +83,9 @@ Details: [docs/](docs/) and the commit messages.
   config. The framework GNSS parameters come from the device overlay and gps.conf holds only HAL
   keys (no more bind mount over gps_debug.conf, which overrode the carrier config).
 - GPS week rollover: since 2026-11-01 the modem dates fixes and NMEA sentences 1024 weeks back;
-  position timestamps and NMEA dates are corrected against the system clock. No time is injected
-  past the modem's GPS week window: with such a time the modem discards its GPS ephemerides and
-  finds no fix.
+  position timestamps and NMEA dates are corrected against the system clock. No time past the
+  modem's GPS week window is injected: mixed with data dated in the window, the true time has
+  stopped GPS fixes.
 
 ### Audio
 - ACDB calibration of the stock F300S20m firmware.

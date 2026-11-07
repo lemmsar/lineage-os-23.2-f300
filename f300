@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # f300: build and install LineageOS 23.2 for the LG Vu 3 (F300) from this repository.
 #
-#   ./f300 build [--no-sync]              build the zip and the TWRP images into $WORK_DIR/dist (Linux + Docker)
-#   ./f300 images <zip> [<dir>]           make the TWRP images (boot.img, system.raw.img.gz, SHA256SUMS) from a zip
+#   ./f300 build [--no-sync]              build the zip and the flash images into $WORK_DIR/dist (Linux + Docker)
+#   ./f300 images <zip> [<dir>]           make the flash images (boot.img, system.raw.img.gz, SHA256SUMS) from a zip
 #   ./f300 flash <images dir|zip> [--gapps <zip>] [--wipe]
 #                                         write system and boot from TWRP (needs adb; --wipe = factory reset)
 #   ./f300 pin                            point manifests/pinned.xml at the current component branches
@@ -87,7 +87,7 @@ cmd_images() {
   [ -f "$zip" ] || die "usage: ./f300 images <zip> [<dir>]"
   dir=${dir:-${zip%.zip}}
   command -v python3 >/dev/null || die "python3 not found"
-  say "making the TWRP images in $dir"
+  say "making the flash images in $dir"
   python3 "$TOP/scripts/zip2img.py" "$zip" "$dir"
 }
 
@@ -109,6 +109,9 @@ to_recovery() {
     *) die "no phone over adb (connect it directly and allow USB debugging)" ;;
   esac
   wait_state recovery 180
+  # TWRP re-enumerates USB when it starts MTP; let that pass before talking to it.
+  sleep 20
+  wait_state recovery 60
 }
 
 # Runs a script in the TWRP shell and fails unless its last output line is OK. (The TWRP adbd does

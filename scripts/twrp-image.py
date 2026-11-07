@@ -10,7 +10,7 @@ output keeps TWRP's ramdisk and command line and takes the kernel, the QCDT devi
 load addresses of the boot.img. It ends with the bump magic the LG bootloader accepts and is padded
 with zeros to the 16 MiB recovery partition, so its sha256 can be compared with the partition.
 """
-import gzip, hashlib, struct, sys
+import gzip, hashlib, os, struct, sys
 
 PARTITION = 16 * 1024 * 1024
 BUMP_MAGIC = bytes.fromhex("41a9e467744d1d1ba429f2ecea655279")
@@ -26,13 +26,28 @@ def unpack(data, path):
     if data[:8] != b"ANDROID!":
         sys.exit(f"{path}: not an Android boot image")
     ks, ka, rs, ra, ss, sa, ta, ps, dts = struct.unpack("<9I", data[8:44])
+    if ps not in (2048, 4096):
+        sys.exit(f"{path}: unexpected page size {ps}")
     pages = lambda n: (n + ps - 1) // ps * ps
     k = ps
     r = k + pages(ks)
     d = r + pages(rs) + pages(ss)
+    if ss:
+        sys.exit(f"{path}: has a second stage, which this script does not carry")
+    if d + dts > len(data):
+        sys.exit(f"{path}: truncated (its sections end past the file)")
+    dt = data[d:d + dts]
+    if dt[:4] != b"QCDT":
+        sys.exit(f"{path}: no QCDT device tree (not a boot image of this ROM?)")
     return dict(kernel=data[k:k + ks], kernel_addr=ka, ramdisk=data[r:r + rs], ramdisk_addr=ra,
-                tags_addr=ta, page_size=ps, dt=data[d:d + dts],
-                cmdline=data[64:576].split(b"\0")[0])
+                tags_addr=ta, page_size=ps, dt=dt, cmdline=data[64:576].split(b"\0")[0])
+
+
+def is_twrp(ramdisk):
+    try:
+        return b"twres/" in gzip.decompress(ramdisk)
+    except OSError:
+        return False
 
 
 def pad(data, page_size):
@@ -42,6 +57,10 @@ def pad(data, page_size):
 def main(boot_path, twrp_path, out_path):
     boot = unpack(read(boot_path), boot_path)
     twrp = unpack(read(twrp_path), twrp_path)
+    if is_twrp(boot["ramdisk"]):
+        sys.exit(f"{boot_path}: a TWRP image, not a boot.img of this ROM")
+    if not is_twrp(twrp["ramdisk"]):
+        sys.exit(f"{twrp_path}: no TWRP ramdisk (arguments swapped?)")
     kernel, ramdisk, dt, ps = boot["kernel"], twrp["ramdisk"], boot["dt"], boot["page_size"]
     sha = hashlib.sha1()
     for part in (kernel, ramdisk, b"", dt):
@@ -54,8 +73,11 @@ def main(boot_path, twrp_path, out_path):
     image = pad(header, ps) + pad(kernel, ps) + pad(ramdisk, ps) + pad(dt, ps) + BUMP_MAGIC
     if len(image) > PARTITION:
         sys.exit(f"image is {len(image)} bytes, larger than the 16 MiB recovery partition")
-    open(out_path, "wb").write(image + b"\0" * (PARTITION - len(image)))
-    print(f"{hashlib.sha256(open(out_path, 'rb').read()).hexdigest()}  {out_path}")
+    image += b"\0" * (PARTITION - len(image))
+    with open(out_path + ".tmp", "wb") as f:
+        f.write(image)
+    os.replace(out_path + ".tmp", out_path)
+    print(f"{hashlib.sha256(image).hexdigest()}  {out_path}")
 
 
 if __name__ == "__main__":
