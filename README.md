@@ -61,6 +61,12 @@ TWRP's own kernel cannot run the Android 16 updater. The phone must run this ROM
 
 [flashing.md](docs/flashing.md) has the steps, including writing the TWRP image.
 
+## Releases
+
+Monthly, within two weeks of LineageOS merging the month's security bulletin, and out of band for
+urgent fixes: the phone cannot take Google Play system updates, so a release is the only way its
+mainline modules get fixes. [releasing.md](docs/releasing.md) has the policy and the checklist.
+
 ## Repository layout
 
 | Branch | Content |
@@ -114,6 +120,7 @@ rewritten.
 | [gps.md](docs/gps.md) | GNSS HAL, SUPL servers, GPS week rollover, XTRA |
 | [camera.md](docs/camera.md) | HALv1 camera path, video frame rates |
 | [charging-control.md](docs/charging-control.md) | Charging control on the PMIC charge pause |
+| [releasing.md](docs/releasing.md) | Release policy, versions, steps, test checklist, rollback |
 | [CHANGELOG.md](CHANGELOG.md) | All changes from the 21.0 port, by area |
 
 ## Based on
