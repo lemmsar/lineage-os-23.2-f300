@@ -74,7 +74,7 @@ SUPL_VER=0x20000
 - In weak-signal cold starts SKT's server gave first fixes more often than Google's 7276; Google's
   port 7275 gives no assistance.
 - SUPL runs over the mobile data connection: with mobile data off telephony refuses the SUPL
-  network request (`DATA_DISABLED`) and only XTRA helps the first fix.
+  network request (`DATA_DISABLED`) and the first fix is a cold start.
 
 ## GPS week rollover
 
@@ -88,14 +88,13 @@ the multiple of 1024 weeks that brings a time closest to the system clock (2026-
 clock is not set) to position timestamps and to the dates of RMC and ZDA sentences, whose checksums
 it updates. This holds for any system clock within 9.8 years of the true date.
 
-The rollover also reaches the engine: it can start a session with its GPS time 1024 weeks off. It
-then predicts the wrong GPS satellites (positions of satellites that are not there, none for the
-satellites it tracks) and gets no fix, while its GLONASS predictions stay right. Time injected
-while the engine is idle clears the offset; time injected after a session started does not. So
-`loc_eng` keeps the last network time the framework injected and, if it is less than 24 hours old,
-injects it again right before each session starts (its elapsed realtime reference applied by
-`LocApiV02::setTime`, the uncertainty grown by 50 ppm of its age), then asks the framework for a
-newer one.
+The modem also cannot use a time past its window. Once it takes an injected UTC time from week
+2443 on, it discards the GPS ephemerides it decodes or gets from SUPL: it predicts the wrong GPS
+satellites, the satellites it tracks have no position and it gets no GPS fix, while GLONASS stays
+right. The state can last across reboots. The modem rejects a time moved back by 1024 weeks
+(`QMI_LOC_INJECT_UTC_TIME`: general failure). So `LocEngAdapter::setTime` injects no time past the
+window (`isPastModemGpsWeekWindow`): the modem takes its time from SUPL, whose 10-bit GPS week it
+maps into its window, or from the satellites.
 
 ## XTRA injection
 
@@ -103,8 +102,8 @@ The modem takes XTRA data only while no session runs and it knows GPS time, i.e.
 fix. It requests the data when a session starts, while it is busy, and does not ask again.
 `LocApiV02::setXtraData()` reports success even when the modem refuses the data, so
 `loc_eng_xtra.cpp` keeps any data injected while the modem could refuse it and injects it again
-when a session stops after a fix. The first fix after a reboot is therefore a cold start; later
-starts have the predicted orbits.
+when a session stops after a fix. Since the rollover the modem rejects the XTRA files
+(`INVALID_PARAMETER`): SUPL alone assists the first fix.
 
 ## Setup wizard
 
