@@ -5,9 +5,11 @@
 - **Monthly.** LineageOS 23.2 merges each month's Android security bulletin in the first week or
   two of the month (`release: Bump Security String to YYYY-MM-01` in vendor/lineage). A release
   follows within two weeks of that merge.
-- The phone cannot apply Google Play system updates: updated APEXes need dm-verity, which kernel
-  3.4 lacks. A release is therefore the only way the mainline modules (media codecs, Conscrypt and
-  its CA certificates, networking, time zone data) get their fixes.
+- LineageOS builds the mainline modules (the APEXes: media codecs, Conscrypt and its CA
+  certificates, networking, time zone data) from source and signs them itself, so Google Play
+  system updates, Google-signed `com.google.android.*` modules, never replace them. A release is
+  the only way they get fixes. (This phone could not activate an updated APEX from /data anyway:
+  kernel 3.4 has no dm-verity.)
 - **Out of band**, as soon as it is ready:
   - a vulnerability under active exploitation in the bulletin;
   - a CA certificate change (a distrusted or a new root);

@@ -19,7 +19,8 @@ MindTheGapps 16.0.0 arm. SELinux is enforcing.
   LTE); no video or Wi-Fi calling.
 - Rear camera: every video size but 1920x1080 drops to 20 fps in dim light (the sensor's binned
   4:3 mode).
-- Google Play system (APEX) updates cannot be activated: kernel 3.4 has no dm-verity.
+- No Google Play system updates: LineageOS builds the mainline modules (APEXes) from source and
+  signs them itself, so only a release of this ROM updates them.
 - /data is not encrypted: kernel 3.4 has no fscrypt.
 - /metadata is a tmpfs (the phone has no metadata partition): feature flag overrides and the boot
   reason history are lost at reboot.
@@ -64,7 +65,7 @@ TWRP's own kernel cannot run the Android 16 updater. The phone must run this ROM
 ## Releases
 
 Monthly, within two weeks of LineageOS merging the month's security bulletin, and out of band for
-urgent fixes: the phone cannot take Google Play system updates, so a release is the only way its
+urgent fixes: LineageOS gets no Google Play system updates, so a release is the only way the
 mainline modules get fixes. [releasing.md](docs/releasing.md) has the policy and the checklist.
 
 ## Repository layout
