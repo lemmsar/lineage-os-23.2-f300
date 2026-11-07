@@ -9,6 +9,7 @@ int64_t correctGpsWeekRollover(int64_t utcMs, int64_t nowMs);
 int64_t correctGpsWeekRollover(int64_t utcMs);
 bool correctNmeaDate(char* sentence, int64_t nowMs);
 bool correctNmeaDate(char* sentence);
+bool isPastModemGpsWeekWindow(int64_t utcMs);
 
 }  // namespace loc_core
 

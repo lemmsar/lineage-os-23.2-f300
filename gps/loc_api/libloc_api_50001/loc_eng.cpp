@@ -356,8 +356,6 @@ struct LocEngSetTime : public LocMsg {
         locallog();
     }
     inline virtual void proc() const {
-        loc_eng_data_s_type* locEng = (loc_eng_data_s_type*)mAdapter->getOwner();
-        locEng->last_network_time = {mTime, mTimeReference, mUncertainty};
         mAdapter->setTime(mTime, mTimeReference, mUncertainty);
     }
     inline void locallog() const {
@@ -1929,29 +1927,12 @@ int loc_eng_start(loc_eng_data_s_type &loc_eng_data)
    return 0;
 }
 
-static const int kClockDriftPpm = 50;
-static const int64_t kMaxNetworkTimeAgeMs = 24LL * 60 * 60 * 1000;
-
-static void loc_eng_inject_last_network_time(loc_eng_data_s_type &loc_eng_data)
-{
-    const NetworkTime& last = loc_eng_data.last_network_time;
-    if (last.reference <= 0)
-        return;
-    int64_t ageMs = android::elapsedRealtime() - last.reference;
-    if (ageMs > kMaxNetworkTimeAgeMs)
-        return;
-    loc_eng_data.adapter->setTime(last.time, last.reference,
-                                  last.uncertainty + (int)(ageMs * kClockDriftPpm / 1000000));
-}
-
 static int loc_eng_start_handler(loc_eng_data_s_type &loc_eng_data)
 {
    ENTRY_LOG();
    int ret_val = LOC_API_ADAPTER_ERR_SUCCESS;
 
    if (!loc_eng_data.adapter->isInSession()) {
-       loc_eng_inject_last_network_time(loc_eng_data);
-       loc_eng_data.adapter->requestTime();
        ret_val = loc_eng_data.adapter->startFix();
 
        if (ret_val == LOC_API_ADAPTER_ERR_SUCCESS ||

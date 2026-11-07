@@ -7,6 +7,7 @@
 
 using loc_core::correctGpsWeekRollover;
 using loc_core::correctNmeaDate;
+using loc_core::isPastModemGpsWeekWindow;
 
 namespace {
 
@@ -80,6 +81,14 @@ TEST(GpsWeekRolloverTest, CorrectsDatesAfter2038)
     const int64_t now2040 = kNow + 14LL * 365 * 24 * 3600 * 1000;  // 2040-11
     EXPECT_EQ("$GPZDA,044436.00,01,11,2040,00,00*60",
               corrected("$GPZDA,044436.00,18,03,2021,00,00*6C", now2040));
+}
+
+TEST(GpsWeekRolloverTest, TellsTimesPastTheModemWeekWindow)
+{
+    EXPECT_FALSE(isPastModemGpsWeekWindow(1793491181999LL));
+    EXPECT_TRUE(isPastModemGpsWeekWindow(1793491182000LL));
+    EXPECT_TRUE(isPastModemGpsWeekWindow(kNow));
+    EXPECT_FALSE(isPastModemGpsWeekWindow(kRolledBack));
 }
 
 TEST(GpsWeekRolloverTest, KeepsSentencesWithoutDate)

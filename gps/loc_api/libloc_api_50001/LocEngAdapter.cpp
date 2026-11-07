@@ -34,6 +34,7 @@
 #include <ctype.h>
 #include <cutils/properties.h>
 #include <LocEngAdapter.h>
+#include <GpsWeekRollover.h>
 #include "loc_eng_msg.h"
 #include "loc_log.h"
 
@@ -532,6 +533,12 @@ enum loc_api_adapter_err LocEngAdapter::setTime(GpsUtcTime time,
              __func__, __LINE__, mSupportsTimeInjection);
 
     if (mSupportsTimeInjection) {
+        // A time past its week window makes the modem discard the GPS ephemerides it gets.
+        if (loc_core::isPastModemGpsWeekWindow(time)) {
+            LOC_LOGD("%s:%d]: Not injecting a time past the modem's GPS week window",
+                     __func__, __LINE__);
+            return result;
+        }
         LOC_LOGD("%s:%d]: Injecting time", __func__, __LINE__);
         result = mLocApi->setTime(time, timeReference, uncertainty);
     } else {

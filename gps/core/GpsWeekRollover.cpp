@@ -9,6 +9,8 @@ namespace loc_core {
 
 static const int64_t kGpsWeekRolloverMs = 1024LL * 7 * 24 * 60 * 60 * 1000;
 static const int64_t kEarliestPlausibleUtcMs = 1767225600000LL;  // 2026-01-01
+// The modem maps GPS weeks into 1419-2442; week 2443 starts at 2026-10-31 23:59:42 UTC.
+static const int64_t kModemWeekWindowEndUtcMs = 1793491182000LL;
 
 static const int kRmcTimeField = 1;
 static const int kRmcDateField = 9;
@@ -204,6 +206,11 @@ bool correctNmeaDate(char* sentence, int64_t nowMs)
 bool correctNmeaDate(char* sentence)
 {
     return correctNmeaDate(sentence, systemClockMs());
+}
+
+bool isPastModemGpsWeekWindow(int64_t utcMs)
+{
+    return utcMs >= kModemWeekWindowEndUtcMs;
 }
 
 }  // namespace loc_core

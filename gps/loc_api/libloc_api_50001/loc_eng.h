@@ -81,12 +81,6 @@ enum loc_mute_session_e_type {
 };
 
 // Module data
-struct NetworkTime {
-    GpsUtcTime time;
-    int64_t reference;
-    int uncertainty;
-};
-
 typedef struct loc_eng_data_s
 {
     LocEngAdapter                  *adapter;
@@ -144,8 +138,6 @@ typedef struct loc_eng_data_s
 
     loc_ext_parser location_ext_parser;
     loc_ext_parser sv_ext_parser;
-
-    NetworkTime last_network_time;
 } loc_eng_data_s_type;
 
 /* GPS.conf support */
