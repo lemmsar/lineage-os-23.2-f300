@@ -110,8 +110,8 @@ rewritten.
   ```
 
   Then open a pull request against the component branch and one against `main` with the pin.
-  Component branches only move forward: never squash or rebase their pull requests, since the
-  pins name exact commits.
+  Pull requests merge with merge commits only (the repository has squash and rebase merges off),
+  so the pinned commits stay in the branch history.
 - **Upstream projects (frameworks, system, …):** change `patches/<project>/` and its line in
   `manifests/trees.txt` ([build.md](docs/build.md#manifest-and-patches)).
 - Commit messages: the area and the change as the subject (`g2-common: gps: …`), the reason in the

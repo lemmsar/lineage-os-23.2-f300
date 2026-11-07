@@ -1,4 +1,4 @@
-From 6e2a1ad9cd189204a4bf4b4315fac25658a0d4bd Mon Sep 17 00:00:00 2001
+From d141cb8f357b4d8c91128216d106f34e3349fb5c Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 7 Nov 2026 01:56:16 +0900
 Subject: [PATCH] backuptool: find the ROM version without a /product mount
@@ -7,17 +7,18 @@ Subject: [PATCH] backuptool: find the ROM version without a /product mount
 Recoveries without /product (TWRP 3.7.0 on Android 4.4 for the LG Vu 3)
 have neither a product partition nor the /product symlink, so the check
 read /product/etc/build.prop, found no ro.lineage.version and skipped
-every addon.d script: GApps were lost on each zip install. A missing
-/product now means the same as the symlink. Also check the product
+every addon.d script: GApps were lost on each zip install. Use
+$S/product whenever /product has no readable build.prop (missing, an
+empty mount point or a dangling symlink). Also check the product
 build.prop in the empty-partition test (it read $$P, the shell PID).
 
-Change-Id: Ibdb1cdc7d2b7a81d42a332d3101597d633ed861b
+Change-Id: Ieb651b154e7ac7e1b113c02bd1ff266a9ea73198
 ---
  prebuilt/common/bin/backuptool.sh | 6 +++---
  1 file changed, 3 insertions(+), 3 deletions(-)
 
 diff --git a/prebuilt/common/bin/backuptool.sh b/prebuilt/common/bin/backuptool.sh
-index c443422..9f5952c 100755
+index c443422..ff6ef6a 100755
 --- a/prebuilt/common/bin/backuptool.sh
 +++ b/prebuilt/common/bin/backuptool.sh
 @@ -45,13 +45,13 @@ restore_addon_d() {
@@ -26,8 +27,8 @@ index c443422..9f5952c 100755
  P=/product
 -if [ -L $P ]; then
 -   # If symlink, assume no product partition exists, so access via $S(ystem)
-+if [ -L $P ] || [ ! -d $P ]; then
-+   # If symlink or missing, assume no product partition exists, so access via $S(ystem)
++if [ ! -r $P/etc/build.prop ]; then
++   # Without a product partition at /product, access it via $S(ystem)
     P=$S/product
  fi
  
