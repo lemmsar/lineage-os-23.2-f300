@@ -85,8 +85,11 @@ TEST(GpsWeekRolloverTest, CorrectsDatesAfter2038)
 
 TEST(GpsWeekRolloverTest, TellsTimesPastTheModemWeekWindow)
 {
-    EXPECT_FALSE(isPastModemGpsWeekWindow(1793491181999LL));
-    EXPECT_TRUE(isPastModemGpsWeekWindow(1793491182000LL));
+    const int64_t gpsEpochMs = 315964800000LL;  // 1980-01-06 00:00:00 UTC
+    const int64_t weekMs = 7LL * 24 * 60 * 60 * 1000;
+    const int64_t week2443Ms = gpsEpochMs + 2443 * weekMs - 18000;  // 18 leap seconds
+    EXPECT_FALSE(isPastModemGpsWeekWindow(week2443Ms - 1));
+    EXPECT_TRUE(isPastModemGpsWeekWindow(week2443Ms));
     EXPECT_TRUE(isPastModemGpsWeekWindow(kNow));
     EXPECT_FALSE(isPastModemGpsWeekWindow(kRolledBack));
 }

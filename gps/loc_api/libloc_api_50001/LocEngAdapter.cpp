@@ -533,9 +533,9 @@ enum loc_api_adapter_err LocEngAdapter::setTime(GpsUtcTime time,
              __func__, __LINE__, mSupportsTimeInjection);
 
     if (mSupportsTimeInjection) {
-        // A time past its week window makes the modem discard the GPS ephemerides it gets.
+        // With times past its week window the modem has lost its GPS fixes (docs/gps.md).
         if (loc_core::isPastModemGpsWeekWindow(time)) {
-            LOC_LOGD("%s:%d]: Not injecting a time past the modem's GPS week window",
+            LOC_LOGW("%s:%d]: Not injecting a time past the modem's GPS week window",
                      __func__, __LINE__);
             return result;
         }
