@@ -29,11 +29,15 @@ fi
 echo "[$(date)] build"
 source build/envsetup.sh
 lunch "$LUNCH"
+# Earlier builds' lineage-<date>-…zip names are hard links to the same OTA package, so they all
+# carry this build's mtime: remove them, leaving this build's name the only one.
+rm -f "$OUT"/lineage-*-UNOFFICIAL-f300.zip "$OUT"/lineage-*-UNOFFICIAL-f300.zip.sha256sum
 m -j"$JOBS" bacon
-zip=$(ls -t "$OUT"/lineage-*-UNOFFICIAL-f300.zip | head -1)
+zip=$(ls "$OUT"/lineage-*-UNOFFICIAL-f300.zip)
+[ "$(echo "$zip" | wc -l)" = 1 ] || { echo "expected one zip in $OUT"; exit 1; }
 name=$(basename "$zip")
 cp "$zip" "/dist/$name"
 (cd /dist && sha256sum "$name" > "$name.sha256")
-echo "[$(date)] images for TWRP"
+echo "[$(date)] flash images"
 python3 "$R/scripts/zip2img.py" "/dist/$name" "/dist/${name%.zip}"
 echo "[$(date)] BUILD OK: dist/$name, dist/${name%.zip}/"
