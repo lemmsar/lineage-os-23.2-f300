@@ -860,11 +860,13 @@ static int camera_get_camera_info(int camera_id, struct camera_info *info)
     if (check_vendor_module())
         return 0;
     int rv = gVendorModule->get_camera_info(camera_id, info);
+    if (rv)
+        return rv;
     // The vendor HAL opens one camera at a time, hence the full resource cost.
     info->device_version = CAMERA_DEVICE_API_VERSION_1_0;
     info->static_camera_characteristics = NULL;
     info->resource_cost = 100;
     info->conflicting_devices = NULL;
     info->conflicting_devices_length = 0;
-    return rv;
+    return 0;
 }
