@@ -461,26 +461,21 @@ int bpf_get_kallsym(unsigned int symnum, unsigned long *value, char *type,
 	return ret;
 }
 
-/* ARM's set_memory_ro()/set_memory_x() accept only the module area. */
-static void *bpf_jit_alloc_exec(unsigned long size)
-{
+/*
+ * Without CONFIG_MODULES there is no module_alloc(); net/Kconfig then allows
+ * the JIT only on ARM, whose JIT provides both of these.
+ */
 #ifdef CONFIG_MODULES
+void *__weak bpf_jit_alloc_exec(unsigned long size)
+{
 	return module_alloc(size);
-#else
-	return __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END,
-				    GFP_KERNEL, PAGE_KERNEL_EXEC, -1,
-				    __builtin_return_address(0));
-#endif
 }
 
-static void bpf_jit_free_exec(void *addr)
+void __weak bpf_jit_free_exec(void *addr)
 {
-#ifdef CONFIG_MODULES
 	module_free(NULL, addr);
-#else
-	vfree(addr);
-#endif
 }
+#endif
 
 struct bpf_binary_header *
 bpf_jit_binary_alloc(unsigned int proglen, u8 **image_ptr,

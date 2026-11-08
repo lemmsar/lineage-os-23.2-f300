@@ -18,6 +18,7 @@
 #include <linux/string.h>
 #include <linux/slab.h>
 #include <linux/if_vlan.h>
+#include <linux/vmalloc.h>
 
 #include <asm/cacheflush.h>
 #include <asm/hwcap.h>
@@ -1932,6 +1933,25 @@ out:
 					   tmp : orig_prog);
 	return prog;
 }
+
+#ifndef CONFIG_MODULES
+/*
+ * set_memory_ro()/set_memory_x() accept only the module area, which is
+ * reserved with or without CONFIG_MODULES: allocate it as module_alloc() does
+ * and free it as the generic module_free() does.
+ */
+void *bpf_jit_alloc_exec(unsigned long size)
+{
+	return __vmalloc_node_range(size, 1, MODULES_VADDR, MODULES_END,
+				    GFP_KERNEL, PAGE_KERNEL_EXEC, -1,
+				    __builtin_return_address(0));
+}
+
+void bpf_jit_free_exec(void *addr)
+{
+	vfree(addr);
+}
+#endif
 
 void bpf_jit_free(struct bpf_prog *prog)
 {
