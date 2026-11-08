@@ -17,7 +17,8 @@ BUMP_MAGIC = bytes.fromhex("41a9e467744d1d1ba429f2ecea655279")
 
 
 def read(path):
-    data = open(path, "rb").read()
+    with open(path, "rb") as f:
+        data = f.read()
     return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
 
 

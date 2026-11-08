@@ -22,7 +22,8 @@ TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def system_blocks():
-    m = re.search(r"^SYSTEM_BLOCKS=(\d+)", open(os.path.join(TOP, "build.env")).read(), re.M)
+    with open(os.path.join(TOP, "build.env")) as f:
+        m = re.search(r"^SYSTEM_BLOCKS=(\d+)", f.read(), re.M)
     return int(m.group(1))
 
 
@@ -142,10 +143,10 @@ def main():
             shutil.copyfileobj(src, dst, 1 << 22)
         os.unlink(raw)
         sums["system.raw.img.gz"] = sha256(gz)
+    text = "".join(f"{v}  {k}\n" for k, v in sums.items())
     with open(os.path.join(out, "SHA256SUMS"), "w") as f:
-        for k, v in sums.items():
-            f.write(f"{v}  {k}\n")
-    print(open(os.path.join(out, "SHA256SUMS")).read(), end="")
+        f.write(text)
+    print(text, end="")
 
 
 if __name__ == "__main__":

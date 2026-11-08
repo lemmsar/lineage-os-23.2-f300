@@ -22,13 +22,15 @@ ATTR = re.compile(r'\s([\w-]+)="([^"]*)"')
 
 def main(heads_path):
     heads = {}
-    for line in open(heads_path):
-        if line.strip():
-            path, commit = line.split()
-            if not re.fullmatch(r"[0-9a-f]{40}", commit):
-                sys.exit(f"{heads_path}: not a commit id for {path}: {commit}")
-            heads[path] = commit
-    text = open(PINNED).read()
+    with open(heads_path) as f:
+        for line in f:
+            if line.strip():
+                path, commit = line.split()
+                if not re.fullmatch(r"[0-9a-f]{40}", commit):
+                    sys.exit(f"{heads_path}: not a commit id for {path}: {commit}")
+                heads[path] = commit
+    with open(PINNED) as f:
+        text = f.read()
     seen, changed, missing = set(), 0, []
 
     def repin(m):
@@ -50,7 +52,8 @@ def main(heads_path):
         return tag.replace(" path=", f' revision="{heads[path]}" path=', 1)
 
     text = TAG.sub(repin, text)
-    open(PINNED, "w").write(text)
+    with open(PINNED, "w") as f:
+        f.write(text)
     print(f"{changed} pins changed")
     for path in missing:
         print(f"not in the heads file, pin kept: {path}")
