@@ -9,8 +9,9 @@ manifests/f300-local.xml, recorded before scripts/apply-patches.sh runs (docs/re
   repo forall -c 'echo $REPO_PATH $(git rev-parse HEAD)' > heads.txt
 
 Every project of manifests/pinned.xml except this repository's branches (remote "f300", pinned
-by ./f300 pin) gets the commit of its path. Projects missing from the heads file keep their pin;
-they and the projects only the heads file has are listed, to add or remove by hand.
+by ./f300 pin) gets the commit of its path. Projects missing from the heads file keep their pin,
+and projects with neither a revision nor a path attribute are skipped; they and the projects only
+the heads file has are listed, to pin, add or remove by hand.
 """
 import os, re, sys
 
@@ -31,7 +32,7 @@ def main(heads_path):
                 heads[path] = commit
     with open(PINNED) as f:
         text = f.read()
-    seen, changed, missing = set(), 0, []
+    seen, changed, missing, skipped = set(), 0, [], []
 
     def repin(m):
         nonlocal changed
@@ -46,15 +47,22 @@ def main(heads_path):
             return tag
         if attrs.get("revision") == heads[path]:
             return tag
-        changed += 1
         if "revision" in attrs:
-            return re.sub(r'\srevision="[^"]*"', f' revision="{heads[path]}"', tag, count=1)
-        return tag.replace(" path=", f' revision="{heads[path]}" path=', 1)
+            new = re.sub(r'\srevision="[^"]*"', f' revision="{heads[path]}"', tag, count=1)
+        else:
+            new = tag.replace(" path=", f' revision="{heads[path]}" path=', 1)
+        if new == tag:
+            skipped.append(path)
+        else:
+            changed += 1
+        return new
 
     text = TAG.sub(repin, text)
     with open(PINNED, "w") as f:
         f.write(text)
     print(f"{changed} pins changed")
+    for path in skipped:
+        print(f"skipped, no revision or path attribute to pin: {path} {heads[path]}")
     for path in missing:
         print(f"not in the heads file, pin kept: {path}")
     for path in sorted(set(heads) - seen):

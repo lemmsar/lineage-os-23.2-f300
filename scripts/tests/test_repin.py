@@ -90,6 +90,16 @@ class Repin(unittest.TestCase):
             'name="LineageOS/android_art" path="art" revision="{0}"'.format(PINS["art"]),
             'name="LineageOS/android_art" revision="{0}" path="art"'.format(PINS["art"])))
 
+    def test_no_revision_or_path(self):
+        pinned = PINNED.replace("</manifest>",
+                                '  <project name="platform/prebuilts/misc"/>\n</manifest>')
+        misc = "platform/prebuilts/misc " + "f" * 40
+        p, text = self.repin(heads(**dict(PINS, art="1" * 40)) + misc + "\n", pinned.format(**PINS))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout, "1 pins changed\n"
+                         f"skipped, no revision or path attribute to pin: {misc}\n")
+        self.assertEqual(text, pinned.format(**dict(PINS, art="1" * 40)))
+
     def test_bad_commit(self):
         p, text = self.repin(heads(**dict(PINS, art="main")))
         self.assertNotEqual(p.returncode, 0)
