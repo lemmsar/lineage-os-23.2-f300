@@ -618,12 +618,22 @@ Return<void> Radio::responseAcknowledgement() {
     WRAP_V1_0_CALL(responseAcknowledgement);
 }
 
+// Answers requests the vendor RIL cannot serve: the caller waits for a response.
+static V1_0::RadioResponseInfo notSupported(int32_t serial) {
+    V1_0::RadioResponseInfo info = {};
+    info.serial = serial;
+    info.type = V1_0::RadioResponseType::SOLICITED;
+    info.error = V1_0::RadioError::REQUEST_NOT_SUPPORTED;
+    return info;
+}
+
 // Methods from ::android::hardware::radio::V1_1::IRadio follow.
 Return<void> Radio::setCarrierInfoForImsiEncryption(
         int32_t serial, const V1_1::ImsiEncryptionInfo& imsiEncryptionInfo) {
     MAYBE_WRAP_V1_1_CALL(setCarrierInfoForImsiEncryption, serial, imsiEncryptionInfo);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->setCarrierInfoForImsiEncryptionResponse(
+            notSupported(serial));
     return Void();
 }
 
@@ -639,28 +649,29 @@ Return<void> Radio::setSimCardPower_1_1(int32_t serial, V1_1::CardPowerState pow
 Return<void> Radio::startNetworkScan(int32_t serial, const V1_1::NetworkScanRequest& request) {
     MAYBE_WRAP_V1_1_CALL(startNetworkScan, serial, request);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->startNetworkScanResponse(notSupported(serial));
     return Void();
 }
 
 Return<void> Radio::stopNetworkScan(int32_t serial) {
     MAYBE_WRAP_V1_1_CALL(stopNetworkScan, serial);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->stopNetworkScanResponse(notSupported(serial));
     return Void();
 }
 
 Return<void> Radio::startKeepalive(int32_t serial, const V1_1::KeepaliveRequest& keepalive) {
     MAYBE_WRAP_V1_1_CALL(startKeepalive, serial, keepalive);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->startKeepaliveResponse(notSupported(serial),
+                                                               V1_1::KeepaliveStatus{});
     return Void();
 }
 
 Return<void> Radio::stopKeepalive(int32_t serial, int32_t sessionHandle) {
     MAYBE_WRAP_V1_1_CALL(stopKeepalive, serial, sessionHandle);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->stopKeepaliveResponse(notSupported(serial));
     return Void();
 }
 
@@ -668,7 +679,7 @@ Return<void> Radio::stopKeepalive(int32_t serial, int32_t sessionHandle) {
 Return<void> Radio::startNetworkScan_1_2(int32_t serial, const V1_2::NetworkScanRequest& request) {
     MAYBE_WRAP_V1_2_CALL(startNetworkScan_1_2, serial, request);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->startNetworkScanResponse(notSupported(serial));
     return Void();
 }
 
@@ -685,7 +696,8 @@ Return<void> Radio::setSignalStrengthReportingCriteria(int32_t serial, int32_t h
     MAYBE_WRAP_V1_2_CALL(setSignalStrengthReportingCriteria, serial, hysteresisMs, hysteresisDb,
                          thresholdsDbm, accessNetwork);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->setSignalStrengthReportingCriteriaResponse(
+            notSupported(serial));
     return Void();
 }
 
@@ -697,7 +709,8 @@ Return<void> Radio::setLinkCapacityReportingCriteria(
                          hysteresisUlKbps, thresholdsDownlinkKbps, thresholdsUplinkKbps,
                          accessNetwork);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->setLinkCapacityReportingCriteriaResponse(
+            notSupported(serial));
     return Void();
 }
 
@@ -710,7 +723,8 @@ Return<void> Radio::setupDataCall_1_2(int32_t serial, V1_2::AccessNetwork access
     MAYBE_WRAP_V1_2_CALL(setupDataCall_1_2, serial, accessNetwork, dataProfileInfo, modemCognitive,
                          roamingAllowed, isRoaming, reason, addresses, dnses);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->setupDataCallResponse(notSupported(serial),
+                                                              V1_0::SetupDataCallResult{});
     return Void();
 }
 
@@ -726,21 +740,21 @@ Return<void> Radio::setSystemSelectionChannels(
         const hidl_vec<V1_1::RadioAccessSpecifier>& specifiers) {
     MAYBE_WRAP_V1_3_CALL(setSystemSelectionChannels, serial, specifyChannels, specifiers);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->setSystemSelectionChannelsResponse(notSupported(serial));
     return Void();
 }
 
 Return<void> Radio::enableModem(int32_t serial, bool on) {
     MAYBE_WRAP_V1_3_CALL(enableModem, serial, on);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->enableModemResponse(notSupported(serial));
     return Void();
 }
 
 Return<void> Radio::getModemStackStatus(int32_t serial) {
     MAYBE_WRAP_V1_3_CALL(getModemStackStatus, serial);
 
-    // TODO implement
+    mRadioResponse->mRealRadioResponse->getModemStackStatusResponse(notSupported(serial), false);
     return Void();
 }
 
