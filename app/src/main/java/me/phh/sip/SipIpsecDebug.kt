@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 package me.phh.sip
 
+import android.os.Build
 import android.os.SystemProperties
 
 internal object SipIpsecDebug {
@@ -10,8 +11,9 @@ internal object SipIpsecDebug {
 
     fun enabled(): Boolean = level() >= 1
 
-    // Level 2 logs RES, CK and IK in full: registration secrets, for test SIMs only.
-    fun fullKeys(): Boolean = level() >= 2
+    // Level 2 logs RES, CK and IK in full: registration secrets, for test SIMs only. A user
+    // build never logs them, whatever the property says; level 1 still works there.
+    fun fullKeys(): Boolean = level() >= 2 && Build.IS_DEBUGGABLE
 
     fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
