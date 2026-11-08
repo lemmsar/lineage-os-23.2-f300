@@ -15,5 +15,6 @@ allow vendor_init unlabeled:dir search;
 allow vendor_init radio_core_data_file:dir { getattr setattr };
 
 allow vendor_init proc_swappiness:file w_file_perms;
+allow vendor_init proc_vfs_cache_pressure:file w_file_perms;
 allow vendor_init proc_sched:file w_file_perms;
 allow vendor_init sysfs_camera_torch:file setattr;

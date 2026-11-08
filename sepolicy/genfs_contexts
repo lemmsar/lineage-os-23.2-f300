@@ -1,7 +1,7 @@
 genfscon proc /bluetooth/sleep/lpm     u:object_r:proc_bluetooth_writable:s0
 genfscon proc /bluetooth/sleep/btwrite u:object_r:proc_bluetooth_writable:s0
 genfscon proc /sys/vm/swappiness       u:object_r:proc_swappiness:s0
-genfscon proc /sys/vm/vfs_cache_pressure u:object_r:proc_swappiness:s0
+genfscon proc /sys/vm/vfs_cache_pressure u:object_r:proc_vfs_cache_pressure:s0
 genfscon proc /sys/kernel/sched_min_granularity_ns u:object_r:proc_sched:s0
 
 genfscon sysfs /devices/qcom,camera-led-flash.1/leds/torch-light/brightness u:object_r:sysfs_camera_torch:s0
