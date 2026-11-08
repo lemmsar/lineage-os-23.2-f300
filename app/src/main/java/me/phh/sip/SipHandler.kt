@@ -39,8 +39,7 @@ class SipHandler(
         private const val INCOMING_ACCEPT_IMS_ACCESS_CHANGE_GUARD_MS = 1_200L
         private const val REGISTER_REFRESH_RETRY_RESPONSE_TIMEOUT_MS = 15_000L
         private const val REGISTER_REFRESH_RETRY_WAKE_LOCK_GRACE_MS = 1_000L
-        private const val SIP_T1_MS = 500L
-        private const val SIP_T2_MS = 4_000L
+        private const val REGISTER_REPLY_TIMEOUT_MS = 20_000L
     }
 
     val myHandler = Handler(HandlerThread("PhhMmTelFeature").apply { start() }.looper)
@@ -2174,7 +2173,7 @@ fun onWfcDisabled(reason: String) {
 
     private fun readRegisterReplyWithTimeout(
         label: String,
-        timeoutMs: Long = 20_000L,
+        timeoutMs: Long,
         readReply: () -> SipMessage?,
     ): SipMessage? {
         val executor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
@@ -2207,11 +2206,13 @@ fun onWfcDisabled(reason: String) {
         readFailureReason: String,
         noResponseLog: String,
         noResponseReason: String,
+        timeoutMs: Long,
         readReply: () -> SipMessage?,
     ): SipMessage? {
         val reply = try {
             readRegisterReplyWithTimeout(
                 label = readFailureReason,
+                timeoutMs = timeoutMs,
                 readReply = readReply,
             )
         } catch (t: Throwable) {
@@ -2396,23 +2397,41 @@ fun onWfcDisabled(reason: String) {
         }
 
 
+    // Over UDP timer F ends the wait; the read timeout only backs it up.
+    private fun authenticatedRegisterReplyTimeoutMs(): Long =
+        if (socket is SipConnectionUdp) {
+            SipNonInviteRetransmitTimer.TIMER_F_MS + SipNonInviteRetransmitTimer.T2_MS
+        } else {
+            REGISTER_REPLY_TIMEOUT_MS
+        }
+
     private fun readAuthenticatedRegisterReply(): SipMessage? {
         return if (socket is SipConnectionTcp) {
             socket.gReader().parseMessage()
         } else if (socket is SipConnectionUdp) {
             // The P-CSCF answers on port-s (Via) or port-c (rport; TS 33.203 over UDP): wait on both.
             val channels = listOf(serverSocketUdp.getChannel(), socket.getChannel())
-            var interval = SIP_T1_MS
-            var ready = select(channels, interval)
+            val timer = SipNonInviteRetransmitTimer()
+            val sentElapsedMs = SystemClock.elapsedRealtime()
+            var waitMs = timer.nextWaitMs(0L) ?: return null
+            var ready = select(channels, waitMs)
             while (ready == -1) {
                 if (Thread.currentThread().isInterrupted) return null
+                val waitedMs = waitMs
+                waitMs = timer.nextWaitMs(SystemClock.elapsedRealtime() - sentElapsedMs) ?: run {
+                    Rlog.w(
+                        TAG,
+                        "No answer to the authenticated REGISTER within timer F " +
+                            "(${SipNonInviteRetransmitTimer.TIMER_F_MS}ms)",
+                    )
+                    return null
+                }
                 val bytes = lastRegisterBytes
                 if (bytes != null) {
-                    Rlog.d(TAG, "No answer to the authenticated REGISTER in ${interval}ms, sending it again")
+                    Rlog.d(TAG, "No answer to the authenticated REGISTER in ${waitedMs}ms, sending it again")
                     writeSipBytesWithFlush(socket.gWriter(), "REGISTER retransmission", bytes)
                 }
-                interval = minOf(interval * 2, SIP_T2_MS)
-                ready = select(channels, interval)
+                ready = select(channels, waitMs)
             }
             if (ready == 0)
                 serverSocketUdp.gReader().parseMessage()
@@ -2671,6 +2690,7 @@ fun onWfcDisabled(reason: String) {
             readFailureReason = "Canonical REGISTER realm retry response read failed",
             noResponseLog = "Canonical REGISTER realm retry got EOF/no response, aborting SIP",
             noResponseReason = "Canonical REGISTER realm retry got EOF/no response",
+            timeoutMs = authenticatedRegisterReplyTimeoutMs(),
             readReply = { readAuthenticatedRegisterReply() },
         ) ?: return
 
@@ -2770,6 +2790,7 @@ fun onWfcDisabled(reason: String) {
             readFailureReason = "Authenticated SIP REGISTER response read failed",
             noResponseLog = "Authenticated SIP REGISTER got EOF/no response, aborting SIP",
             noResponseReason = "Authenticated SIP REGISTER got EOF/no response",
+            timeoutMs = authenticatedRegisterReplyTimeoutMs(),
             readReply = { readAuthenticatedRegisterReply() },
         ) ?: return
         Rlog.d(TAG, "Received $regReply")
