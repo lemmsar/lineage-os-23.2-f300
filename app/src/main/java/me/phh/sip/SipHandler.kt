@@ -148,8 +148,9 @@ class SipHandler(
     val isControlSocketUdp = carrierSettings.useUdpControlSocket()
     val requireNonsessAka = carrierSettings.requireNonsessAka
 
+    private val isimWake = SipIsimWakeState()
     @Volatile private var imsIdentity = SipImsIdentity.resolve(
-        TAG, ctxt, subTelephonyManager, imsi, mcc, mnc, readCard = false,
+        TAG, ctxt, subTelephonyManager, imsi, mcc, mnc, readCard = false, isimWake = isimWake,
     )
     @Volatile private var realm = imsIdentity.homeDomain
     @Volatile private var user = imsIdentity.privateIdentity
@@ -1039,6 +1040,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         val identity = SipImsIdentity.resolve(
             TAG, ctxt, subTelephonyManager, imsi, mcc, mnc,
             readCard = carrierSettings.policy.requireIsimIdentity,
+            isimWake = isimWake,
         )
         Rlog.i(TAG, "IMS identity ${identity.logSummary()}")
         imsIdentity = identity

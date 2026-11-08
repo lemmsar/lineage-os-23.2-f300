@@ -17,6 +17,11 @@ internal enum class SipImsIdentitySource {
     IMSI,
 }
 
+// When the ISIM wake-up AUTHENTICATE was last sent for one subscription.
+internal class SipIsimWakeState {
+    @Volatile var lastElapsedMs = 0L
+}
+
 internal data class SipImsIdentity(
     val privateIdentity: String,
     val publicIdentity: String,
@@ -35,8 +40,6 @@ internal data class SipImsIdentity(
         private const val ISIM_WAKE_INTERVAL_MS = 5 * 60_000L
         private const val ISIM_RECORDS_WAIT_MS = 15_000L
         private const val ISIM_RECORDS_POLL_MS = 500L
-
-        @Volatile private var lastIsimWakeElapsedMs = 0L
 
         fun derivedFromImsi(imsi: String?, mcc: String, mnc: String): SipImsIdentity {
             val domain = "ims.mnc$mnc.mcc$mcc.3gppnetwork.org"
@@ -59,6 +62,7 @@ internal data class SipImsIdentity(
             mcc: String,
             mnc: String,
             readCard: Boolean,
+            isimWake: SipIsimWakeState,
         ): SipImsIdentity {
             val derived = derivedFromImsi(imsi, mcc, mnc)
             val impi = readIsim(tag, "IMPI") { telephonyManager.isimImpi }
@@ -74,7 +78,7 @@ internal data class SipImsIdentity(
                     "domain=${domain != null} impus=${impus.size})",
             )
 
-            if (readCard && wakeIsim(tag, telephonyManager)) {
+            if (readCard && wakeIsim(tag, telephonyManager, isimWake)) {
                 waitForIsimRecords(tag, telephonyManager)?.let {
                     return withCachedPcscfs(tag, context, imsi, it).also { saveToCache(tag, context, imsi, it) }
                 }
@@ -103,7 +107,11 @@ internal data class SipImsIdentity(
         }
 
         // Some RILs leave the ISIM DETECTED until an AUTHENTICATE; all-zero RAND/AUTN keeps the SQN.
-        private fun wakeIsim(tag: String, telephonyManager: TelephonyManager): Boolean {
+        private fun wakeIsim(
+            tag: String,
+            telephonyManager: TelephonyManager,
+            isimWake: SipIsimWakeState,
+        ): Boolean {
             val hasIsim = try {
                 telephonyManager.isApplicationOnUicc(TelephonyManager.APPTYPE_ISIM)
             } catch (t: Throwable) {
@@ -116,12 +124,12 @@ internal data class SipImsIdentity(
             }
 
             val now = SystemClock.elapsedRealtime()
-            val last = lastIsimWakeElapsedMs
+            val last = isimWake.lastElapsedMs
             if (last != 0L && now - last < ISIM_WAKE_INTERVAL_MS) {
                 Rlog.i(tag, "ISIM wake-up sent ${(now - last) / 1000} s ago; not sending another")
                 return false
             }
-            lastIsimWakeElapsedMs = now
+            isimWake.lastElapsedMs = now
 
             val challenge = byteArrayOf(16) + ByteArray(16) + byteArrayOf(16) + ByteArray(16)
             val result = try {
