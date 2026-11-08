@@ -1229,10 +1229,9 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
             .mapNotNull { call -> call.callIdOrNull()?.let { it to call } }
             .distinctBy { it.first }
             .map { (callId, call) ->
-                Rlog.w(TAG, "Ending call in telephony: IMS connection dropped callId=$callId")
-                onCancelledCall?.invoke(
-                    Object(),
-                    "IMS connection dropped",
+                endCallInTelephonyAfterImsDrop(
+                    "call",
+                    callId,
                     SipRemoteDialogTermination.remoteEndExtras(
                         logTag = TAG,
                         callId = callId,
@@ -1244,10 +1243,9 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
                 callId
             }
         waitingCallId?.takeIf { it !in endedCallIds }?.let { callId ->
-            Rlog.w(TAG, "Ending waiting call in telephony: IMS connection dropped callId=$callId")
-            onCancelledCall?.invoke(
-                Object(),
-                "IMS connection dropped",
+            endCallInTelephonyAfterImsDrop(
+                "waiting call",
+                callId,
                 SipRemoteDialogTermination.remoteCancelCancellationExtras(callId),
             )
         }
@@ -1261,6 +1259,11 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         smsHandler.clearState("IMS reconnect")
     }
 
+
+    private fun endCallInTelephonyAfterImsDrop(kind: String, callId: String, extras: Map<String, String>) {
+        Rlog.w(TAG, "Ending $kind in telephony: IMS connection dropped callId=$callId")
+        onCancelledCall?.invoke(Object(), "IMS connection dropped", extras)
+    }
 
     private fun closeSipTransports(reason: String) {
         Rlog.w(TAG, "Closing SIP transports: $reason")
