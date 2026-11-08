@@ -17,6 +17,7 @@ import android.telephony.ims.ImsReasonInfo
 import android.telephony.ims.stub.ImsRegistrationImplBase.REGISTRATION_TECH_IWLAN
 import android.telephony.ims.ImsStreamMediaProfile
 import android.telephony.ims.feature.ImsFeature
+import android.telephony.ims.feature.MmTelFeature
 import android.telephony.ims.stub.ImsCallSessionImplBase
 import android.telephony.ims.stub.ImsMultiEndpointImplBase
 import android.telephony.ims.stub.ImsRegistrationImplBase.REGISTRATION_TECH_LTE
@@ -1580,7 +1581,7 @@ sipHandler.imsFailureCallback = {
 
         if (getSipHandlerOrNull() == null) {
             Rlog.w(TAG, "No running SIP stack (switched off or IMS disabled); placing call over CS")
-            return 1 /* PROCESS_CALL_CSFB */
+            return MmTelFeature.PROCESS_CALL_CSFB
         }
 
         val csfbNumber = numbers.firstOrNull { number ->
@@ -1592,8 +1593,8 @@ sipHandler.imsFailureCallback = {
                 TAG,
                 "Forcing CSFB for outgoing MMI/service-code-like dial target: $csfbNumber",
             )
-            return 1 /* PROCESS_CALL_CSFB */
+            return MmTelFeature.PROCESS_CALL_CSFB
         }
-        return 0 /* PROCESS_CALL_IMS */
+        return MmTelFeature.PROCESS_CALL_IMS
     }
 }
