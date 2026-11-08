@@ -135,6 +135,9 @@ extern unsigned int kobjsize(const void *objp);
 #define VM_MIXEDMAP	0x10000000	/* Can contain "struct page" and pure PFN pages */
 #define VM_SAO		0x20000000	/* Strong Access Ordering (powerpc) */
 /* VM_SAO is powerpc-only; upstream's 0x02000000 is VM_INSERTPAGE here. */
+#ifdef CONFIG_PPC
+#error "VM_WIPEONFORK reuses the VM_SAO bit, which powerpc sets"
+#endif
 #define VM_WIPEONFORK	0x20000000	/* Wipe VMA contents in child. */
 #define VM_PFN_AT_MMAP	0x40000000	/* PFNMAP vma that is fully mapped at mmap time */
 #define VM_MERGEABLE	0x80000000	/* KSM may merge identical pages */
