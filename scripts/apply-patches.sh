@@ -13,7 +13,13 @@ src=$(cd "$1" && pwd)
 lsp="$src/legacy_support_patches"
 [ -f "$lsp/apply.sh" ] || { echo "no legacy_support_patches/apply.sh in $src" >&2; exit 1; }
 
-for project in $(sed -n 's/^apply_patches_for[[:space:]]\{1,\}\([^[:space:]]\{1,\}\)[[:space:]]*$/\1/p' "$lsp/apply.sh"); do
+projects=$(sed -n 's/^apply_patches_for[[:space:]]\{1,\}\([^[:space:]]\{1,\}\)[[:space:]]*$/\1/p' "$lsp/apply.sh")
+[ -n "$projects" ] || {
+  echo "no 'apply_patches_for <project>' lines in $lsp/apply.sh: its format changed;" \
+    "update how scripts/apply-patches.sh reads the project list" >&2
+  exit 1
+}
+for project in $projects; do
   echo "== $project (legacy_support_patches)"
   for f in "$lsp/$project"/0*.patch; do
     [ -e "$f" ] || continue
