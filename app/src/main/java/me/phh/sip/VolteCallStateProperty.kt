@@ -15,51 +15,27 @@ internal object VolteCallStateProperty {
     private const val END_DELAY_MS = 1_000L
 
     private val handler = Handler(Looper.getMainLooper())
-    private var published: Boolean? = null
-    private var pendingEnd: Runnable? = null
+    private val debounce = VolteCallStateDebounce(
+        endDelayMs = END_DELAY_MS,
+        postDelayed = { runnable, delayMs -> handler.postDelayed(runnable, delayMs) },
+        removeCallbacks = { runnable -> handler.removeCallbacks(runnable) },
+        write = ::write,
+    )
 
-    @Synchronized
-    fun reset(reason: String) {
-        cancelPendingEnd()
-        published = null
-        publish(false, reason)
-    }
+    fun reset(reason: String) = debounce.reset(reason)
 
-    @Synchronized
-    fun update(active: Boolean, reason: String, stillIdle: () -> Boolean) {
-        if (active) {
-            cancelPendingEnd()
-            publish(true, reason)
-            return
-        }
-        if (published != true || pendingEnd != null) return
-        val end = object : Runnable {
-            override fun run() {
-                synchronized(this@VolteCallStateProperty) {
-                    if (pendingEnd !== this) return
-                    pendingEnd = null
-                    if (stillIdle()) publish(false, reason)
-                }
-            }
-        }
-        pendingEnd = end
-        handler.postDelayed(end, END_DELAY_MS)
-    }
+    fun update(active: Boolean, reason: String, stillIdle: () -> Boolean) =
+        debounce.update(active, reason, stillIdle)
 
-    private fun cancelPendingEnd() {
-        pendingEnd?.let { handler.removeCallbacks(it) }
-        pendingEnd = null
-    }
-
-    private fun publish(active: Boolean, reason: String) {
-        if (published == active) return
+    private fun write(active: Boolean, reason: String): Boolean {
         val value = if (active) "1" else "0"
-        try {
+        return try {
             SystemProperties.set(PROP_VOLTE_CALL, value)
-            published = active
             Rlog.d(TAG, "VoLTE call state $value: $reason")
+            true
         } catch (t: Throwable) {
             Rlog.w(TAG, "Could not set $PROP_VOLTE_CALL=$value: $reason", t)
+            false
         }
     }
 }
