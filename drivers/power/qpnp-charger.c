@@ -5001,6 +5001,17 @@ qpnp_chg_load_battery_data(struct qpnp_chg_chip *chip)
 #endif
 
 #ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
+#ifdef CONFIG_LGE_THERMALE_CHG_CONTROL
+static void qpnp_chg_set_te_current(int ma)
+{
+	pr_debug("thermal-engine set chg current to %d\n", ma);
+	qpnp_chg->chg_current_te = ma;
+
+	cancel_delayed_work_sync(&qpnp_chg->battemp_work);
+	schedule_delayed_work(&qpnp_chg->battemp_work, HZ);
+}
+#endif
+
 static int qpnp_thermal_mitigation;
 static int
 qpnp_set_thermal_chg_current(const char *val, struct kernel_param *kp)
@@ -5018,12 +5029,7 @@ qpnp_set_thermal_chg_current(const char *val, struct kernel_param *kp)
 		return ret;
 	}
 #ifdef CONFIG_LGE_THERMALE_CHG_CONTROL
-	pr_err("thermal-engine set chg current to %d\n",
-			qpnp_thermal_mitigation);
-	qpnp_chg->chg_current_te = qpnp_thermal_mitigation;
-
-	cancel_delayed_work_sync(&qpnp_chg->battemp_work);
-	schedule_delayed_work(&qpnp_chg->battemp_work, HZ*1);
+	qpnp_chg_set_te_current(qpnp_thermal_mitigation);
 #else
 	pr_err("thermal-engine chg current control not enabled\n");
 #endif
@@ -5061,12 +5067,7 @@ qpnp_set_smb349_compat_chg_current(const char *val, struct kernel_param *kp)
 	else if (ma < QPNP_CHG_I_MIN_MA)
 		ma = QPNP_CHG_I_MIN_MA;
 
-	pr_info("thermal-engine (smb349 compat) set chg current to %d (requested %d)\n",
-			ma, smb349_compat_thermal_mitigation);
-	qpnp_chg->chg_current_te = ma;
-
-	cancel_delayed_work_sync(&qpnp_chg->battemp_work);
-	schedule_delayed_work(&qpnp_chg->battemp_work, HZ*1);
+	qpnp_chg_set_te_current(ma);
 	return 0;
 }
 #undef MODULE_PARAM_PREFIX
