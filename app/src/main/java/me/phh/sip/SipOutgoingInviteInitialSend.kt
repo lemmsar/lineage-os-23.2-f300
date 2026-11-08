@@ -65,7 +65,7 @@ internal object SipOutgoingInviteInitialSend {
         rtpSocket: DatagramSocket,
         body: ByteArray,
         debugContext: (String) -> String,
-        writeBytes: (ByteArray) -> Unit,
+        send: (SipRequest) -> Unit,
     ) {
         val outgoingInviteCallId = msg.headers["call-id"]!![0]
         Rlog.w(
@@ -77,6 +77,6 @@ internal object SipOutgoingInviteInitialSend {
                 ),
         )
         Rlog.d(logTag, "Sending ${msg.safeLogSummary()}")
-        writeBytes(msg.toByteArray())
+        send(msg)
     }
 }
