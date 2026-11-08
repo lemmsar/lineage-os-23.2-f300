@@ -3475,7 +3475,23 @@ fun onWfcDisabled(reason: String) {
         // XXX timeout/retry? notification on fail? receive on thread?
 
         val writer = _writer ?: mainSipWriterForOutbound("REGISTER")
-        val msg = SipRegisterRequestBuilder.build(
+        val msg = buildRegisterRequest(contact, carrierSettings.registrationExpiresSeconds)
+        val registerBytesWithNetworkHeaders = addCarrierRegisterNetworkHeaders(msg.toByteArray())
+        Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
+        if (SipIpsecDebug.enabled()) {
+            logRegisterHeaders("REGISTER out cseq=$registerCounter", msg.headers)
+        }
+        lastRegisterBytes = registerBytesWithNetworkHeaders
+        if (!writeSipBytesWithFlush(writer, "REGISTER", registerBytesWithNetworkHeaders)) {
+            reconnectIms("REGISTER write failed")
+            return
+        }
+        registerCounter += 1
+    }
+
+    // A REGISTER of the current binding; a de-REGISTER with expiresSeconds = 0.
+    private fun buildRegisterRequest(contact: String, expiresSeconds: Int): SipRequest =
+        SipRegisterRequestBuilder.build(
             realm = registerTargetRealm,
             registerHeaders = registerHeaders,
             registerCounter = registerCounter,
@@ -3492,48 +3508,17 @@ fun onWfcDisabled(reason: String) {
             forceSecurityAgreementNullEalg = false,
             supportGruu = carrierSettings.registerGruuSupported,
             supportSecurityAgreement = carrierSettings.ipsecSupported,
-            registrationExpiresSeconds = carrierSettings.registrationExpiresSeconds,
+            registrationExpiresSeconds = expiresSeconds,
             userAgent = userAgent,
         )
-        val registerBytesWithNetworkHeaders = addCarrierRegisterNetworkHeaders(msg.toByteArray())
-        Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
-        if (SipIpsecDebug.enabled()) {
-            logRegisterHeaders("REGISTER out cseq=$registerCounter", msg.headers)
-        }
-        lastRegisterBytes = registerBytesWithNetworkHeaders
-        if (!writeSipBytesWithFlush(writer, "REGISTER", registerBytesWithNetworkHeaders)) {
-            reconnectIms("REGISTER write failed")
-            return
-        }
-        registerCounter += 1
-    }
 
-    // Without it the registrar routes incoming calls to this binding instead of CS until it expires.
-    // True once the de-REGISTER is written.
+    // Without it the registrar routes incoming calls to this binding instead of CS until it
+    // expires. True once the de-REGISTER is written.
     private fun sendDeregister(reason: String): Boolean {
         if (!imsReady || !this::socket.isInitialized || contact.isEmpty()) return false
         return try {
             val writer = mainSipWriterForOutbound("de-REGISTER")
-            val msg = SipRegisterRequestBuilder.build(
-                realm = registerTargetRealm,
-                registerHeaders = registerHeaders,
-                registerCounter = registerCounter,
-                contact = contact.replace(Regex(";expires=[0-9]+"), ";expires=0"),
-                akaDigest = akaDigest,
-                ipsecSettings = ipsecSettings,
-                clientPort = socket.gLocalPort(),
-                serverPort = serverSocket.localPort,
-                securityClientOverride = registerSecurityClientOverride,
-                securityClientAlgs = carrierSettings.registerSecurityClientAlgs(realm, registerTargetRealm),
-                securityClientEalgs = carrierSettings.registerSecurityClientEalgs(realm, registerTargetRealm),
-                stripSecurityVerifyQ = false,
-                useSelectedSecurityClient = registerTargetRealm != realm,
-                forceSecurityAgreementNullEalg = false,
-                supportGruu = carrierSettings.registerGruuSupported,
-                supportSecurityAgreement = carrierSettings.ipsecSupported,
-                registrationExpiresSeconds = 0,
-                userAgent = userAgent,
-            )
+            val msg = buildRegisterRequest(SipContactHeaders.withExpires(contact, 0), 0)
             val bytes = addCarrierRegisterNetworkHeaders(msg.toByteArray())
             Rlog.w(TAG, "Sending de-REGISTER before shutdown: $reason")
             writeSipBytesWithFlush(writer, "de-REGISTER", bytes).also { written ->

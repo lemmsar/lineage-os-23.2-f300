@@ -4,6 +4,8 @@ package me.phh.sip
 import java.net.Inet6Address
 
 object SipContactHeaders {
+    private val EXPIRES_PARAM = Regex(";expires=[0-9]+")
+
     private const val MMTEL_CONTACT_FEATURES =
         "+g.3gpp.icsi-ref=\"urn%3Aurn-7%3A3gpp-service.ims.icsi.mmtel\";+g.3gpp.smsip;audio"
     private const val SMS_ONLY_CONTACT_FEATURES = "+g.3gpp.smsip"
@@ -16,6 +18,9 @@ object SipContactHeaders {
             "${address.hostAddress}:$serverPort"
         }
     }
+
+    fun withExpires(contact: String, expiresSeconds: Int): String =
+        contact.replace(EXPIRES_PARAM, ";expires=$expiresSeconds")
 
     fun transport(socket: SipConnection): String =
         if (socket is SipConnectionTcp) "tcp" else "udp"
