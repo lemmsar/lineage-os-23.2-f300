@@ -114,6 +114,8 @@ rewritten.
   so the pinned commits stay in the branch history.
 - **Upstream projects (frameworks, system, …):** change `patches/<project>/` and its line in
   `manifests/trees.txt` ([build.md](docs/build.md#manifest-and-patches)).
+- Run `./f300 test` before opening a pull request (the unit tests of `scripts/`; needs only
+  Python 3).
 - Commit messages: the area and the change as the subject (`g2-common: gps: …`), the reason in the
   body. Docs state current facts and constraints, not history.
 
@@ -121,7 +123,7 @@ rewritten.
 
 | Doc | Covers |
 |---|---|
-| [build.md](docs/build.md) | Build settings and resources, how the build works, manifest and patches, partial builds |
+| [build.md](docs/build.md) | Build settings and resources, how the build works, manifest and patches, tests, partial builds |
 | [flashing.md](docs/flashing.md) | The TWRP image, installing from TWRP or with `./f300 flash`, manual steps, GApps, first boot |
 | [porting.md](docs/porting.md) | Android 16 bring-up: platform changes, device tree, memory tuning |
 | [kernel.md](docs/kernel.md) | eBPF port, own kernel changes, configuration, limits |

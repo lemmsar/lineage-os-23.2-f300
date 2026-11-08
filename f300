@@ -7,6 +7,7 @@
 #                                         write system and boot from TWRP (needs adb; --wipe = factory reset)
 #   ./f300 pin                            point manifests/pinned.xml at the current component branches
 #   ./f300 check                          verify the pins (also run by build)
+#   ./f300 test [-v]                      run the unit tests of scripts/ (python3; no Docker or phone)
 #
 # Settings come from config.env next to this script (see config.env.example).
 set -eo pipefail
@@ -238,12 +239,18 @@ PY
   say "manifests/pinned.xml updated; commit it so the next build uses it"
 }
 
+cmd_test() {
+  command -v python3 >/dev/null || die "python3 not found"
+  python3 -m unittest discover -s "$TOP/scripts/tests" "$@"
+}
+
 case "${1:-}" in
   build) shift; cmd_build "$@" ;;
   images) shift; cmd_images "$@" ;;
   flash) shift; cmd_flash "$@" ;;
   pin) shift; cmd_pin "$@" ;;
   check) shift; cmd_check "$@" ;;
-  ""|-h|--help|help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+  test) shift; cmd_test "$@" ;;
+  ""|-h|--help|help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command: $1 (try ./f300 help)" ;;
 esac
