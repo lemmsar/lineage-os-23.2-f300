@@ -26,6 +26,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#define MISC_PATH "/dev/block/platform/msm_sdcc.1/by-name/misc"
+#define MISC_WIFI_ADDR_OFFSET 0x3000
+#define MISC_BT_ADDR_OFFSET 0x4000
+
 // Validates the contents of the given file
 int checkAddr(char* filepath, int key) {
 	chmod(filepath,S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
@@ -48,30 +52,37 @@ int checkAddr(char* filepath, int key) {
 				if (charbuf[i] != '0') notallzeroes = 1;
 			} else if (charbuf[i] != ':') break;
 		}
-		ret = notallzeroes;
+		ret = i == 17 && notallzeroes;
 	} while (0);
 
 	close(checkfd);
 	return ret;
 }
 
+// Reads the 6 address bytes at offset in the misc partition
+int readMiscAddr(off_t offset, uint8_t* macbytes) {
+	int ret = -1;
+	int miscfd = open(MISC_PATH, O_RDONLY);
+
+	if (miscfd < 0) return -1;
+
+	if (lseek(miscfd, offset, SEEK_SET) == offset && read(miscfd, macbytes, 6) == 6) ret = 0;
+
+	close(miscfd);
+	return ret;
+}
+
 // Writes a file using an address from the misc partition
-// Generates a random address if the one read contains only zeroes
-void writeAddr(char* filepath, int offset, int key) {
+// Generates a random address if the one read contains only zeroes or cannot be read
+void writeAddr(char* filepath, off_t offset, int key) {
 	uint8_t macbytes[6];
 	char macbuf[19];
 	int i, macnums = 0;
-	int miscfd = open("/dev/block/platform/msm_sdcc.1/by-name/misc", O_RDONLY);
-	int writefd = open(filepath, O_WRONLY|O_CREAT|O_TRUNC, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+	int writefd;
 
-	lseek(miscfd, offset, SEEK_SET);
-
-	for (i = 0; i < 6; i++) {
-		read(miscfd, &macbytes[i], 1);
-		macnums |= macbytes[i];
+	if (readMiscAddr(offset, macbytes) == 0) {
+		for (i = 0; i < 6; i++) macnums |= macbytes[i];
 	}
-
-	close(miscfd);
 
 	if (macnums == 0) {
 		// Last two bits of the first octet are special
@@ -82,6 +93,9 @@ void writeAddr(char* filepath, int offset, int key) {
 		macbytes[4] = (uint8_t) rand() % 256;
 		macbytes[5] = (uint8_t) rand() % 256;
 	}
+
+	writefd = open(filepath, O_WRONLY|O_CREAT|O_TRUNC, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+	if (writefd < 0) return;
 
 	if (key == 1) write(writefd, "cur_etheraddr=", 14);
 	sprintf(macbuf, "%02x:%02x:%02x:%02x:%02x:%02x\n",
@@ -95,12 +109,18 @@ void writeAddr(char* filepath, int offset, int key) {
 void copyAddr(char* source, char* dest) {
 	char buffer;
 	int sourcefd = open(source, O_RDONLY);
-	int destfd = open(dest, O_WRONLY|O_CREAT|O_TRUNC, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+	int destfd;
 
-	if (sourcefd < 0 || destfd < 0) return; // doesn't exist/error
+	if (sourcefd < 0) return; // doesn't exist/error
 
-	while (read(sourcefd, &buffer, 1) != 0) {
-		write(destfd, &buffer, 1);
+	destfd = open(dest, O_WRONLY|O_CREAT|O_TRUNC, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+	if (destfd < 0) {
+		close(sourcefd);
+		return;
+	}
+
+	while (read(sourcefd, &buffer, 1) == 1) {
+		if (write(destfd, &buffer, 1) != 1) break;
 	}
 
 	close(sourcefd);
@@ -116,7 +136,7 @@ int main() {
 	persistpath = "/persist/.macaddr";
 	if (checkAddr(datamiscpath, 1) == 0) {
 		if (checkAddr(persistpath, 1) == 0) {
-			writeAddr(persistpath, 0x3000, 1);
+			writeAddr(persistpath, MISC_WIFI_ADDR_OFFSET, 1);
 		}
 		copyAddr(persistpath, datamiscpath);
 	}
@@ -125,7 +145,7 @@ int main() {
 	persistpath = "/persist/.baddr";
 	if (checkAddr(datamiscpath, 0) == 0) {
 		if (checkAddr(persistpath, 0) == 0) {
-			writeAddr(persistpath, 0x4000, 0);
+			writeAddr(persistpath, MISC_BT_ADDR_OFFSET, 0);
 		}
 		copyAddr(persistpath, datamiscpath);
 	}
