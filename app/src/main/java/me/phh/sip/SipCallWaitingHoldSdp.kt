@@ -10,6 +10,7 @@ internal object SipCallWaitingHoldSdp {
         localAddress: InetAddress,
         mySip: String,
         myTel: String,
+        amrWbBandwidthAsKbps: Int,
         holdDirection: String = "sendonly",
         maxptimeMs: Int = SipCarrierPolicy.DEFAULT_SDP_MAXPTIME_MS,
     ): ByteArray {
@@ -20,7 +21,7 @@ internal object SipCallWaitingHoldSdp {
             .substringBefore('@')
             .trim('<', '>', ' ')
             .ifBlank { myTel.ifBlank { "phh" } }
-        val bandwidth = SipAudioCodecNegotiator.sdpBandwidthAsKbps(call.audioCodec)
+        val bandwidth = SipAudioCodecNegotiator.sdpBandwidthAsKbps(call.audioCodec, amrWbBandwidthAsKbps)
         val speechFmtp = SipAudioCodecNegotiator.defaultSpeechFmtpAnswer(
             track = call.amrTrack,
             audioCodec = call.audioCodec,

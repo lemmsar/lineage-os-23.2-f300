@@ -30,12 +30,14 @@ internal object SipOutgoingInviteSdp {
         ipType: String,
         amrWbMediaCodecAvailable: Boolean,
         singtelStockOutgoingCarrier: Boolean,
+        amrWbBandwidthAsKbps: Int,
         preconditionEnabled: Boolean = true,
         maxptimeMs: Int = SipCarrierPolicy.DEFAULT_SDP_MAXPTIME_MS,
     ): OutgoingInviteSdpOffer {
         val mediaOffer = buildMediaOffer(
             logTag = logTag,
             amrWbMediaCodecAvailable = amrWbMediaCodecAvailable,
+            amrWbBandwidthAsKbps = amrWbBandwidthAsKbps,
         )
         val genericSdp = buildGenericBody(
             rtpSocket = rtpSocket,
@@ -69,6 +71,7 @@ internal object SipOutgoingInviteSdp {
     private fun buildMediaOffer(
         logTag: String,
         amrWbMediaCodecAvailable: Boolean,
+        amrWbBandwidthAsKbps: Int,
     ): OutgoingInviteSdpMediaOffer {
         val amrNbTrack = 97
         val amrNbOctetAlignedTrack = 96
@@ -82,11 +85,10 @@ internal object SipOutgoingInviteSdp {
         } else {
             listOf(amrNbTrack, amrNbOctetAlignedTrack, dtmfNbTrack)
         }
-        val offerBandwidthAs = if (offerAmrWb) {
-            SipAudioCodecNegotiator.sdpBandwidthAsKbps(SipAudioCodecs.AMR_WB)
-        } else {
-            SipAudioCodecNegotiator.sdpBandwidthAsKbps(SipAudioCodecs.AMR_NB)
-        }
+        val offerBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(
+            if (offerAmrWb) SipAudioCodecs.AMR_WB else SipAudioCodecs.AMR_NB,
+            amrWbBandwidthAsKbps,
+        )
         Rlog.d(
             logTag,
             "Outgoing INVITE codec offer: offerAmrWb=$offerAmrWb " +

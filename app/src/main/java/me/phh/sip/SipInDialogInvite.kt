@@ -254,12 +254,13 @@ internal object SipInDialogInvite {
         callId: String,
         localAddr: InetAddress,
         localRtpPort: Int,
+        amrWbBandwidthAsKbps: Int,
         logTag: String,
     ): ByteArray {
         val remotePtime = attributes.firstOrNull { it.startsWith("ptime:") } ?: "ptime:20"
         val remoteMaxptime = attributes.firstOrNull { it.startsWith("maxptime:") } ?: "maxptime:20"
         val allTracks = listOf(amrTrack, dtmfTrack)
-        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec)
+        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec, amrWbBandwidthAsKbps)
 
         fun bandwidthLines(lines: List<String>): List<String> {
             val seenTypes = mutableSetOf<String>()

@@ -74,6 +74,7 @@ class SipCarrierRuntimeIntegrationTest {
                 ipType = "IP4",
                 amrWbMediaCodecAvailable = false,
                 singtelStockOutgoingCarrier = false,
+                amrWbBandwidthAsKbps = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS,
                 preconditionEnabled = true,
             ).inviteBody.toString(Charsets.US_ASCII)
             val disabled = SipOutgoingInviteSdp.build(
@@ -83,6 +84,7 @@ class SipCarrierRuntimeIntegrationTest {
                 ipType = "IP4",
                 amrWbMediaCodecAvailable = false,
                 singtelStockOutgoingCarrier = false,
+                amrWbBandwidthAsKbps = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS,
                 preconditionEnabled = false,
             ).inviteBody.toString(Charsets.US_ASCII)
 

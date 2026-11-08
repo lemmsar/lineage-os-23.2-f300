@@ -44,10 +44,7 @@ object SipAudioCodecNegotiator {
         }
     }
 
-    @Volatile
-    var amrWbBandwidthAsKbps: Int = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS
-
-    fun sdpBandwidthAsKbps(audioCodec: NegotiatedAudioCodec): Int =
+    fun sdpBandwidthAsKbps(audioCodec: NegotiatedAudioCodec, amrWbBandwidthAsKbps: Int): Int =
         if (audioCodec == SipAudioCodecs.AMR_WB) amrWbBandwidthAsKbps else 38
 
     fun audioCodecExtras(audioCodec: NegotiatedAudioCodec): Map<String, String> =

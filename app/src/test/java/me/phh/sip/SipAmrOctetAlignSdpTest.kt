@@ -47,6 +47,7 @@ class SipAmrOctetAlignSdpTest {
             attributes = attributes(sdp),
             incomingCallId = "offer-test",
             amrWbMediaCodecAvailable = true,
+            amrWbBandwidthAsKbps = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS,
             logTag = "test",
         )
 
@@ -72,6 +73,7 @@ class SipAmrOctetAlignSdpTest {
                 ipType = "IP6",
                 amrWbMediaCodecAvailable = true,
                 singtelStockOutgoingCarrier = false,
+                amrWbBandwidthAsKbps = 49,
                 maxptimeMs = 120,
             )
             val sdp = sdpLines(offer.inviteBody)
@@ -93,7 +95,7 @@ class SipAmrOctetAlignSdpTest {
             assertTrue(SipAmrFmtp.octetAligned(fmtp(99)))
             assertFalse(SipAmrFmtp.octetAligned(fmtp(97)))
             assertTrue(SipAmrFmtp.octetAligned(fmtp(96)))
-            assertTrue(sdp.contains("b=AS:88"))
+            assertTrue(sdp.contains("b=AS:49"))
             assertTrue(sdp.contains("a=ptime:20"))
             assertTrue(sdp.contains("a=maxptime:120"))
             assertEquals(97, offer.amrNbTrack)
@@ -107,8 +109,10 @@ class SipAmrOctetAlignSdpTest {
                     ipType = "IP6",
                     amrWbMediaCodecAvailable = false,
                     singtelStockOutgoingCarrier = false,
+                    amrWbBandwidthAsKbps = 49,
                 ).inviteBody,
             )
+            assertTrue(nbOnly.contains("b=AS:38"))
             assertEquals("m=audio ${socket.localPort} RTP/AVP 97 96 100", nbOnly.single { it.startsWith("m=") })
 
             val singtel = sdpLines(
@@ -119,6 +123,7 @@ class SipAmrOctetAlignSdpTest {
                     ipType = "IP6",
                     amrWbMediaCodecAvailable = true,
                     singtelStockOutgoingCarrier = true,
+                    amrWbBandwidthAsKbps = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS,
                 ).sdp,
             )
             assertTrue(SipAmrFmtp.octetAligned(singtel.single { it.startsWith("a=fmtp:99 ") }))

@@ -228,6 +228,7 @@ internal object SipUpdateSdpAnswerBuilder {
         dtmfTrack: Int,
         dtmfTrackDesc: String,
         localAddr: InetAddress,
+        amrWbBandwidthAsKbps: Int,
     ): ByteArray {
         val selectedAudioCodec = call.audioCodec
         val allTracks = listOf(amrTrack, dtmfTrack)
@@ -235,7 +236,7 @@ internal object SipUpdateSdpAnswerBuilder {
         val owner = request.destination.substringAfter("sip:").substringBefore("@").ifBlank { "-" }
         val sdpVersion = call.localSdpVersion.incrementAndGet()
         val remoteMaxptime = attributes.firstOrNull { it.startsWith("maxptime:") } ?: "maxptime:240"
-        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec)
+        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec, amrWbBandwidthAsKbps)
 
         val answerSdpLines = listOf(
             "v=0",

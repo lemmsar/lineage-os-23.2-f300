@@ -130,6 +130,7 @@ internal object SipIncomingInviteMediaSelector {
         attributes: List<String>,
         incomingCallId: String,
         amrWbMediaCodecAvailable: Boolean,
+        amrWbBandwidthAsKbps: Int,
         logTag: String,
     ): IncomingInviteMediaSelection? {
         fun lookTrackMatching(codec: String, additional: String = "", notAdditional: String = ""): Pair<Int,String>? {
@@ -202,7 +203,7 @@ internal object SipIncomingInviteMediaSelector {
             lookTrackMatching(SipAudioCodecNegotiator.telephoneEventRtpmapName(selectedAudioCodec)) ?: return null
 
         val allTracks = listOf(amrTrack, dtmfTrack)
-        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec)
+        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec, amrWbBandwidthAsKbps)
 
         return IncomingInviteMediaSelection(
             selectedAudioCodec = selectedAudioCodec,
@@ -286,6 +287,7 @@ internal object SipIncomingInviteOfferParser {
         logTag: String,
         hasIncomingResponseWriter: Boolean,
         amrWbMediaCodecAvailable: Boolean,
+        amrWbBandwidthAsKbps: Int,
         extractCallerNumberFromHeader: (String) -> String,
     ): IncomingInviteOffer? {
         val incomingIdentity = SipIncomingIdentityResolver.resolve(request.headers)
@@ -317,6 +319,7 @@ internal object SipIncomingInviteOfferParser {
             attributes = incomingSdpBasics.attributes,
             incomingCallId = incomingCallId,
             amrWbMediaCodecAvailable = amrWbMediaCodecAvailable,
+            amrWbBandwidthAsKbps = amrWbBandwidthAsKbps,
             logTag = logTag,
         ) ?: return null
 

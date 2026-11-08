@@ -117,9 +117,6 @@ class SipHandler(
         telephonyManager = subTelephonyManager,
         simOperator = homeOperatorForIms,
     )
-    init {
-        SipAudioCodecNegotiator.amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps
-    }
 
     private val mcc = carrierSettings.mcc
     private val mnc = carrierSettings.mnc
@@ -3907,6 +3904,7 @@ fun onWfcDisabled(reason: String) {
             dtmfTrack = dtmfTrack,
             dtmfTrackDesc = dtmfTrackDesc,
             localAddr = socket.gLocalAddr(),
+            amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps,
         )
 
         val updatedCall = updateCurrentCallFromUpdateSdp(
@@ -5773,6 +5771,7 @@ fun onWfcDisabled(reason: String) {
             ipType = if (localAddr is Inet6Address) "IP6" else "IP4",
             amrWbMediaCodecAvailable = carrierAmrWbMediaCodecAvailable,
             singtelStockOutgoingCarrier = useSingTelStockOutgoingPolicy(),
+            amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps,
             preconditionEnabled = carrierSettings.preconditionEnabled(
                 imsRegistrationTech,
             ),
@@ -7439,6 +7438,7 @@ fun onWfcDisabled(reason: String) {
             callId = call.callIdOrEmpty(),
             localAddr = socket.gLocalAddr(),
             localRtpPort = call.rtpSocket.localPort,
+            amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps,
             logTag = TAG,
         )
 
@@ -7943,6 +7943,7 @@ fun onWfcDisabled(reason: String) {
             localAddress = socket.gLocalAddr(),
             mySip = mySip,
             myTel = myTel,
+            amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps,
             holdDirection = holdDirection,
             maxptimeMs = carrierSettings.sdpMaxptimeMs,
         )
@@ -8772,6 +8773,7 @@ fun onWfcDisabled(reason: String) {
             logTag = TAG,
             hasIncomingResponseWriter = dispatcher.hasWriterForCallId(incomingCallId),
             amrWbMediaCodecAvailable = carrierAmrWbMediaCodecAvailable,
+            amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps,
             extractCallerNumberFromHeader = { header ->
                 normalizeIncomingCallerNumberForFramework(
                     extractCallerNumberFromHeader(header),
