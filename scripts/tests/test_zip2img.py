@@ -50,17 +50,23 @@ class Ranges(unittest.TestCase):
         self.assertEqual(zip2img.ranges("4,0,2,5,7"), [(0, 2), (5, 7)])
         self.assertEqual(zip2img.ranges("0"), [])
 
-    def test_wrong_count(self):
-        for text in ("4,0,1", "2,0,1,2", "3,0,1,2", "1,5"):
+    def assertRejected(self, texts, reason):
+        for text in texts:
             with self.subTest(text=text):
                 with self.assertRaises(SystemExit) as cm:
                     zip2img.ranges(text)
-                self.assertEqual(cm.exception.code, f"bad range set: {text}")
+                self.assertEqual(cm.exception.code, f"bad range set: {text} ({reason})")
+
+    def test_wrong_count(self):
+        self.assertRejected(("4,0,1", "2,0,1,2", "3,0,1,2", "1,5"),
+                            "the count does not match the numbers")
+
+    def test_backwards_or_empty(self):
+        self.assertRejected(("2,5,3", "2,5,5", "4,0,2,7,7"), "a range ends at or before its start")
 
     def test_not_numbers(self):
-        for text in ("", "2,0,x"):
-            with self.subTest(text=text), self.assertRaises((SystemExit, ValueError)):
-                zip2img.ranges(text)
+        self.assertRejected(("", "2,0,x", "2,0,-1", "2, 0,1", "2,0,1,", "2,0,1\n"),
+                            "not comma-separated block numbers")
 
 
 class Image(unittest.TestCase):
@@ -128,6 +134,9 @@ class Image(unittest.TestCase):
 
     def test_beyond_partition(self):
         self.assertExits("beyond the partition", "4\n2\n0\n0\nnew 2,299,301\n", blocks(0, 2))
+
+    def test_bad_range_in_transfer_list(self):
+        self.assertExits("bad range set: 2,7,5", "4\n2\n0\n0\nnew 2,7,5\n", blocks(0, 2))
 
     def test_incremental_command(self):
         self.assertExits("unsupported transfer list command 'move'",

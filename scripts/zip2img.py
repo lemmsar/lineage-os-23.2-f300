@@ -28,10 +28,15 @@ def system_blocks():
 
 
 def ranges(text):
+    if not re.fullmatch(r"\d+(,\d+)*", text):
+        sys.exit(f"bad range set: {text} (not comma-separated block numbers)")
     v = [int(x) for x in text.split(",")]
     if v[0] != len(v) - 1 or v[0] % 2:
-        sys.exit(f"bad range set: {text}")
-    return list(zip(v[1::2], v[2::2]))
+        sys.exit(f"bad range set: {text} (the count does not match the numbers)")
+    pairs = list(zip(v[1::2], v[2::2]))
+    if any(b <= a for a, b in pairs):
+        sys.exit(f"bad range set: {text} (a range ends at or before its start)")
+    return pairs
 
 
 def brotli_stream(z, name):
