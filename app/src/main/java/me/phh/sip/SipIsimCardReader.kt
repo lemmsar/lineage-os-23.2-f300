@@ -30,7 +30,7 @@ internal object SipIsimCardReader {
         val sw: String get() = "%02X%02X".format(sw1, sw2)
     }
 
-    private class FileInfo(val size: Int, val recordLength: Int, val records: Int)
+    internal class FileInfo(val size: Int, val recordLength: Int, val records: Int)
 
     fun read(tag: String, telephonyManager: TelephonyManager): Records? {
         val aid = PARTIAL_ISIM_AID
@@ -61,8 +61,7 @@ internal object SipIsimCardReader {
                 .map(::utf8)
             val pcscfs = readLinearFixed(tag, telephonyManager, channel, cla, EF_PCSCF, "EF_PCSCF")
                 .mapNotNull(::tlvValue)
-                // Same string shape as telephony's IsimUiccRecords: address type octet in front.
-                .map { value -> String(CharArray(value.size) { (value[it].toInt() and 0xff).toChar() }) }
+                .map(::pcscfRecordText)
             Rlog.i(
                 tag,
                 "ISIM card read: impi=${impi != null} domain=$domain impus=${impus.size} " +
@@ -150,7 +149,7 @@ internal object SipIsimCardReader {
         }
     }
 
-    private fun parseFcp(fcp: ByteArray): FileInfo? {
+    internal fun parseFcp(fcp: ByteArray): FileInfo? {
         if (fcp.size < 2 || (fcp[0].toInt() and 0xff) != 0x62) return null
         var size = -1
         var recordLength = 0
@@ -223,7 +222,7 @@ internal object SipIsimCardReader {
         }
     }
 
-    private fun tlvValue(record: ByteArray): ByteArray? {
+    internal fun tlvValue(record: ByteArray): ByteArray? {
         if (record.size < 2 || (record[0].toInt() and 0xff) != 0x80) return null
         var length = record[1].toInt() and 0xff
         var start = 2
@@ -236,4 +235,8 @@ internal object SipIsimCardReader {
     }
 
     private fun utf8(value: ByteArray): String = String(value, Charsets.UTF_8)
+
+    // Same string shape as telephony's IsimUiccRecords: address type octet in front.
+    internal fun pcscfRecordText(value: ByteArray): String =
+        String(CharArray(value.size) { (value[it].toInt() and 0xff).toChar() })
 }
