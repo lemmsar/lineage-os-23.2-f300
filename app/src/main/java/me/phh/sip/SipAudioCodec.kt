@@ -118,7 +118,7 @@ internal object SipAudioCodecSdpLogger {
 
     fun remoteAudioCodecCandidateRank(candidate: RemoteAudioCodecCandidate): Int {
         val fmtp = candidate.fmtp
-        val octetAligned = fmtp.contains("octet-align=1", ignoreCase = true)
+        val octetAligned = SipAmrFmtp.octetAligned(fmtp)
         return when {
             candidate.codec == "EVS" -> 600 + ((candidate.rate ?: 0) / 1000)
             candidate.codec == "AMR-WB" && candidate.rate == 16000 && octetAligned -> 520
@@ -134,7 +134,7 @@ internal object SipAudioCodecSdpLogger {
 
     fun describeRemoteAudioCodecCandidate(candidate: RemoteAudioCodecCandidate): String {
         val flags = mutableListOf<String>()
-        if (candidate.fmtp.contains("octet-align=1", ignoreCase = true)) {
+        if (SipAmrFmtp.octetAligned(candidate.fmtp)) {
             flags += "octet-align"
         }
         if ((candidate.codec == "AMR" && candidate.rate == 8000) ||
@@ -206,13 +206,8 @@ internal object SipAudioCodecSdpLogger {
                 it.rate == SipAudioCodecs.AMR_NB.rtpClockRate
         }.map { it.payload }
 
-        val hasBandwidthEfficientAmrWb = amrWbCandidates.any {
-            !it.fmtp.contains("octet-align=1", ignoreCase = true)
-        }
-        val amrWbOctetAlignOnly = amrWbCandidates.isNotEmpty() &&
-            amrWbCandidates.none {
-                !it.fmtp.contains("octet-align=1", ignoreCase = true)
-            }
+        val hasBandwidthEfficientAmrWb = amrWbCandidates.any { !SipAmrFmtp.octetAligned(it.fmtp) }
+        val amrWbOctetAlignOnly = amrWbCandidates.isNotEmpty() && !hasBandwidthEfficientAmrWb
 
         return "amrWbPayloads=${amrWbCandidates.map { it.payload }} " +
             "amrWbBandwidthEfficient=$hasBandwidthEfficientAmrWb " +
