@@ -2900,8 +2900,10 @@ get_prop_batt_status(struct qpnp_chg_chip *chip)
 			return POWER_SUPPLY_STATUS_CHARGING;
 		else if(chip->not_chg == CHG_BATT_STPCHG_STATE)
 			return POWER_SUPPLY_STATUS_NOT_CHARGING;
+#ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
 		if (qpnp_chg_charging_held(chip))
 			return POWER_SUPPLY_STATUS_NOT_CHARGING;
+#endif
 
 		if(capacity >= 100 && batt_present)
 			return POWER_SUPPLY_STATUS_FULL;
@@ -5119,6 +5121,7 @@ static ssize_t at_chg_status_store(struct device *dev,
 		return -EINVAL;
 	}
 
+#ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
 	if (strncmp(buf, "0", 1) == 0) {
 		/* stop charging */
 		pr_info("[Diag] stop charging start\n");
@@ -5129,6 +5132,9 @@ static ssize_t at_chg_status_store(struct device *dev,
 		pr_info("[Diag] start charging start\n");
 		ret = qpnp_chg_charge_pause(qpnp_chg, false);
 	}
+#else
+	return -ENODEV;
+#endif
 
 	if (ret)
 		return -EINVAL;
@@ -6288,11 +6294,13 @@ qpnp_charger_probe(struct spmi_device *spmi)
 
 	qpnp_chg_charge_en(chip, !chip->charging_disabled);
 	qpnp_chg_force_run_on_batt(chip, chip->charging_disabled);
+#ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
 	/*
 	 * The charge-pause bit (at_charge) can survive a reboot; clear it so a
 	 * pause from before the reboot cannot leave this boot unable to charge.
 	 */
 	qpnp_chg_charge_pause(chip, false);
+#endif
 	qpnp_chg_set_appropriate_vddmax(chip);
 
 	rc = qpnp_chg_request_irqs(chip);
