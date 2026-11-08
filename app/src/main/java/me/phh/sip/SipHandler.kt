@@ -42,6 +42,8 @@ class SipHandler(
         private const val REGISTER_REPLY_TIMEOUT_MS = 20_000L
         // Lets the de-REGISTER datagram or TCP segment leave before the sockets close.
         private const val DEREGISTER_SEND_GRACE_MS = 300L
+        // A reconnect reason, recognised by its text once it has gone through the reconnect queue.
+        private const val PERIODIC_IPSEC_REREGISTRATION = "periodic re-registration on new IPsec SAs"
     }
 
     val myHandler = Handler(HandlerThread("PhhMmTelFeature").apply { start() }.looper)
@@ -1415,8 +1417,6 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         closeSipTransports(reason)
         closeIpsecResources(reason)
     }
-
-    private val PERIODIC_IPSEC_REREGISTRATION = "periodic re-registration on new IPsec SAs"
 
     fun shutdown(reason: String, notifyFramework: Boolean = true, deregister: Boolean = false) {
         shutDown = true
