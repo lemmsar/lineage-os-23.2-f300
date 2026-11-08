@@ -55,16 +55,21 @@ struct LocEngRequestXtraServer : public LocMsg {
     }
 };
 
-static void loc_eng_xtra_keep_data(loc_eng_xtra_data_s_type* xtra, const char* data, int len)
+void loc_eng_xtra_drop_kept_data(loc_eng_data_s_type &loc_eng_data)
 {
+    loc_eng_xtra_data_s_type* xtra = &loc_eng_data.xtra_module_data;
     delete[] xtra->xtra_data_for_injection;
     xtra->xtra_data_for_injection = NULL;
     xtra->xtra_data_len = 0;
-    if (data != NULL) {
-        xtra->xtra_data_for_injection = new char[len];
-        memcpy(xtra->xtra_data_for_injection, data, len);
-        xtra->xtra_data_len = len;
-    }
+}
+
+static void loc_eng_xtra_keep_data(loc_eng_data_s_type &loc_eng_data, const char* data, int len)
+{
+    loc_eng_xtra_drop_kept_data(loc_eng_data);
+    loc_eng_xtra_data_s_type* xtra = &loc_eng_data.xtra_module_data;
+    xtra->xtra_data_for_injection = new char[len];
+    memcpy(xtra->xtra_data_for_injection, data, len);
+    xtra->xtra_data_len = len;
 }
 
 struct LocEngInjectXtraData : public LocMsg {
@@ -89,10 +94,10 @@ struct LocEngInjectXtraData : public LocMsg {
         mAdapter->setXtraData(mData, mLen);
         loc_eng_xtra_data_s_type* xtra = &mLocEng->xtra_module_data;
         if (xtra->gps_time_known && !mAdapter->isInSession()) {
-            loc_eng_xtra_keep_data(xtra, NULL, 0);
+            loc_eng_xtra_drop_kept_data(*mLocEng);
         } else {
             LOC_LOGD("XTRA data kept until the session stops");
-            loc_eng_xtra_keep_data(xtra, mData, mLen);
+            loc_eng_xtra_keep_data(*mLocEng, mData, mLen);
         }
     }
     inline  void locallog() const {
@@ -191,7 +196,7 @@ void loc_eng_xtra_inject_kept_data(loc_eng_data_s_type &loc_eng_data)
     if (xtra->xtra_data_for_injection != NULL && xtra->gps_time_known) {
         LOC_LOGD("injecting kept XTRA data");
         loc_eng_data.adapter->setXtraData(xtra->xtra_data_for_injection, xtra->xtra_data_len);
-        loc_eng_xtra_keep_data(xtra, NULL, 0);
+        loc_eng_xtra_drop_kept_data(loc_eng_data);
     }
 }
 /*===========================================================================

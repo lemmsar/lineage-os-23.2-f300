@@ -42,6 +42,14 @@ TEST(GpsWeekRolloverTest, KeepsCurrentTimes)
     EXPECT_EQ(kNow + 3600000, correctGpsWeekRollover(kNow + 3600000, kNow));
 }
 
+TEST(GpsWeekRolloverTest, MovesOnlyTimesMoreThanHalfARolloverBehind)
+{
+    const int64_t halfRollover = kWeeks1024 / 2;
+    EXPECT_EQ(kNow - halfRollover, correctGpsWeekRollover(kNow - halfRollover, kNow));
+    EXPECT_EQ(kNow + halfRollover - 1, correctGpsWeekRollover(kNow - halfRollover - 1, kNow));
+    EXPECT_EQ(kNow + halfRollover + 1, correctGpsWeekRollover(kNow + halfRollover + 1, kNow));
+}
+
 TEST(GpsWeekRolloverTest, KeepsUnsetTimes)
 {
     EXPECT_EQ(0, correctGpsWeekRollover(0, kNow));
@@ -64,6 +72,12 @@ TEST(GpsWeekRolloverTest, CorrectsZdaDateAndChecksum)
               corrected("$GPZDA,044436.00,22,03,2007,00,00*61"));
 }
 
+TEST(GpsWeekRolloverTest, CorrectsRmcYearsFrom80As19xx)
+{
+    EXPECT_EQ("$GPRMC,044436.0,A,3729.523,N,12701.932,E,0.0,,051126,,,A*46",
+              corrected("$GPRMC,044436.0,A,3729.523,N,12701.932,E,0.0,,060887,,,A*46"));
+}
+
 TEST(GpsWeekRolloverTest, KeepsCorrectDates)
 {
     const char* rmc = "$GPRMC,044436.0,A,3729.523,N,12701.932,E,0.0,,051126,,,A*46";
@@ -74,6 +88,12 @@ TEST(GpsWeekRolloverTest, KeepsSentencesWithABadChecksum)
 {
     const char* corrupt = "$GPRMC,044436.0,A,3729.523,N,12701.932,E,0.0,,220307,,,A*44";
     EXPECT_EQ(corrupt, corrected(corrupt));
+}
+
+TEST(GpsWeekRolloverTest, KeepsMalformedZda)
+{
+    const char* twoDigitYear = "$GPZDA,044436.00,22,03,07,00,00*63";
+    EXPECT_EQ(twoDigitYear, corrected(twoDigitYear));
 }
 
 TEST(GpsWeekRolloverTest, CorrectsDatesAfter2038)

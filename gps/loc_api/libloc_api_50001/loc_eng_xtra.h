@@ -39,7 +39,7 @@ typedef struct
    gps_xtra_download_request      download_request_cb;
    report_xtra_server             report_xtra_server_cb;
 
-   char                          *xtra_data_for_injection;
+   char                          *xtra_data_for_injection;  // NULL if no pending data
    int                            xtra_data_len;
    // A satellite fix since the modem started, so it knows GPS time
    bool                           gps_time_known;

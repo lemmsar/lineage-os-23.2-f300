@@ -1744,7 +1744,7 @@ int loc_eng_init(loc_eng_data_s_type &loc_eng_data, LocCallbacks* callbacks,
     STATE_CHECK((NULL == loc_eng_data.adapter),
                 "instance already initialized", return 0);
 
-    delete[] loc_eng_data.xtra_module_data.xtra_data_for_injection;
+    loc_eng_xtra_drop_kept_data(loc_eng_data);
     memset(&loc_eng_data, 0, sizeof (loc_eng_data));
 
     // Save callbacks
@@ -1862,7 +1862,7 @@ void loc_eng_cleanup(loc_eng_data_s_type &loc_eng_data)
     ENTRY_LOG_CALLFLOW();
     INIT_CHECK(loc_eng_data.adapter, return);
 
-    // XTRA has no state, so we are fine with it.
+    // Kept XTRA data stays for the next session stop: the adapter outlives cleanup.
 
     // we need to check and clear NI
 #if 0

@@ -290,10 +290,12 @@ void LocApiBase::reportStatus(GpsStatusValue status)
     TO_ALL_LOCADAPTERS(mLocAdapters[i]->reportStatus(status));
 }
 
+static const int kNmeaSentenceBufferSize = 256;
+
 void LocApiBase::reportNmea(const char* nmea, int length)
 {
-    char sentence[256];
-    if (nmea != NULL && length > 0 && length < (int)sizeof(sentence)) {
+    char sentence[kNmeaSentenceBufferSize];
+    if (nmea != NULL && length > 0 && length < kNmeaSentenceBufferSize) {
         memcpy(sentence, nmea, length);
         sentence[length] = '\0';
         if (correctNmeaDate(sentence))
