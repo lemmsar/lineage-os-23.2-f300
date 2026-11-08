@@ -12,16 +12,14 @@ object SipUserAgent {
 
     private val TOKEN = Regex("#([A-Z]+)#")
 
-    @Volatile
-    var current: String = FALLBACK
-        private set
-
-    fun refresh(
+    // previous: the value this subscription used so far, to log only changes.
+    fun resolve(
         tag: String,
         context: Context,
         subId: Int,
         telephonyManager: TelephonyManager,
-    ) {
+        previous: String,
+    ): String {
         val key = CarrierConfigManager.Ims.KEY_IMS_USER_AGENT_STRING
         val template = try {
             context.getSystemService(CarrierConfigManager::class.java)
@@ -42,10 +40,10 @@ object SipUserAgent {
         } else {
             expand(template, tokenValues(telephonyManager)).trim().ifEmpty { FALLBACK }
         }
-        if (resolved != current) {
+        if (resolved != previous) {
             Rlog.i(tag, "SIP User-Agent for subId=$subId: \"$resolved\" (carrier template=\"$template\")")
         }
-        current = resolved
+        return resolved
     }
 
     internal fun expand(template: String, values: Map<String, String>): String =

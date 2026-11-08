@@ -94,6 +94,8 @@ open class SipCommonMessage(
     // See RFC5621 section 3
     override val body: ByteArray = ByteArray(0),
     private val autofill: Boolean = true,
+    // The User-Agent that autofill adds; null leaves the header out.
+    private val userAgent: String? = null,
 ) : SipMessage() {
     override val headers: SipHeadersMap = if (autofill) completeHeaders() else headersParam
 
@@ -120,8 +122,8 @@ open class SipCommonMessage(
         if (headersParam["max-forwards"] == null) {
             newHeaders["max-forwards"] = listOf("70")
         }
-        if (headersParam["user-agent"] == null) {
-            newHeaders["user-agent"] = listOf(SipUserAgent.current)
+        if (userAgent != null && headersParam["user-agent"] == null) {
+            newHeaders["user-agent"] = listOf(userAgent)
         }
         val via = headersParam["via"]
         if (via != null) {
@@ -145,6 +147,7 @@ data class SipRequest(
     private val headersParam: SipHeadersMap,
     override val body: ByteArray = ByteArray(0),
     private val autofill: Boolean = true,
+    private val userAgent: String? = null,
 ) : SipMessage() {
     private val message: SipCommonMessage
     init {
@@ -156,6 +159,7 @@ data class SipRequest(
                 headersParam = headers,
                 body = body,
                 autofill = autofill,
+                userAgent = userAgent,
             )
     }
 
@@ -193,6 +197,7 @@ data class SipResponse(
     private val headersParam: SipHeadersMap,
     override val body: ByteArray = ByteArray(0),
     private val autofill: Boolean = true,
+    private val userAgent: String? = null,
 ) : SipMessage() {
     private val message: SipCommonMessage
     init {
@@ -204,6 +209,7 @@ data class SipResponse(
                 headersParam = headers,
                 body = body,
                 autofill = autofill,
+                userAgent = userAgent,
             )
     }
     override val firstLine = message.firstLine

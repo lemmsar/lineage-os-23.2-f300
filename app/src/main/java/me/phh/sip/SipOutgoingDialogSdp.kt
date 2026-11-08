@@ -148,12 +148,14 @@ internal object SipOutgoingDialogSdp {
         fallbackTarget: String,
         updateHeaders: Map<String, List<String>>,
         newSdp: ByteArray,
+        userAgent: String,
     ): SipRequest =
         SipRequest(
             SipMethod.UPDATE,
             remoteContact ?: fallbackTarget,
             updateHeaders,
             newSdp,
+            userAgent = userAgent,
         )
 
     fun precondition183State(

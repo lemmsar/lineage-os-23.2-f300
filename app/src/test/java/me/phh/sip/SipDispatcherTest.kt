@@ -18,7 +18,7 @@ class SipDispatcherTest {
 
     @Test
     fun `completed callback does not remove replacement`() {
-        val dispatcher = SipDispatcher("test")
+        val dispatcher = SipDispatcher("test", userAgent = { "test UA" })
         var replacementCalled = false
         dispatcher.setResponseCallback("dialog") {
             dispatcher.setResponseCallback("dialog") {
@@ -36,7 +36,7 @@ class SipDispatcherTest {
 
     @Test
     fun `transaction callback requires exact cseq and method`() {
-        val dispatcher = SipDispatcher("test")
+        val dispatcher = SipDispatcher("test", userAgent = { "test UA" })
         var fallbackCalls = 0
         var transactionCalls = 0
         dispatcher.setResponseCallback("dialog") {
@@ -59,7 +59,7 @@ class SipDispatcherTest {
     @Test
     fun `response hook sees responses without a callback`() {
         val seen = mutableListOf<Int>()
-        val dispatcher = SipDispatcher("test", onResponse = { seen += it.statusCode })
+        val dispatcher = SipDispatcher("test", userAgent = { "test UA" }, onResponse = { seen += it.statusCode })
 
         require(dispatcher.handleResponse(response("gone", "2 INVITE")))
         require(seen == listOf(200))
@@ -67,7 +67,7 @@ class SipDispatcherTest {
 
     @Test
     fun `closed transport drops only its request writers`() {
-        val dispatcher = SipDispatcher("test")
+        val dispatcher = SipDispatcher("test", userAgent = { "test UA" })
         val firstWriter = ByteArrayOutputStream()
         val secondWriter = ByteArrayOutputStream()
         val firstRequest = "OPTIONS sip:test@example.test SIP/2.0\r\n" +
@@ -87,5 +87,23 @@ class SipDispatcherTest {
 
         require(!dispatcher.hasWriterForCallId("first"))
         require(dispatcher.hasWriterForCallId("second"))
+    }
+
+    @Test
+    fun `automatic replies carry the User-Agent of their dispatcher`() {
+        val request = "OPTIONS sip:test@example.test SIP/2.0\r\n" +
+            "Call-ID: ua\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n"
+        val replies = listOf("UA one", "UA two").map { userAgent ->
+            ByteArrayOutputStream().also { writer ->
+                SipDispatcher("test", userAgent = { userAgent }).parseMessage(
+                    ByteArrayInputStream(request.toByteArray()).sipReader(),
+                    writer,
+                )
+            }.toString(Charsets.US_ASCII.name())
+        }
+
+        require(replies[0].startsWith("SIP/2.0 200 OK\r\n"))
+        require(replies[0].contains("\r\nUser-Agent: UA one\r\n"))
+        require(replies[1].contains("\r\nUser-Agent: UA two\r\n"))
     }
 }

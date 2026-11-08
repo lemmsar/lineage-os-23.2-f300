@@ -25,12 +25,14 @@ internal object SipOutgoingInviteRetryPolicy {
         destination: String,
         retryHeaders: SipHeadersMap,
         body: ByteArray,
+        userAgent: String,
     ): SipRequest =
         SipRequest(
             SipMethod.INVITE,
             destination,
             retryHeaders,
             body,
+            userAgent = userAgent,
         )
 
     fun desiredNextCseqAfter422Retry(retryCseqNumber: Int): Int =
@@ -67,12 +69,14 @@ internal object SipOutgoingInviteRetryPolicy {
         destination: String,
         retryHeaders: SipHeadersMap,
         retryBody: ByteArray,
+        userAgent: String,
     ): SipRequest =
         SipRequest(
             SipMethod.INVITE,
             destination,
             retryHeaders,
             retryBody,
+            userAgent = userAgent,
         )
 
     fun illegalSdpRetryLog(

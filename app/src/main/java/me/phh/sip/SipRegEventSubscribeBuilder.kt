@@ -9,6 +9,7 @@ object SipRegEventSubscribeBuilder {
         socket: SipConnection,
         serverPort: Int,
         imei: String,
+        userAgent: String,
         supportSecurityAgreement: Boolean = true,
     ): SipRequest {
         val contactTel = SipContactHeaders.mmtelContact(
@@ -42,6 +43,7 @@ object SipRegEventSubscribeBuilder {
                 Accept: application/reginfo+xml
                 P-Access-Network-Info: 3GPP-E-UTRAN-FDD;utran-cell-id-3gpp=20810b8c49752501
                 """.toSipHeadersMap(),
+            userAgent = userAgent,
         )
     }
 }

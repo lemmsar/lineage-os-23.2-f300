@@ -378,6 +378,7 @@ internal object SipInDialogInvite {
         contact: String,
         answerSdp: ByteArray,
         inDialogSessionTimerHeaders: Map<String, List<String>>,
+        userAgent: String,
         logTag: String,
     ): SipResponse {
         val responseHeaders = SipDialogHeaderBuilder.responseHeadersFromRequest(
@@ -393,6 +394,7 @@ internal object SipInDialogInvite {
             statusString = "OK",
             headersParam = responseHeaders,
             body = answerSdp,
+            userAgent = userAgent,
         )
         Rlog.d(
             logTag,

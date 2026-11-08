@@ -29,6 +29,7 @@ internal class SipSessionRefresher(
     private val responseCallbackRemover: (String, Int, SipMethod) -> Unit,
     private val terminateDialog: (String, String) -> Unit,
     private val reconnectIms: (String) -> Unit,
+    private val userAgent: () -> String,
 ) {
     companion object {
         private const val MIN_INTERVAL_SECONDS = 90
@@ -319,6 +320,7 @@ internal class SipSessionRefresher(
             method = SipMethod.UPDATE,
             destination = dialog.destination,
             headersParam = headers,
+            userAgent = userAgent(),
         )
     }
 

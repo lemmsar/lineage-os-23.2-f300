@@ -54,6 +54,7 @@ internal object SipUpdateResponseBuilder {
         request: SipRequest,
         callId: String,
         answerSdp: ByteArray,
+        userAgent: String,
     ): SipResponse {
         val sessionTimerHeaders =
             SipSessionTimerNegotiation.responseHeadersForIncomingRequest(
@@ -80,6 +81,7 @@ internal object SipUpdateResponseBuilder {
                 sessionTimerHeaders +
                 mapOf("require" to requiredExtensions),
             body = answerSdp,
+            userAgent = userAgent,
         )
     }
 }
@@ -123,12 +125,14 @@ internal object SipUpdateResponseWriter {
         updateResponseWriter: OutputStream,
         updatedCallId: String,
         answerSdp: ByteArray,
+        userAgent: String,
         logTag: String,
     ): Boolean {
         val reply = SipUpdateResponseBuilder.okWithSdp(
             request = request,
             callId = updatedCallId,
             answerSdp = answerSdp,
+            userAgent = userAgent,
         )
         if (!writeReply(
                 updateResponseWriter = updateResponseWriter,
@@ -142,6 +146,7 @@ internal object SipUpdateResponseWriter {
         sendIncomingRingingIfNeeded(
             call = call,
             updateResponseWriter = updateResponseWriter,
+            userAgent = userAgent,
             logTag = logTag,
         )
         return true
@@ -150,6 +155,7 @@ internal object SipUpdateResponseWriter {
     fun sendIncomingRingingIfNeeded(
         call: SipHandler.Call,
         updateResponseWriter: OutputStream,
+        userAgent: String,
         logTag: String,
     ) {
         if (call.outgoing) {
@@ -161,6 +167,7 @@ internal object SipUpdateResponseWriter {
             statusCode = 180,
             statusString = "Ringing",
             headersParam = myHeaders2,
+            userAgent = userAgent,
         )
         Rlog.d(logTag, "Sending ${msg2.safeLogSummary()}")
         SipMessageWriter.write(

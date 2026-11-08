@@ -47,7 +47,7 @@ class SipOutgoingInviteNonSuccessAcksTest {
         val acks = SipOutgoingInviteNonSuccessAcks()
         acks.remember(invite)
 
-        val ack = acks.ackFor(response(487))
+        val ack = acks.ackFor(response(487), "test UA")
 
         assertNotNull(ack)
         ack!!
@@ -62,6 +62,7 @@ class SipOutgoingInviteNonSuccessAcksTest {
         assertNull(ack.headers["content-type"])
         assertNull(ack.headers["contact"])
         assertEquals(0, ack.body.size)
+        assertEquals(listOf("test UA"), ack.headers["user-agent"])
     }
 
     @Test
@@ -69,8 +70,8 @@ class SipOutgoingInviteNonSuccessAcksTest {
         val acks = SipOutgoingInviteNonSuccessAcks()
         acks.remember(invite)
 
-        assertNotNull(acks.ackFor(response(487)))
-        assertNotNull(acks.ackFor(response(487)))
+        assertNotNull(acks.ackFor(response(487), "test UA"))
+        assertNotNull(acks.ackFor(response(487), "test UA"))
     }
 
     @Test
@@ -78,11 +79,11 @@ class SipOutgoingInviteNonSuccessAcksTest {
         val acks = SipOutgoingInviteNonSuccessAcks()
         acks.remember(invite)
 
-        assertNull(acks.ackFor(response(183)))
-        assertNull(acks.ackFor(response(200)))
-        assertNull(acks.ackFor(response(481, cseq = "2 CANCEL")))
-        assertNull(acks.ackFor(response(487, cseq = "3 INVITE")))
-        assertNull(acks.ackFor(response(487, branch = "z9hG4bKother")))
-        assertNull(SipOutgoingInviteNonSuccessAcks().ackFor(response(487)))
+        assertNull(acks.ackFor(response(183), "test UA"))
+        assertNull(acks.ackFor(response(200), "test UA"))
+        assertNull(acks.ackFor(response(481, cseq = "2 CANCEL"), "test UA"))
+        assertNull(acks.ackFor(response(487, cseq = "3 INVITE"), "test UA"))
+        assertNull(acks.ackFor(response(487, branch = "z9hG4bKother"), "test UA"))
+        assertNull(SipOutgoingInviteNonSuccessAcks().ackFor(response(487), "test UA"))
     }
 }

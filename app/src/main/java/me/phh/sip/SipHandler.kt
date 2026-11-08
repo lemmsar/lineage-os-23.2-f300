@@ -314,7 +314,13 @@ class SipHandler(
         return terminatedIncomingCallIds.contains(callId)
     }
 
-    private val dispatcher = SipDispatcher(TAG, onResponse = ::ackInviteNonSuccessResponse)
+    // Resolved from CarrierConfig for this subscription on every connect.
+    @Volatile private var userAgent = SipUserAgent.FALLBACK
+    private val dispatcher = SipDispatcher(
+        TAG,
+        userAgent = { userAgent },
+        onResponse = ::ackInviteNonSuccessResponse,
+    )
     private val inviteNonSuccessAcks = SipOutgoingInviteNonSuccessAcks()
     private val callSignalingKeepAlive = SipCallSignalingKeepAlive(
         tag = TAG,
@@ -599,6 +605,7 @@ private val smsHandler = SipSmsHandler(
         sipWriteFailureListener = { reason -> reconnectIms(reason) },
         timeoutScheduler = { delayMs, action -> myHandler.postDelayed({ action() }, delayMs) },
         registrationTechProvider = { imsRegistrationTech },
+        userAgentProvider = { userAgent },
     )
 
     private val sessionRefresher = SipSessionRefresher(
@@ -626,6 +633,7 @@ private val smsHandler = SipSmsHandler(
             }
         },
         reconnectIms = { reason -> reconnectIms(reason) },
+        userAgent = { userAgent },
     )
 
     var onSmsReceived: ((Int, String, ByteArray) -> Unit)?
@@ -2230,7 +2238,7 @@ fun onWfcDisabled(reason: String) {
             return false
         }
         resetRegistrationStateForConnect()
-        SipUserAgent.refresh(TAG, ctxt, subId, subTelephonyManager)
+        userAgent = SipUserAgent.resolve(TAG, ctxt, subId, subTelephonyManager, previous = userAgent)
         Rlog.d(TAG, "Trying to connect to SIP server ${imsDualSimDebugContext()}")
         val lp = connectivityManager.getLinkProperties(network)
         Rlog.d(TAG, "Got link properties $lp")
@@ -3448,6 +3456,7 @@ fun onWfcDisabled(reason: String) {
             supportGruu = carrierSettings.registerGruuSupported,
             supportSecurityAgreement = carrierSettings.ipsecSupported,
             registrationExpiresSeconds = carrierSettings.registrationExpiresSeconds,
+            userAgent = userAgent,
         )
         val registerBytesWithNetworkHeaders = addCarrierRegisterNetworkHeaders(msg.toByteArray())
         Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
@@ -3485,6 +3494,7 @@ fun onWfcDisabled(reason: String) {
                 supportGruu = carrierSettings.registerGruuSupported,
                 supportSecurityAgreement = carrierSettings.ipsecSupported,
                 registrationExpiresSeconds = 0,
+                userAgent = userAgent,
             )
             val bytes = addCarrierRegisterNetworkHeaders(msg.toByteArray())
             Rlog.w(TAG, "Sending de-REGISTER before shutdown: $reason")
@@ -3720,6 +3730,7 @@ fun onWfcDisabled(reason: String) {
             socket = socket,
             serverPort = serverSocket.localPort,
             imei = imei,
+            userAgent = userAgent,
             supportSecurityAgreement = carrierSettings.ipsecSupported,
         )
         setResponseCallback(msg.headers["call-id"]!![0], ::subscribeCallback)
@@ -3949,6 +3960,7 @@ fun onWfcDisabled(reason: String) {
         val updateResponseWriter = updateResponseWriterFor(request)
         SipSessionTimerNegotiation.rejectionResponseForIncomingRequest(
             request = request,
+            userAgent = userAgent,
             logTag = TAG,
         )?.let { response ->
             if (!writeSipBytesWithFlush(
@@ -4001,6 +4013,7 @@ fun onWfcDisabled(reason: String) {
                 updateResponseWriter = updateResponseWriter,
                 updatedCallId = updateSdpAnswerState.updatedCall.callIdOrEmpty(),
                 answerSdp = updateSdpAnswerState.answerSdp,
+                userAgent = userAgent,
                 logTag = TAG,
             )
         ) {
@@ -4390,6 +4403,7 @@ fun onWfcDisabled(reason: String) {
             destination = pending.destination,
             retryHeaders = retryHeaders,
             retryBody = retryBody,
+            userAgent = userAgent,
         )
 
         pendingOutgoingInvite = pending.copy(
@@ -4458,6 +4472,7 @@ fun onWfcDisabled(reason: String) {
             destination = pending.destination,
             retryHeaders = retry.headers,
             body = pending.body,
+            userAgent = userAgent,
         )
 
         pendingOutgoingInvite = pending.copy(headers = retryInvite.headers)
@@ -5177,7 +5192,7 @@ fun onWfcDisabled(reason: String) {
     }
 
     private fun ackInviteNonSuccessResponse(response: SipResponse) {
-        val ack = inviteNonSuccessAcks.ackFor(response) ?: return
+        val ack = inviteNonSuccessAcks.ackFor(response, userAgent) ?: return
         Rlog.d(TAG, "Sending ${ack.safeLogSummary()} for INVITE final response ${response.statusCode}")
         try {
             writeSipBytesWithFlush(
@@ -5220,7 +5235,8 @@ fun onWfcDisabled(reason: String) {
                     To: ${resp.headers["to"]!![0]}
                     From: ${resp.headers["from"]!![0]}
                     Call-Id: $callId
-                    """.toSipHeadersMap()
+                    """.toSipHeadersMap(),
+                userAgent = userAgent,
             )
         Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
         if (!writeSipBytesWithFlush(
@@ -5336,6 +5352,7 @@ fun onWfcDisabled(reason: String) {
         val cancel = SipRemoteDialogTermination.cancelRequest(
             destination = pending.destination,
             cancelHeaders = cancelHeaders,
+            userAgent = userAgent,
         )
         Rlog.d(TAG, SipRemoteDialogTermination.pendingCancelSendLog(pending.callId, reason, cancel))
         if (!writeSipBytesWithFlush(
@@ -5374,6 +5391,7 @@ fun onWfcDisabled(reason: String) {
         val bye = SipRemoteDialogTermination.byeRequest(
             remoteContact = call.remoteContact,
             byeHeaders = byeHeaders,
+            userAgent = userAgent,
         )
         Rlog.d(TAG, SipRemoteDialogTermination.byeLog(bye))
         val registeredDialogWriter =
@@ -5824,6 +5842,7 @@ fun onWfcDisabled(reason: String) {
             ),
             singtelStockOutgoingCarrier = useSingTelStockOutgoingPolicy(),
             singtelPublicSipUri = { number -> carrierSettings.singtelPublicSipUri(number) },
+            userAgent = userAgent,
             preconditionEnabled = carrierSettings.preconditionEnabled(
                 imsRegistrationTech,
             ),
@@ -5902,6 +5921,7 @@ fun onWfcDisabled(reason: String) {
             myHeaders = myHeaders,
             fallbackTarget = to,
             extractDestinationFromContact = { contact -> extractDestinationFromContact(contact) },
+            userAgent = userAgent,
         )
     }
 
@@ -6593,6 +6613,7 @@ fun onWfcDisabled(reason: String) {
                 fallbackTarget = fallbackTarget,
                 updateHeaders = updateHeaders,
                 newSdp = newSdp,
+                userAgent = userAgent,
             )
             Rlog.d(TAG, SipOutgoingDialogSdp.sendingPreconditionUpdateLog(msg2))
             if (!writeSipBytesWithFlush(
@@ -7455,6 +7476,7 @@ fun onWfcDisabled(reason: String) {
             contact = call.callHeaders["contact"]!!.first(),
             answerSdp = answerSdp,
             inDialogSessionTimerHeaders = inDialogSessionTimerHeaders,
+            userAgent = userAgent,
             logTag = TAG,
         )
 
@@ -7994,6 +8016,7 @@ fun onWfcDisabled(reason: String) {
             SipMethod.ACK,
             ackDestination,
             ackHeaders,
+            userAgent = userAgent,
         )
         Rlog.d(TAG, "Sending ACK for $label: ${ack.safeLogSummary()}")
         return writeSipBytesWithFlush(socket.gWriter(), "$label ACK", ack.toByteArray())
@@ -8018,6 +8041,7 @@ fun onWfcDisabled(reason: String) {
             call.remoteContact,
             headers,
             holdSdp,
+            userAgent = userAgent,
         )
 
         setResponseCallback(callId, inviteCseq, SipMethod.INVITE) { response ->
@@ -8242,6 +8266,7 @@ fun onWfcDisabled(reason: String) {
             call.remoteContact,
             headers,
             resumeSdp,
+            userAgent = userAgent,
         )
 
         setResponseCallback(callId, inviteCseq, SipMethod.INVITE) { response ->
@@ -8342,6 +8367,7 @@ fun onWfcDisabled(reason: String) {
             call.remoteContact,
             headers,
             resumeSdp,
+            userAgent = userAgent,
         )
 
         setResponseCallback(callId, inviteCseq, SipMethod.INVITE) { response ->
@@ -8912,6 +8938,7 @@ fun onWfcDisabled(reason: String) {
             val msg = SipIncomingInviteDialogSetup.reliableProvisionalResponse(
                 headers = headers,
                 sdp = sdp,
+                userAgent = userAgent,
             )
             Rlog.d(TAG, SipIncomingInviteRequestFlowLogs.reliableIncoming183Log(msg))
             if (!writeSipBytesWithFlush(
@@ -9149,6 +9176,7 @@ fun onWfcDisabled(reason: String) {
         val incomingResponseWriter = dispatcher.writerForCallId(incomingCallId) ?: socket.gWriter()
         SipSessionTimerNegotiation.rejectionResponseForIncomingRequest(
             request = request,
+            userAgent = userAgent,
             logTag = TAG,
         )?.let { response ->
             if (!writeSipBytesWithFlush(

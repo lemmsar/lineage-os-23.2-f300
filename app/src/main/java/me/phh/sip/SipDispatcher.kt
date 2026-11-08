@@ -18,6 +18,7 @@ import kotlin.concurrent.withLock
  */
 internal class SipDispatcher(
     private val tag: String,
+    private val userAgent: () -> String,
     private val onResponse: (SipResponse) -> Unit = {},
 ) {
     private val lock = ReentrantLock()
@@ -173,6 +174,7 @@ internal class SipDispatcher(
                 else -> "ERROR"
             },
             headersParam = responseHeaders,
+            userAgent = userAgent(),
         )
 
         Rlog.d(tag, "Replying with ${reply.safeLogSummary()}")

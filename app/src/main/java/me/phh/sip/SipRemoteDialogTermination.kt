@@ -68,11 +68,13 @@ internal object SipRemoteDialogTermination {
     fun cancelRequest(
         destination: String,
         cancelHeaders: SipHeadersMap,
+        userAgent: String,
     ): SipRequest =
         SipRequest(
             SipMethod.CANCEL,
             destination,
             headersParam = cancelHeaders,
+            userAgent = userAgent,
         )
 
     fun pendingCancelSendLog(
@@ -135,11 +137,13 @@ internal object SipRemoteDialogTermination {
     fun byeRequest(
         remoteContact: String,
         byeHeaders: SipHeadersMap,
+        userAgent: String,
     ): SipRequest =
         SipRequest(
             SipMethod.BYE,
             remoteContact,
             headersParam = byeHeaders,
+            userAgent = userAgent,
         )
 
     fun byeLog(request: SipRequest): String =

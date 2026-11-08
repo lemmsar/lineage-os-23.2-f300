@@ -77,6 +77,7 @@ internal object SipOutgoingInviteRequestBuilder {
         accessNetworkHeaders: SipHeadersMap = emptyMap(),
         singtelStockOutgoingCarrier: Boolean,
         singtelPublicSipUri: (String) -> String,
+        userAgent: String,
         preconditionEnabled: Boolean = true,
         supportSecurityAgreement: Boolean = true,
     ): OutgoingInviteRequestContext {
@@ -121,6 +122,7 @@ internal object SipOutgoingInviteRequestBuilder {
             outgoingInviteBody = outgoingInviteBody,
             baseRequestContext = baseRequestContext,
             carrierRequestShape = carrierRequestShape,
+            userAgent = userAgent,
         )
     }
 
@@ -328,13 +330,15 @@ internal object SipOutgoingInviteRequestBuilder {
         outgoingInviteBody: ByteArray,
         baseRequestContext: OutgoingInviteBaseRequestContext,
         carrierRequestShape: OutgoingInviteCarrierRequestShape,
+        userAgent: String,
     ): OutgoingInviteRequestContext {
         val request =
             SipRequest(
                 SipMethod.INVITE,
                 carrierRequestShape.targetUri,
                 carrierRequestShape.headers,
-                outgoingInviteBody
+                outgoingInviteBody,
+                userAgent = userAgent,
             )
 
         return OutgoingInviteRequestContext(

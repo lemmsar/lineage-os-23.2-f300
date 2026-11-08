@@ -125,6 +125,7 @@ object SipRegisterRequestBuilder {
         supportGruu: Boolean = true,
         supportSecurityAgreement: Boolean = true,
         registrationExpiresSeconds: Int = 7200,
+        userAgent: String,
     ): SipRequest {
         val defaultSecClientLine = if (
             supportSecurityAgreement &&
@@ -179,6 +180,7 @@ object SipRegisterRequestBuilder {
                 $authLine
                 $securityAgreementHeaders
                 """.toSipHeadersMap(),
+            userAgent = userAgent,
         ) // route present on all calls except this
     }
 }

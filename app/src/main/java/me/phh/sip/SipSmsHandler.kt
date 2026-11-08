@@ -24,6 +24,7 @@ internal class SipSmsHandler(
     private val sipWriteFailureListener: (String) -> Unit,
     private val timeoutScheduler: (Long, () -> Unit) -> Unit,
     private val registrationTechProvider: () -> Int,
+    private val userAgentProvider: () -> String,
 ) {
     var onSmsReceived: ((Int, String, ByteArray) -> Unit)? = null
     var onSmsStatusReportReceived: ((Int, String, ByteArray) -> Unit)? = null
@@ -443,6 +444,7 @@ internal class SipSmsHandler(
                 Request-Disposition: no-fork
             """.toSipHeadersMap(),
             data,
+            userAgent = userAgentProvider(),
         )
 
         val callId = msg.headers["call-id"]!![0]
@@ -510,6 +512,7 @@ internal class SipSmsHandler(
                 Accept-Contact: *;+g.3gpp.smsip
             """.toSipHeadersMap(),
             body,
+            userAgent = userAgentProvider(),
         )
 
         // Ignore response.

@@ -57,6 +57,7 @@ internal object SipSessionTimerNegotiation {
 
     fun rejectionResponseForIncomingRequest(
         request: SipRequest,
+        userAgent: String,
         logTag: String,
     ): SipResponse? {
         val rawSessionExpires = sessionExpiresHeader(request.headers) ?: return null
@@ -90,6 +91,7 @@ internal object SipSessionTimerNegotiation {
             statusCode = 422,
             statusString = "Session Interval Too Small",
             headersParam = responseHeaders,
+            userAgent = userAgent,
         )
     }
 

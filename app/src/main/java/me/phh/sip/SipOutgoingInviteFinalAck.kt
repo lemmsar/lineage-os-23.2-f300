@@ -13,6 +13,7 @@ internal object SipOutgoingInviteFinalAck {
         myHeaders: Map<String, List<String>>,
         fallbackTarget: String,
         extractDestinationFromContact: (String) -> String,
+        userAgent: String,
     ): OutgoingFinalInviteAckRequest {
         // ACK C-Seq must be the same as INVITE C-Seq.
         val cseqLine = response.headers["cseq"]!![0]
@@ -39,7 +40,8 @@ internal object SipOutgoingInviteFinalAck {
                     CSeq: $cseq ACK
                     To: $newTo
                     From: $newFrom
-                    """.toSipHeadersMap()
+                    """.toSipHeadersMap(),
+                userAgent = userAgent,
             )
 
         return OutgoingFinalInviteAckRequest(
@@ -64,7 +66,7 @@ internal class SipOutgoingInviteNonSuccessAcks(private val capacity: Int = 8) {
     }
 
     @Synchronized
-    fun ackFor(response: SipResponse): SipRequest? {
+    fun ackFor(response: SipResponse, userAgent: String): SipRequest? {
         if (response.statusCode !in 300..699) return null
         val cseq = response.headers["cseq"]?.firstOrNull()?.trim()?.split(Regex("\\s+")) ?: return null
         if (!cseq.getOrNull(1).equals("INVITE", ignoreCase = true)) return null
@@ -80,7 +82,7 @@ internal class SipOutgoingInviteNonSuccessAcks(private val capacity: Int = 8) {
             "call-id" to invite.headers["call-id"].orEmpty(),
             "cseq" to listOf("${cseq[0]} ACK"),
         ) + (invite.headers["route"]?.let { mapOf("route" to it) } ?: emptyMap())
-        return SipRequest(SipMethod.ACK, invite.requestUri, headers)
+        return SipRequest(SipMethod.ACK, invite.requestUri, headers, userAgent = userAgent)
     }
 
     private fun transactionKey(headers: SipHeadersMap): String? {

@@ -246,12 +246,14 @@ internal object SipIncomingInviteDialogSetup {
     fun reliableProvisionalResponse(
         headers: Map<String, List<String>>,
         sdp: ByteArray,
+        userAgent: String,
     ): SipResponse =
         SipResponse(
             statusCode = 183,
             statusString = "Session Progress",
             headersParam = headers,
-            body = sdp
+            body = sdp,
+            userAgent = userAgent,
         )
 
     fun plainRingingResponse(
