@@ -533,8 +533,7 @@ data class SipCarrierSettings(
     val isControlSocketUdp: Boolean get() = policy.isControlSocketUdp
     val transportPolicy: SipTransportPolicy get() = policy.transportPolicy
     val ipVersionPolicy: SipIpVersionPolicy get() = policy.ipVersionPolicy
-    val ipsecSupported: Boolean
-        get() = SipRegisterSwitches.ipsecOverride() ?: policy.ipsecSupported
+    val ipsecSupported: Boolean get() = policy.ipsecSupported
     val registrationExpiresSeconds: Int get() = policy.registrationExpiresSeconds
     val mssSize: Int get() = policy.mssSize
     val requireNonsessAka: Boolean get() = policy.requireNonsessAka
@@ -758,12 +757,15 @@ data class SipCarrierSettings(
                     },
                 ),
             )
-            val policy = SipCarrierPolicyXml.apply(
+            val carrierPolicy = SipCarrierPolicyXml.apply(
                 context = context,
                 base = databaseRecord?.applyTo(SipCarrierPolicy.defaultFor(mcc, mnc))
                     ?: SipCarrierPolicy.defaultFor(mcc, mnc),
                 carrierId = carrierId,
             )
+            val policy = SipRegisterSwitches.ipsecOverride()
+                ?.let { carrierPolicy.copy(ipsecSupported = it) }
+                ?: carrierPolicy
             return SipCarrierSettings(
                 mcc = mcc,
                 mnc = mnc,
