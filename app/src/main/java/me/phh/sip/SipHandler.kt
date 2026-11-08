@@ -40,6 +40,8 @@ class SipHandler(
         private const val REGISTER_REFRESH_RETRY_RESPONSE_TIMEOUT_MS = 15_000L
         private const val REGISTER_REFRESH_RETRY_WAKE_LOCK_GRACE_MS = 1_000L
         private const val REGISTER_REPLY_TIMEOUT_MS = 20_000L
+        // Lets the de-REGISTER datagram or TCP segment leave before the sockets close.
+        private const val DEREGISTER_SEND_GRACE_MS = 300L
     }
 
     val myHandler = Handler(HandlerThread("PhhMmTelFeature").apply { start() }.looper)
@@ -1415,32 +1417,36 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
                     "$reason notifyFramework=$notifyFramework deregister=$deregister"
             )
 
-            if (deregister) {
-                sendDeregister(reason)
+            if (deregister && sendDeregister(reason)) {
+                myHandler.postDelayed({ finishShutdown(reason, notifyFramework) }, DEREGISTER_SEND_GRACE_MS)
+            } else {
+                finishShutdown(reason, notifyFramework)
             }
-
-            if (!notifyFramework) {
-                imsFailureCallback = null
-            }
-
-            reconnectController.shutdown("SipHandler shutdown: $reason")
-            pendingImsReconnectAfterActiveCallReason = null
-            dropImsConnection("SipHandler shutdown: $reason")
-            unregisterImsNetworkCallback("SipHandler shutdown: $reason")
-            wfcSubscriptionSettingMonitor.stop()
-
-            imsReadyCallback = null
-            imsFailureCallback = null
-            imsRegisteringCallback = null
-            onSmsReceived = null
-            onSmsStatusReportReceived = null
-            onIncomingCall = null
-            onOutgoingCallConnected = null
-            onIncomingCallConnected = null
-            onCancelledCall = null
-
-            myHandler.looper.quitSafely()
         }
+    }
+
+    private fun finishShutdown(reason: String, notifyFramework: Boolean) {
+        if (!notifyFramework) {
+            imsFailureCallback = null
+        }
+
+        reconnectController.shutdown("SipHandler shutdown: $reason")
+        pendingImsReconnectAfterActiveCallReason = null
+        dropImsConnection("SipHandler shutdown: $reason")
+        unregisterImsNetworkCallback("SipHandler shutdown: $reason")
+        wfcSubscriptionSettingMonitor.stop()
+
+        imsReadyCallback = null
+        imsFailureCallback = null
+        imsRegisteringCallback = null
+        onSmsReceived = null
+        onSmsStatusReportReceived = null
+        onIncomingCall = null
+        onOutgoingCallConnected = null
+        onIncomingCallConnected = null
+        onCancelledCall = null
+
+        myHandler.looper.quitSafely()
     }
 
     private fun onAirplaneModeDisabled(reason: String) {
@@ -3493,9 +3499,10 @@ fun onWfcDisabled(reason: String) {
     }
 
     // Without it the registrar routes incoming calls to this binding instead of CS until it expires.
-    private fun sendDeregister(reason: String) {
-        if (!imsReady || !this::socket.isInitialized || contact.isEmpty()) return
-        try {
+    // True once the de-REGISTER is written.
+    private fun sendDeregister(reason: String): Boolean {
+        if (!imsReady || !this::socket.isInitialized || contact.isEmpty()) return false
+        return try {
             val writer = mainSipWriterForOutbound("de-REGISTER")
             val msg = SipRegisterRequestBuilder.build(
                 realm = registerTargetRealm,
@@ -3519,13 +3526,12 @@ fun onWfcDisabled(reason: String) {
             )
             val bytes = addCarrierRegisterNetworkHeaders(msg.toByteArray())
             Rlog.w(TAG, "Sending de-REGISTER before shutdown: $reason")
-            if (writeSipBytesWithFlush(writer, "de-REGISTER", bytes)) {
-                registerCounter += 1
-                // Let the datagram or the TCP segment leave before the sockets close.
-                Thread.sleep(300)
+            writeSipBytesWithFlush(writer, "de-REGISTER", bytes).also { written ->
+                if (written) registerCounter += 1
             }
         } catch (t: Throwable) {
             Rlog.w(TAG, "de-REGISTER failed: $reason", t)
+            false
         }
     }
 
@@ -3674,7 +3680,8 @@ fun onWfcDisabled(reason: String) {
             {
                 if (
                     retryGeneration != registerRefreshRetryGeneration.get() ||
-                    !imsReady
+                    !imsReady ||
+                    shutDown
                 ) {
                     Rlog.d(
                         TAG,
