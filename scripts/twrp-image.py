@@ -10,22 +10,31 @@ output keeps TWRP's ramdisk and command line and takes the kernel, the QCDT devi
 load addresses of the boot.img. It ends with the bump magic the LG bootloader accepts and is padded
 with zeros to the 16 MiB recovery partition, so its sha256 can be compared with the partition.
 """
-import gzip, hashlib, os, struct, sys
+import gzip, hashlib, os, struct, sys, zlib
 
 PARTITION = 16 * 1024 * 1024
 BUMP_MAGIC = bytes.fromhex("41a9e467744d1d1ba429f2ecea655279")
+HEADER = "<8s10I16s512s32s1024s"
+GZIP_ERRORS = (OSError, EOFError, zlib.error)
 
 
 def read(path):
     with open(path, "rb") as f:
         data = f.read()
-    return gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+    if data[:2] != b"\x1f\x8b":
+        return data
+    try:
+        return gzip.decompress(data)
+    except GZIP_ERRORS as e:
+        sys.exit(f"{path}: broken gzip file ({e})")
 
 
 def unpack(data, path):
     """Header fields and sections of a v0 boot image with a QCDT device tree."""
     if data[:8] != b"ANDROID!":
         sys.exit(f"{path}: not an Android boot image")
+    if len(data) < struct.calcsize(HEADER):
+        sys.exit(f"{path}: truncated (shorter than a boot image header)")
     ks, ka, rs, ra, ss, sa, ta, ps, dts = struct.unpack("<9I", data[8:44])
     if ps not in (2048, 4096):
         sys.exit(f"{path}: unexpected page size {ps}")
@@ -47,7 +56,7 @@ def unpack(data, path):
 def is_twrp(ramdisk):
     try:
         return b"twres/" in gzip.decompress(ramdisk)
-    except OSError:
+    except GZIP_ERRORS:
         return False
 
 
@@ -67,7 +76,7 @@ def main(boot_path, twrp_path, out_path):
     for part in (kernel, ramdisk, b"", dt):
         sha.update(part)
         sha.update(struct.pack("<I", len(part)))
-    header = struct.pack("<8s10I16s512s32s1024s", b"ANDROID!",
+    header = struct.pack(HEADER, b"ANDROID!",
                          len(kernel), boot["kernel_addr"], len(ramdisk), boot["ramdisk_addr"],
                          0, 0, boot["tags_addr"], ps, len(dt), 0,
                          b"", twrp["cmdline"], sha.digest(), b"")

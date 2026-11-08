@@ -66,7 +66,12 @@ class Unpack(unittest.TestCase):
         self.assertRejected(boot(page_size=1024), "unexpected page size 1024")
 
     def test_truncated(self):
-        self.assertRejected(boot()[:-1], "truncated")
+        self.assertRejected(boot()[:-1], "truncated (its sections end past the file)")
+
+    def test_shorter_than_header(self):
+        for size in (8, 43, 44, 1631):
+            with self.subTest(size=size):
+                self.assertRejected(boot()[:size], "truncated (shorter than a boot image header)")
 
     def test_no_qcdt(self):
         self.assertRejected(boot(dt=b"DTBH" + bytes(100)), "no QCDT device tree")
@@ -113,6 +118,16 @@ class Build(unittest.TestCase):
     def test_twrp_ramdisk_not_gzip(self):
         lz4 = self.write("lz4.img", twrp(ramdisk=b"\x02\x21\x4c\x18" + bytes(100)))
         self.assertRejected(self.boot, lz4, "no TWRP ramdisk")
+        cut = self.write("cut-ramdisk.img", twrp(ramdisk=TWRP_RAMDISK[:-10]))
+        self.assertRejected(self.boot, cut, "no TWRP ramdisk")
+
+    def test_broken_gzip(self):
+        gz = gzip.compress(twrp())
+        for name, data in (("magic.img.gz", gz[:2]), ("cut.img.gz", gz[:len(gz) // 2]),
+                           ("garbage.img.gz", gz[:10] + b"\xff" * 100)):
+            with self.subTest(name=name):
+                self.assertRejected(self.boot, self.write(name, data),
+                                    f"{name}: broken gzip file")
 
     def test_bad_inputs(self):
         self.assertRejected(self.write("bad.img", boot(magic=b"BOOTIMG!")), self.twrp,
