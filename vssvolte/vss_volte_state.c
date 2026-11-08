@@ -25,6 +25,19 @@
 #define QMI_IDL_REQUEST 0
 #define QMI_IDL_RESPONSE 1
 
+/* 500 on the F300S modem, 700 in libvss_common_idl.so */
+static const uint32_t kVssServiceIds[] = {500, 700};
+
+enum exit_code {
+    EXIT_OK = 0,
+    EXIT_USAGE = 1,
+    EXIT_LOAD_FAILED = 2,
+    EXIT_NO_SERVICE = 3,
+    EXIT_CLIENT_INIT_FAILED = 4,
+    EXIT_SEND_FAILED = 5,
+    EXIT_MODEM_ERROR = 6,
+};
+
 struct qmi_idl_service_object {
     uint32_t library_version;
     uint32_t idl_version;
@@ -60,9 +73,6 @@ typedef int (*client_init_fn)(void *info, const void *svc, qmi_ind_cb ind_cb, vo
                               void *os_params, qmi_client_type *handle);
 typedef int (*send_msg_sync_fn)(qmi_client_type, unsigned int msg_id, void *req, unsigned int req_len,
                                 void *resp, unsigned int resp_len, unsigned int timeout_ms);
-typedef int (*send_raw_msg_sync_fn)(qmi_client_type, unsigned int msg_id, void *req,
-                                    unsigned int req_len, void *resp, unsigned int resp_len,
-                                    unsigned int *resp_recv_len, unsigned int timeout_ms);
 typedef int (*client_release_fn)(qmi_client_type);
 typedef int32_t (*c_struct_len_fn)(const void *svc, int msg_type, uint16_t msg_id, uint32_t *len);
 
@@ -70,7 +80,6 @@ static struct {
     get_service_list_fn get_service_list;
     client_init_fn client_init;
     send_msg_sync_fn send_msg_sync;
-    send_raw_msg_sync_fn send_raw_msg_sync;
     client_release_fn client_release;
     c_struct_len_fn c_struct_len;
 } qcci;
@@ -146,10 +155,9 @@ static int load_qcci(void) {
     qcci.get_service_list = (get_service_list_fn)dlsym(cci, "qmi_client_get_service_list");
     qcci.client_init = (client_init_fn)dlsym(cci, "qmi_client_init");
     qcci.send_msg_sync = (send_msg_sync_fn)dlsym(cci, "qmi_client_send_msg_sync");
-    qcci.send_raw_msg_sync = (send_raw_msg_sync_fn)dlsym(cci, "qmi_client_send_raw_msg_sync");
     qcci.client_release = (client_release_fn)dlsym(cci, "qmi_client_release");
     if (!qcci.get_service_list || !qcci.client_init || !qcci.send_msg_sync ||
-        !qcci.send_raw_msg_sync || !qcci.client_release) {
+        !qcci.client_release) {
         msg(ANDROID_LOG_ERROR, "libqmi_cci.so lacks a QCCI symbol: %s", dlerror());
         return -1;
     }
@@ -190,9 +198,10 @@ static int load_idl(const char *idl_lib) {
 
 static unsigned int lookup(uint32_t svc_id, int *rc_out) {
     unsigned int num_entries = 1, num_services = 0;
-    svc_obj.service_id = svc_id;
+    struct qmi_idl_service_object svc = svc_obj;
+    svc.service_id = svc_id;
     memset(svc_info, 0, sizeof(svc_info));
-    int rc = qcci.get_service_list(&svc_obj, svc_info, &num_entries, &num_services);
+    int rc = qcci.get_service_list(&svc, svc_info, &num_entries, &num_services);
     if (rc_out) *rc_out = rc;
     if (rc != QMI_NO_ERR || num_entries < 1) return 0;
     return num_services;
@@ -202,18 +211,6 @@ static long now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
-}
-
-static void put_le(uint8_t *p, uint32_t v, int n) {
-    for (int i = 0; i < n; i++) p[i] = (uint8_t)(v >> (8 * i));
-}
-
-static void hex(const char *what, const uint8_t *p, unsigned int n) {
-    char buf[3 * 64 + 1];
-    unsigned int i, o = 0;
-    for (i = 0; i < n && i < 64; i++) o += snprintf(buf + o, sizeof(buf) - o, "%02x ", p[i]);
-    if (o) buf[o - 1] = 0; else buf[0] = 0;
-    msg(ANDROID_LOG_DEBUG, "%s (%u bytes): %s", what, n, buf);
 }
 
 static int send_idl(qmi_client_type clnt, const char *value, unsigned int timeout_ms,
@@ -228,143 +225,110 @@ static int send_idl(qmi_client_type clnt, const char *value, unsigned int timeou
                               timeout_ms);
 }
 
-static int send_raw(qmi_client_type clnt, const char *value, unsigned int timeout_ms,
-                    struct qmi_response *resp) {
-    uint8_t req[32], rbuf[256];
-    unsigned int n = 0, len = (unsigned int)strlen(value), rlen = 0;
-    req[n++] = 0x01; put_le(req + n, 4, 2); n += 2;
-    put_le(req + n, LGE_MODEM_INFO_SKT_VTCALL_STATE, 4); n += 4;
-    req[n++] = 0x10; put_le(req + n, 2 + len, 2); n += 2;
-    put_le(req + n, len, 2); n += 2;
-    memcpy(req + n, value, len); n += len;
-    hex("raw request", req, n);
-    int rc = qcci.send_raw_msg_sync(clnt, VSS_SET_MODEM_INFO_MSG_ID, req, n, rbuf, sizeof(rbuf), &rlen,
-                                    timeout_ms);
-    if (rc != QMI_NO_ERR) return rc;
-    hex("raw response", rbuf, rlen);
-    resp->result = resp->error = -1;
-    for (unsigned int o = 0; o + 3 <= rlen;) {
-        unsigned int t = rbuf[o], l = rbuf[o + 1] | (rbuf[o + 2] << 8);
-        if (o + 3 + l > rlen) break;
-        if (t == 0x02 && l >= 4) {
-            resp->result = rbuf[o + 3] | (rbuf[o + 4] << 8);
-            resp->error = rbuf[o + 5] | (rbuf[o + 6] << 8);
-        }
-        o += 3 + l;
-    }
-    if (resp->result < 0) {
-        msg(ANDROID_LOG_ERROR, "no result TLV in the response");
-        return -1;
-    }
-    return QMI_NO_ERR;
-}
-
 static void usage(void) {
     fprintf(stderr,
-            "usage: %s [-s service_id] [-t timeout_ms] [-w wait_ms] [-r] [-L idl_lib] 1|0\n"
-            "       %s -p    list the LG VSS QMI services (500-511, 700-711)\n"
+            "usage: %s [-s service_id] [-t timeout_ms] [-w wait_ms] [-L idl_lib] 1|0\n"
             "  -s  VSS service id (default: first found of 500, 700)\n"
             "  -t  response timeout, ms (default 5000)\n"
             "  -w  how long to wait for the service to appear, ms (default 3000)\n"
-            "  -r  send hand-built TLVs (qmi_client_send_raw_msg_sync) instead of IDL encoding\n"
             "  -L  IDL library with vss_qmi_idl_service_object_v02 (default libvss_common_idl.so)\n",
-            TAG, TAG);
+            TAG);
 }
 
-int main(int argc, char **argv) {
-    const char *idl_lib = "libvss_common_idl.so";
-    long want_svc = -1;
-    unsigned int timeout_ms = 5000, wait_ms = 3000;
-    int raw = 0, probe = 0, opt;
+struct options {
+    const char *idl_lib;
+    long service_id; /* < 0: the first of kVssServiceIds found */
+    unsigned int timeout_ms;
+    unsigned int wait_ms;
+    const char *value;
+};
 
-    while ((opt = getopt(argc, argv, "s:t:w:rL:ph")) != -1) {
+static int parse_args(int argc, char **argv, struct options *opts) {
+    int opt;
+    opts->idl_lib = "libvss_common_idl.so";
+    opts->service_id = -1;
+    opts->timeout_ms = 5000;
+    opts->wait_ms = 3000;
+    while ((opt = getopt(argc, argv, "s:t:w:L:h")) != -1) {
         switch (opt) {
-            case 's': want_svc = strtol(optarg, NULL, 0); break;
-            case 't': timeout_ms = (unsigned int)strtoul(optarg, NULL, 0); break;
-            case 'w': wait_ms = (unsigned int)strtoul(optarg, NULL, 0); break;
-            case 'r': raw = 1; break;
-            case 'L': idl_lib = optarg; break;
-            case 'p': probe = 1; break;
-            default: usage(); return 1;
+            case 's': opts->service_id = strtol(optarg, NULL, 0); break;
+            case 't': opts->timeout_ms = (unsigned int)strtoul(optarg, NULL, 0); break;
+            case 'w': opts->wait_ms = (unsigned int)strtoul(optarg, NULL, 0); break;
+            case 'L': opts->idl_lib = optarg; break;
+            default: return -1;
         }
     }
-    const char *value = NULL;
-    if (!probe) {
-        if (optind != argc - 1 || (strcmp(argv[optind], "1") && strcmp(argv[optind], "0"))) {
-            usage();
-            return 1;
-        }
-        value = argv[optind];
-    }
+    if (optind != argc - 1 || (strcmp(argv[optind], "1") && strcmp(argv[optind], "0"))) return -1;
+    opts->value = argv[optind];
+    return 0;
+}
 
-    if (load_qcci() || load_idl(idl_lib)) return 2;
-
-    if (probe) {
-        static const uint32_t bases[] = {500, 700};
-        unsigned int found = 0;
-        for (unsigned int b = 0; b < 2; b++)
-            for (uint32_t s = bases[b]; s < bases[b] + 12; s++) {
-                int rc;
-                unsigned int n = lookup(s, &rc);
-                if (n) {
-                    msg(ANDROID_LOG_INFO, "service %u (0x%x): %u instance(s)", s, s, n);
-                    found++;
-                } else if (rc != QMI_NO_ERR && rc != QMI_SERVICE_ERR) {
-                    msg(ANDROID_LOG_WARN, "service %u: lookup error %d %s", s, rc, qcci_err_name(rc));
-                }
-            }
-        if (!found) msg(ANDROID_LOG_WARN, "no VSS service found (root or net_raw needed)");
-        return found ? 0 : 3;
-    }
-
-    /* VSS service id: 500 on the F300S modem, 700 in libvss_common_idl.so */
-    uint32_t cands[2] = {500, 700};
-    unsigned int ncands = 2;
-    if (want_svc >= 0) {
-        cands[0] = (uint32_t)want_svc;
-        ncands = 1;
-    }
-    uint32_t svc = 0;
-    unsigned int ninst = 0;
+/* On success svc_info describes the service found, for qmi_client_init(). */
+static int find_service(const uint32_t *ids, unsigned int n_ids, unsigned int wait_ms,
+                        uint32_t *service_id) {
     int rc = QMI_SERVICE_ERR;
     long deadline = now_ms() + wait_ms;
     for (;;) {
-        for (unsigned int i = 0; i < ncands && !ninst; i++) {
-            ninst = lookup(cands[i], &rc);
-            if (ninst) svc = cands[i];
+        for (unsigned int i = 0; i < n_ids; i++) {
+            if (lookup(ids[i], &rc)) {
+                *service_id = ids[i];
+                return 0;
+            }
         }
-        if (ninst || now_ms() >= deadline) break;
+        if (now_ms() >= deadline) break;
         usleep(200 * 1000);
     }
-    if (!ninst) {
-        msg(ANDROID_LOG_ERROR, "VSS service not found (last lookup rc %d %s)", rc, qcci_err_name(rc));
-        return 3;
-    }
-    svc_obj.service_id = svc;
+    msg(ANDROID_LOG_ERROR, "VSS service not found (last lookup rc %d %s)", rc, qcci_err_name(rc));
+    return -1;
+}
 
+static enum exit_code send_volte_state(uint32_t service_id, const char *value,
+                                       unsigned int timeout_ms) {
+    svc_obj.service_id = service_id;
     qmi_client_type clnt = NULL;
-    rc = qcci.client_init(svc_info, &svc_obj, NULL, NULL, os_params, &clnt);
+    int rc = qcci.client_init(svc_info, &svc_obj, NULL, NULL, os_params, &clnt);
     if (rc != QMI_NO_ERR || !clnt) {
-        msg(ANDROID_LOG_ERROR, "qmi_client_init(service %u) failed: %d %s", svc, rc, qcci_err_name(rc));
-        return 4;
+        msg(ANDROID_LOG_ERROR, "qmi_client_init(service %u) failed: %d %s", service_id, rc,
+            qcci_err_name(rc));
+        return EXIT_CLIENT_INIT_FAILED;
     }
 
     struct qmi_response resp = {-1, -1};
     long t0 = now_ms();
-    rc = raw ? send_raw(clnt, value, timeout_ms, &resp) : send_idl(clnt, value, timeout_ms, &resp);
+    rc = send_idl(clnt, value, timeout_ms, &resp);
     long dt = now_ms() - t0;
     qcci.client_release(clnt);
 
     if (rc != QMI_NO_ERR) {
         msg(ANDROID_LOG_ERROR, "service %u msg 0x%04x item 0x%08x value \"%s\": send failed %d %s (%ld ms)",
-            svc, VSS_SET_MODEM_INFO_MSG_ID, LGE_MODEM_INFO_SKT_VTCALL_STATE, value, rc,
+            service_id, VSS_SET_MODEM_INFO_MSG_ID, LGE_MODEM_INFO_SKT_VTCALL_STATE, value, rc,
             qcci_err_name(rc), dt);
-        return 5;
+        return EXIT_SEND_FAILED;
     }
     int ok = resp.result == 0;
     msg(ok ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
-        "service %u msg 0x%04x item 0x%08x value \"%s\" (%s): result %d error %d %s (%ld ms)", svc,
-        VSS_SET_MODEM_INFO_MSG_ID, LGE_MODEM_INFO_SKT_VTCALL_STATE, value, raw ? "raw" : "idl",
-        resp.result, resp.error, qmi_err_name(resp.error), dt);
-    return ok ? 0 : 6;
+        "service %u msg 0x%04x item 0x%08x value \"%s\": result %d error %d %s (%ld ms)", service_id,
+        VSS_SET_MODEM_INFO_MSG_ID, LGE_MODEM_INFO_SKT_VTCALL_STATE, value, resp.result, resp.error,
+        qmi_err_name(resp.error), dt);
+    return ok ? EXIT_OK : EXIT_MODEM_ERROR;
+}
+
+int main(int argc, char **argv) {
+    struct options opts;
+    if (parse_args(argc, argv, &opts)) {
+        usage();
+        return EXIT_USAGE;
+    }
+    if (load_qcci() || load_idl(opts.idl_lib)) return EXIT_LOAD_FAILED;
+
+    const uint32_t *ids = kVssServiceIds;
+    unsigned int n_ids = sizeof(kVssServiceIds) / sizeof(kVssServiceIds[0]);
+    uint32_t wanted = (uint32_t)opts.service_id;
+    if (opts.service_id >= 0) {
+        ids = &wanted;
+        n_ids = 1;
+    }
+    uint32_t service_id;
+    if (find_service(ids, n_ids, opts.wait_ms, &service_id)) return EXIT_NO_SERVICE;
+    return send_volte_state(service_id, opts.value, opts.timeout_ms);
 }
