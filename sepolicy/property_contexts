@@ -6,5 +6,9 @@ persist.data.front.minfps   u:object_r:camera_prop:s0
 init.svc.conn_init          u:object_r:init_service_status_prop:s0
 init.svc.recovery           u:object_r:init_service_status_prop:s0
 
+# Sensors HAL (sensors.msm8974.so)
+ro.qti.sensors.             u:object_r:vendor_sensors_prop:s0
+ro.qti.sdk.sensors.         u:object_r:vendor_sensors_prop:s0
+
 # Timekeep
 persist.vendor.timeadjust   u:object_r:vendor_timekeep_prop:s0

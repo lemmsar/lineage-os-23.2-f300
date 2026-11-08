@@ -1,5 +1,7 @@
 get_prop(vendor_init, apexd_prop)
 set_prop(vendor_init, default_prop)
+# init loads /vendor/build.prop with the permissions of vendor_init.
+set_prop(vendor_init, vendor_sensors_prop)
 get_prop(vendor_init, system_prop)
 set_prop(vendor_init, system_prop)
 get_prop(vendor_init, init_service_status_prop)
