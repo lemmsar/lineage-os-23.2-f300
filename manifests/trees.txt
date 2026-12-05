@@ -27,3 +27,4 @@ system/memory/lmkd d34859e42190ef7e57199fdb5d139c0bb76eeba2
 system/sepolicy 31ac2fe6199e360039a7a1eb306ed82a3e012c47
 system/tools/mkbootimg 606e0473d137415a5a990a2f6e7fbda6ebc3b9bd
 vendor/lineage 81b2097a8d628f8666818dea742acba3505ea1d7
+vendor/qcom/opensource/power 2fc40a2daf31cbcfb54c0decb84cb51ab768b6fc

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Power HAL: touch, scroll and app launch boosts work. On msm8974 the vendor perf client (the mpctl
+  socket of mpdecision) has no `perf_hint()`, so every boost failed; they are now `perf_lock_acq()`
+  resource lists: two cores at 1.1 GHz or more while interacting, four cores at the top frequency
+  during a launch. Settings scrolling went from about 7% to 2% janky frames and Naver Map starts in
+  about 1.4 s instead of 2.2 s.
+
 ## 23.2-20261205 (security patch 2026-11-01)
 
 First release of LineageOS 23.2 (Android 16): LineageOS 23.2 with the November 2026 Android security

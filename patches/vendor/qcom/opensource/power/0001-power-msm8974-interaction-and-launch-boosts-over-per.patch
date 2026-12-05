@@ -1,0 +1,137 @@
+From b209245323a5a31219e63673b43be9343787ed39 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 22:43:41 +0900
+Subject: [PATCH] power: msm8974: interaction and launch boosts over
+ perf_lock_acq
+
+msm8974 takes perf locks from mpdecision over its mpctl socket, and its
+libqti-perfd-client.so exports perf_lock_acq() and perf_lock_rel() but
+not perf_hint(). The common interaction and launch boosts call
+perf_hint(), so every boost failed ("Failed process_boost for
+boost_handle"): touches, scrolls and app launches started at the idle
+clock with two cores offline until the governor and mpdecision caught up.
+
+Boost with resource lists on msm8974: an interaction keeps two cores
+online at 1.1 GHz or more for the hinted time (500 ms by default), a
+launch keeps four cores at the top frequency until it finishes (at most
+5 s).
+
+Change-Id: I460c7b854af30db57ca62de75c446fdf2c0cbdc1
+---
+ Android.bp   |  1 +
+ power-8974.c | 94 ++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 95 insertions(+)
+ create mode 100644 power-8974.c
+
+diff --git a/Android.bp b/Android.bp
+index 60c2908..5a8cf09 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -45,6 +45,7 @@ cc_binary {
+         "main.cpp",
+         "PowerHintSession.cpp",
+     ] + select(soong_config_variable("ANDROID", "target_board_platform"), {
++        "msm8974": ["power-8974.c"],
+         "msm8996": ["power-8996.c"],
+         "msm8937": ["power-8937.c"],
+         "msm8953": ["power-8953.c"],
+diff --git a/power-8974.c b/power-8974.c
+new file mode 100644
+index 0000000..06157e4
+--- /dev/null
++++ b/power-8974.c
+@@ -0,0 +1,94 @@
++/*
++ * Copyright (C) 2026 The LineageOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++/*
++ * msm8974 takes perf locks from mpdecision over its mpctl socket. Its
++ * libqti-perfd-client.so has perf_lock_acq() but no perf_hint(), which the
++ * common interaction and launch boosts use, so they fail; boost here with
++ * resource lists instead.
++ */
++
++#define LOG_TAG "QTI PowerHAL"
++
++#include <hardware/power.h>
++#include <pthread.h>
++#include <time.h>
++
++#include "performance.h"
++#include "power-common.h"
++#include "utils.h"
++
++/* The value byte is in 100 MHz; the next available frequency is used. */
++#define CPU0_MIN_FREQ_1_1_GHZ 0x20B
++#define CPU1_MIN_FREQ_1_1_GHZ 0x30B
++
++static const int kDefaultInteractionMs = 500;
++static const int kMaxInteractionMs = 5000;
++static const int kLaunchMs = 5000;
++static const long long kMinBoostIntervalUs = 250000;
++
++static int interaction_resources[] = {
++        CPUS_ONLINE_MIN_2,
++        CPU0_MIN_FREQ_1_1_GHZ,
++        CPU1_MIN_FREQ_1_1_GHZ,
++};
++
++static int launch_resources[] = {
++        CPUS_ONLINE_MIN_4,       CPU0_MIN_FREQ_TURBO_MAX, CPU1_MIN_FREQ_TURBO_MAX,
++        CPU2_MIN_FREQ_TURBO_MAX, CPU3_MIN_FREQ_TURBO_MAX,
++};
++
++static pthread_mutex_t boost_lock = PTHREAD_MUTEX_INITIALIZER;
++
++static void interaction_boost(void* data) {
++    static struct timespec previous;
++    static int previous_ms;
++    struct timespec now;
++    int duration = kDefaultInteractionMs;
++
++    if (data && *(int*)data > 0) {
++        duration = *(int*)data < kMaxInteractionMs ? *(int*)data : kMaxInteractionMs;
++    }
++
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    pthread_mutex_lock(&boost_lock);
++    /* Touch events come in bursts: renew the lock at most every 250 ms unless longer. */
++    if (calc_timespan_us(previous, now) < kMinBoostIntervalUs && duration <= previous_ms) {
++        pthread_mutex_unlock(&boost_lock);
++        return;
++    }
++    previous = now;
++    previous_ms = duration;
++    interaction(duration, ARRAY_SIZE(interaction_resources), interaction_resources);
++    pthread_mutex_unlock(&boost_lock);
++}
++
++static void launch_boost(void* data) {
++    static int handle = 0;
++
++    pthread_mutex_lock(&boost_lock);
++    if (data) {
++        handle = interaction_with_handle(handle, kLaunchMs, ARRAY_SIZE(launch_resources),
++                                         launch_resources);
++        if (handle < 0) handle = 0;
++    } else if (handle > 0) {
++        release_request(handle);
++        handle = 0;
++    }
++    pthread_mutex_unlock(&boost_lock);
++}
++
++int power_hint_override(power_hint_t hint, void* data) {
++    switch (hint) {
++        case POWER_HINT_INTERACTION:
++            interaction_boost(data);
++            return HINT_HANDLED;
++        case POWER_HINT_LAUNCH:
++            launch_boost(data);
++            return HINT_HANDLED;
++        default:
++            return HINT_NONE;
++    }
++}
