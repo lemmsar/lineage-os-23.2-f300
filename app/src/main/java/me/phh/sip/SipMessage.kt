@@ -376,7 +376,7 @@ fun SipReader.parseMessage(): SipMessage? {
     if (contentLengths.distinct().size > 1) {
         throw SipParseException("Conflicting Content-Length headers: $contentLengths")
     }
-    val body = if (contentLengths.isEmpty() && this.datagram) {
+    val body = if (contentLengths.isEmpty() && this.isDatagram) {
         this.readRemaining()
     } else {
         this.readNBytes2(contentLengths.firstOrNull() ?: 0)

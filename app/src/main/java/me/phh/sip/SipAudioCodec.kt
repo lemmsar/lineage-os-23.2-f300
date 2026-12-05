@@ -50,7 +50,7 @@ internal object SipAudioCodecs {
 internal object SipAmrFmtp {
     private val octetAlignOn = Regex("(^|[\\s;])octet-align\\s*=\\s*1\\s*(;|$)", RegexOption.IGNORE_CASE)
 
-    fun octetAligned(fmtp: String?): Boolean =
+    fun isOctetAligned(fmtp: String?): Boolean =
         fmtp != null && octetAlignOn.containsMatchIn(fmtp)
 }
 
@@ -124,7 +124,7 @@ internal object SipAudioCodecSdpLogger {
 
     fun remoteAudioCodecCandidateRank(candidate: RemoteAudioCodecCandidate): Int {
         val fmtp = candidate.fmtp
-        val octetAligned = SipAmrFmtp.octetAligned(fmtp)
+        val octetAligned = SipAmrFmtp.isOctetAligned(fmtp)
         return when {
             candidate.codec == "EVS" -> 600 + ((candidate.rate ?: 0) / 1000)
             candidate.isCodec(SipAudioCodecs.AMR_WB) && octetAligned -> 520
@@ -140,7 +140,7 @@ internal object SipAudioCodecSdpLogger {
 
     fun describeRemoteAudioCodecCandidate(candidate: RemoteAudioCodecCandidate): String {
         val flags = mutableListOf<String>()
-        if (SipAmrFmtp.octetAligned(candidate.fmtp)) {
+        if (SipAmrFmtp.isOctetAligned(candidate.fmtp)) {
             flags += "octet-align"
         }
         if (candidate.isImplementedNow()) {
@@ -181,7 +181,7 @@ internal object SipAudioCodecSdpLogger {
         parseRemoteAudioCodecCandidates(sdp)
             .filter { it.isCodec(SipAudioCodecs.AMR_NB) }
             .minWithOrNull(
-                compareBy<RemoteAudioCodecCandidate> { SipAmrFmtp.octetAligned(it.fmtp) }
+                compareBy<RemoteAudioCodecCandidate> { SipAmrFmtp.isOctetAligned(it.fmtp) }
                     .thenBy { it.offeredOrder },
             )
 
@@ -198,7 +198,7 @@ internal object SipAudioCodecSdpLogger {
                 it.rate == SipAudioCodecs.AMR_NB.rtpClockRate
         }.map { it.payload }
 
-        val hasBandwidthEfficientAmrWb = amrWbCandidates.any { !SipAmrFmtp.octetAligned(it.fmtp) }
+        val hasBandwidthEfficientAmrWb = amrWbCandidates.any { !SipAmrFmtp.isOctetAligned(it.fmtp) }
         val amrWbOctetAlignOnly = amrWbCandidates.isNotEmpty() && !hasBandwidthEfficientAmrWb
 
         return "amrWbPayloads=${amrWbCandidates.map { it.payload }} " +

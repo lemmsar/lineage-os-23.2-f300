@@ -418,7 +418,7 @@ internal object SipOutgoingDialogSdp {
         val (dialogDtmfTrack, dialogDtmfTrackDesc) =
             selectedDtmf?.takeIf { selectedAmr != null } ?: (dtmfNbTrack to "rtpmap:$dtmfNbTrack telephone-event/8000")
         val dialogAmrOctetAligned = selectedAmr != null && selectedDtmf != null &&
-            SipAmrFmtp.octetAligned(responseTrackRequirements(dialogAmrTrack))
+            SipAmrFmtp.isOctetAligned(responseTrackRequirements(dialogAmrTrack))
         Rlog.d(
             logTag,
             "Outgoing answer speech payload track=$dialogAmrTrack " +

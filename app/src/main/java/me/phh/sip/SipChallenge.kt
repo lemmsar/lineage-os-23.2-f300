@@ -70,7 +70,7 @@ fun sipAkaChallengeForRegistration(
         throw Exception("AKA Challenge from SIP returned empty response")
     }
 
-    if (SipIpsecDebug.enabled()) {
+    if (SipIpsecDebug.isEnabled()) {
         Rlog.i(TAG, "AKA response layout: ${akaResponseLayout(response)}")
     }
 
@@ -120,7 +120,7 @@ fun sipAkaChallengeForRegistration(
     val ik = (0 until ikLen).map { responseStream.nextByte() }.toList()
 
     Rlog.d(TAG, "USIM AKA authentication succeeded resLen=$resLen ckLen=$ckLen ikLen=$ikLen")
-    if (SipIpsecDebug.fullKeys()) {
+    if (SipIpsecDebug.logsFullKeys()) {
         Rlog.w(
             TAG,
             "AKA keys (ipsec_debug=2, development only): RES=${SipIpsecDebug.hex(res.toByteArray())} " +

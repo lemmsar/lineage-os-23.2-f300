@@ -106,7 +106,7 @@ internal object SipInDialogInvite {
             amrTrack = amrTrack,
             amrTrackDesc = amrTrackDesc,
             amrFmtpAnswer = amrFmtpAnswer,
-            amrOctetAligned = SipAmrFmtp.octetAligned(amrFmtpAnswer),
+            amrOctetAligned = SipAmrFmtp.isOctetAligned(amrFmtpAnswer),
             dtmfTrack = dtmfTrack,
             dtmfTrackDesc = dtmfTrackDesc,
         )

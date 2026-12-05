@@ -36,7 +36,7 @@ object SipIpsecTransformBuilder {
                 IpSecAlgorithm.AUTH_HMAC_MD5 to integrityKey
             }
 
-        if (SipIpsecDebug.enabled()) {
+        if (SipIpsecDebug.isEnabled()) {
             Rlog.i(
                 tag,
                 "IPsec keys: alg=${securityServerParams["alg"]} ($authenticationAlgorithm) " +

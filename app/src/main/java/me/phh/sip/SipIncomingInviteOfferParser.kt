@@ -197,7 +197,7 @@ internal object SipIncomingInviteMediaSelector {
                 "desc=$amrTrackDesc fmtp=${amrTrackRequirements.orEmpty()} callId=$incomingCallId",
         )
         val amrFmtpAnswer = amrTrackRequirements ?: SipAudioCodecNegotiator.defaultSpeechFmtpAnswer(amrTrack, selectedAudioCodec)
-        val amrOctetAligned = SipAmrFmtp.octetAligned(amrFmtpAnswer)
+        val amrOctetAligned = SipAmrFmtp.isOctetAligned(amrFmtpAnswer)
 
         val (dtmfTrack, dtmfTrackDesc) =
             lookTrackMatching(SipAudioCodecNegotiator.telephoneEventRtpmapName(selectedAudioCodec)) ?: return null

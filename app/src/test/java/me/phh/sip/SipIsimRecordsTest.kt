@@ -68,7 +68,7 @@ class SipIsimRecordsTest {
         val info = SipIsimCardReader.parseFcp(bytes(0x62, 0x0c, 0x82, 0x02, 0x41, 0x21, 0x83, 0x02, 0x6f, 0x02, 0x80, 0x02, 0x00, 0x41))!!
         assertEquals(0x41, info.size)
         assertEquals(0, info.recordLength)
-        assertEquals(0, info.records)
+        assertEquals(0, info.recordCount)
     }
 
     @Test
@@ -77,14 +77,14 @@ class SipIsimRecordsTest {
         val info = SipIsimCardReader.parseFcp(bytes(0x62, 0x0b, 0x82, 0x05, 0x42, 0x21, 0x00, 0x40, 0x03, 0x80, 0x02, 0x00, 0xc0))!!
         assertEquals(0xc0, info.size)
         assertEquals(0x40, info.recordLength)
-        assertEquals(3, info.records)
+        assertEquals(3, info.recordCount)
     }
 
     @Test
     fun `FCP parsing stops at a truncated TLV and rejects other templates`() {
         val info = SipIsimCardReader.parseFcp(bytes(0x62, 0x06, 0x80, 0x02, 0x00, 0x20, 0x82, 0x05, 0x42))!!
         assertEquals(0x20, info.size)
-        assertEquals(0, info.records)
+        assertEquals(0, info.recordCount)
         assertNull(SipIsimCardReader.parseFcp(bytes(0x6f, 0x02, 0x80, 0x00)))
         assertNull(SipIsimCardReader.parseFcp(bytes(0x62)))
     }

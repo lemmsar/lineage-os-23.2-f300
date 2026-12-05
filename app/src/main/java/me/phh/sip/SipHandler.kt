@@ -508,7 +508,7 @@ class SipHandler(
     ) 
     private var imsReady = false
 
-    @Volatile private var shutDown = false
+    @Volatile private var isShutDown = false
     @Volatile
     private var mmtelVoiceEnabled = true
     private fun carrierAllowsCurrentRoaming(): Boolean =
@@ -1419,7 +1419,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
     }
 
     fun shutdown(reason: String, notifyFramework: Boolean = true, deregister: Boolean = false) {
-        shutDown = true
+        isShutDown = true
         imsNetworkRequestRestarter.stop("SipHandler shutdown: $reason")
         clearImsReconnectSingleFlight("shutdown: $reason")
 
@@ -2258,7 +2258,7 @@ fun onWfcDisabled(reason: String) {
     private fun prepareImsEndpointForConnect(): Boolean {
         abandonnedBecauseOfNoPcscf = false
         refreshImsIdentity()
-        if (shutDown) {
+        if (isShutDown) {
             Rlog.w(TAG, "Not connecting: the SipHandler is shut down")
             return false
         }
@@ -2544,7 +2544,7 @@ fun onWfcDisabled(reason: String) {
                 serverSpiS = serverSpiS)
             ipsecResourcesClosed = false
 
-            if (SipIpsecDebug.enabled()) {
+            if (SipIpsecDebug.isEnabled()) {
                 val clientPort = socket.gLocalPort()
                 val serverPort = serverSocket.localPort
                 val local = localAddr.hostAddress
@@ -3417,7 +3417,7 @@ fun onWfcDisabled(reason: String) {
     fun getVolteNetwork() {
         // TODO add something similar for VoWifi ipsec tunnel?
         Rlog.d(TAG, "Requesting IMS network ${imsDualSimDebugContext()}")
-        if (shutDown) {
+        if (isShutDown) {
             Rlog.w(TAG, "Not requesting the IMS network: the SipHandler is shut down")
             return
         }
@@ -3486,7 +3486,7 @@ fun onWfcDisabled(reason: String) {
         val msg = buildRegisterRequest(contact, carrierSettings.registrationExpiresSeconds)
         val registerBytesWithNetworkHeaders = addCarrierRegisterNetworkHeaders(msg.toByteArray())
         Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
-        if (SipIpsecDebug.enabled()) {
+        if (SipIpsecDebug.isEnabled()) {
             logRegisterHeaders("REGISTER out cseq=$registerCounter", msg.headers)
         }
         lastRegisterBytes = registerBytesWithNetworkHeaders
@@ -3552,7 +3552,7 @@ fun onWfcDisabled(reason: String) {
     }
 
     fun registerCallback(response: SipResponse): Boolean {
-        if (SipIpsecDebug.enabled() && response.statusCode >= 300) {
+        if (SipIpsecDebug.isEnabled() && response.statusCode >= 300) {
             logRegisterHeaders("REGISTER answer ${response.statusCode}", response.headers)
         }
         when (
@@ -3684,7 +3684,7 @@ fun onWfcDisabled(reason: String) {
                 if (
                     retryGeneration != registerRefreshRetryGeneration.get() ||
                     !imsReady ||
-                    shutDown
+                    isShutDown
                 ) {
                     Rlog.d(
                         TAG,

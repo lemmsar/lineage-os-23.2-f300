@@ -53,14 +53,14 @@ class SipAmrOctetAlignSdpTest {
 
     @Test
     fun `fmtp octet-align parsing`() {
-        assertTrue(SipAmrFmtp.octetAligned("fmtp:107 octet-align=1;mode-change-capability=2;max-red=0"))
-        assertTrue(SipAmrFmtp.octetAligned("a=fmtp:96 mode-change-capability=2; octet-align=1; max-red=0"))
-        assertTrue(SipAmrFmtp.octetAligned("fmtp:99 max-red=0;OCTET-ALIGN = 1"))
-        assertFalse(SipAmrFmtp.octetAligned("fmtp:98 octet-align=0; max-red=0; mode-change-capability=2"))
-        assertFalse(SipAmrFmtp.octetAligned("fmtp:98 mode-change-capability=2;max-red=0"))
-        assertFalse(SipAmrFmtp.octetAligned("fmtp:98 octet-align=10"))
-        assertFalse(SipAmrFmtp.octetAligned(""))
-        assertFalse(SipAmrFmtp.octetAligned(null))
+        assertTrue(SipAmrFmtp.isOctetAligned("fmtp:107 octet-align=1;mode-change-capability=2;max-red=0"))
+        assertTrue(SipAmrFmtp.isOctetAligned("a=fmtp:96 mode-change-capability=2; octet-align=1; max-red=0"))
+        assertTrue(SipAmrFmtp.isOctetAligned("fmtp:99 max-red=0;OCTET-ALIGN = 1"))
+        assertFalse(SipAmrFmtp.isOctetAligned("fmtp:98 octet-align=0; max-red=0; mode-change-capability=2"))
+        assertFalse(SipAmrFmtp.isOctetAligned("fmtp:98 mode-change-capability=2;max-red=0"))
+        assertFalse(SipAmrFmtp.isOctetAligned("fmtp:98 octet-align=10"))
+        assertFalse(SipAmrFmtp.isOctetAligned(""))
+        assertFalse(SipAmrFmtp.isOctetAligned(null))
     }
 
     @Test
@@ -91,10 +91,10 @@ class SipAmrOctetAlignSdpTest {
                 rtpmaps,
             )
             fun fmtp(pt: Int): String = sdp.single { it.startsWith("a=fmtp:$pt ") }
-            assertFalse(SipAmrFmtp.octetAligned(fmtp(98)))
-            assertTrue(SipAmrFmtp.octetAligned(fmtp(99)))
-            assertFalse(SipAmrFmtp.octetAligned(fmtp(97)))
-            assertTrue(SipAmrFmtp.octetAligned(fmtp(96)))
+            assertFalse(SipAmrFmtp.isOctetAligned(fmtp(98)))
+            assertTrue(SipAmrFmtp.isOctetAligned(fmtp(99)))
+            assertFalse(SipAmrFmtp.isOctetAligned(fmtp(97)))
+            assertTrue(SipAmrFmtp.isOctetAligned(fmtp(96)))
             assertTrue(sdp.contains("b=AS:49"))
             assertTrue(sdp.contains("a=ptime:20"))
             assertTrue(sdp.contains("a=maxptime:120"))
@@ -126,8 +126,8 @@ class SipAmrOctetAlignSdpTest {
                     amrWbBandwidthAsKbps = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS,
                 ).sdp,
             )
-            assertTrue(SipAmrFmtp.octetAligned(singtel.single { it.startsWith("a=fmtp:99 ") }))
-            assertFalse(SipAmrFmtp.octetAligned(singtel.single { it.startsWith("a=fmtp:98 ") }))
+            assertTrue(SipAmrFmtp.isOctetAligned(singtel.single { it.startsWith("a=fmtp:99 ") }))
+            assertFalse(SipAmrFmtp.isOctetAligned(singtel.single { it.startsWith("a=fmtp:98 ") }))
         }
     }
 
@@ -238,7 +238,7 @@ class SipAmrOctetAlignSdpTest {
         assertEquals(SipAudioCodecs.AMR_WB, selection!!.selectedAudioCodec)
         assertEquals(107, selection.amrTrack)
         assertTrue(selection.amrOctetAligned)
-        assertTrue(SipAmrFmtp.octetAligned(selection.amrFmtpAnswer))
+        assertTrue(SipAmrFmtp.isOctetAligned(selection.amrFmtpAnswer))
     }
 
     @Test

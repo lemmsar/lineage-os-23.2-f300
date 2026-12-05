@@ -13,7 +13,7 @@ internal class SipParseException(message: String) : IOException(message)
 
 fun InputStream.sipReader(): SipReader = SipReader(this)
 
-fun InputStream.sipDatagramReader(): SipReader = SipReader(this, datagram = true)
+fun InputStream.sipDatagramReader(): SipReader = SipReader(this, isDatagram = true)
 
 /**
  * A reader over one datagram, which [receive] supplies on the first read. Take a new reader for
@@ -39,7 +39,7 @@ fun sipDatagramReader(receive: () -> ByteArray): SipReader =
  * safely frame a message. A one-byte pushback buffer is enough to inspect the
  * first byte of the next physical line while unfolding legacy header lines.
  */
-class SipReader(input: InputStream, val datagram: Boolean = false) : InputStream() {
+class SipReader(input: InputStream, val isDatagram: Boolean = false) : InputStream() {
     private val input = PushbackInputStream(BufferedInputStream(input), 1)
 
     override fun read(): Int = input.read()

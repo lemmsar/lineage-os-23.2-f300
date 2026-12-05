@@ -30,7 +30,7 @@ internal object SipIsimCardReader {
         val sw: String get() = "%02X%02X".format(sw1, sw2)
     }
 
-    internal class FileInfo(val size: Int, val recordLength: Int, val records: Int)
+    internal class FileInfo(val size: Int, val recordLength: Int, val recordCount: Int)
 
     fun read(tag: String, telephonyManager: TelephonyManager): Records? {
         val aid = PARTIAL_ISIM_AID
@@ -153,7 +153,7 @@ internal object SipIsimCardReader {
         if (fcp.size < 2 || (fcp[0].toInt() and 0xff) != 0x62) return null
         var size = -1
         var recordLength = 0
-        var records = 0
+        var recordCount = 0
         var i = 2
         while (i + 1 < fcp.size) {
             val t = fcp[i].toInt() and 0xff
@@ -167,12 +167,12 @@ internal object SipIsimCardReader {
                 0x82 -> if (l >= 5) {
                     recordLength = ((fcp[v + 2].toInt() and 0xff) shl 8) or
                         (fcp[v + 3].toInt() and 0xff)
-                    records = fcp[v + 4].toInt() and 0xff
+                    recordCount = fcp[v + 4].toInt() and 0xff
                 }
             }
             i = v + l
         }
-        return FileInfo(size = size, recordLength = recordLength, records = records)
+        return FileInfo(size = size, recordLength = recordLength, recordCount = recordCount)
     }
 
     private fun readTransparent(
@@ -204,11 +204,11 @@ internal object SipIsimCardReader {
         name: String,
     ): List<ByteArray> {
         val info = select(tag, telephonyManager, channel, cla, fid, name) ?: return emptyList()
-        if (info.recordLength !in 1..255 || info.records <= 0) {
+        if (info.recordLength !in 1..255 || info.recordCount <= 0) {
             Rlog.w(tag, "ISIM card read: $name is not a linear fixed EF")
             return emptyList()
         }
-        return (1..info.records).mapNotNull { record ->
+        return (1..info.recordCount).mapNotNull { record ->
             val result = transmit(
                 telephonyManager, channel, cla, INS_READ_RECORD, record, 0x04,
                 info.recordLength, "",

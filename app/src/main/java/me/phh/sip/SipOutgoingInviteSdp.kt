@@ -216,7 +216,7 @@ internal object SipOutgoingInviteSdp {
             "^a=fmtp:(\\d+)\\s+.*mode-change-capability=2.*$",
             RegexOption.IGNORE_CASE,
         ).matchEntire(wbRtpmap)?.let { match ->
-            val octetAlign = if (SipAmrFmtp.octetAligned(wbRtpmap)) 1 else 0
+            val octetAlign = if (SipAmrFmtp.isOctetAligned(wbRtpmap)) 1 else 0
             "a=fmtp:${match.groupValues[1]} max-red=0; mode-change-capability=2; octet-align=$octetAlign"
         } ?: wbRtpmap
 
