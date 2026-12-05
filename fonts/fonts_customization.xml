@@ -39,8 +39,6 @@
     <alias name="google-sans-flex-medium" to="google-sans-flex" weight="500"/>
     <alias name="google-sans-flex-bold" to="google-sans-flex" weight="700"/>
 
-    <!-- baseline -->
-    <!-- display -->
     <family customizationType="new-named-family" name="variable-display-large" fallback="google-sans">
         <font style="normal" weight="400">SpoqaHanSansNeo-Regular.ttf</font>
     </family>
@@ -50,7 +48,6 @@
     <family customizationType="new-named-family" name="variable-display-small" fallback="google-sans">
         <font style="normal" weight="400">SpoqaHanSansNeo-Regular.ttf</font>
     </family>
-    <!-- headline -->
     <family customizationType="new-named-family" name="variable-headline-large" fallback="google-sans">
         <font style="normal" weight="400">SpoqaHanSansNeo-Regular.ttf</font>
     </family>
@@ -60,7 +57,6 @@
     <family customizationType="new-named-family" name="variable-headline-small" fallback="google-sans">
         <font style="normal" weight="400">SpoqaHanSansNeo-Regular.ttf</font>
     </family>
-    <!-- title -->
     <family customizationType="new-named-family" name="variable-title-large" fallback="google-sans">
         <font style="normal" weight="400">SpoqaHanSansNeo-Regular.ttf</font>
     </family>
@@ -70,7 +66,6 @@
     <family customizationType="new-named-family" name="variable-title-small" fallback="google-sans-text">
         <font style="normal" weight="500">SpoqaHanSansNeo-Medium.ttf</font>
     </family>
-    <!-- label -->
     <family customizationType="new-named-family" name="variable-label-large" fallback="google-sans-text">
         <font style="normal" weight="500">SpoqaHanSansNeo-Medium.ttf</font>
     </family>
@@ -80,7 +75,6 @@
     <family customizationType="new-named-family" name="variable-label-small" fallback="google-sans-text">
         <font style="normal" weight="500">SpoqaHanSansNeo-Medium.ttf</font>
     </family>
-    <!-- body -->
     <family customizationType="new-named-family" name="variable-body-large" fallback="google-sans-text">
         <font style="normal" weight="400">SpoqaHanSansNeo-Regular.ttf</font>
     </family>
@@ -91,8 +85,6 @@
         <font style="normal" weight="400">SpoqaHanSansNeo-Regular.ttf</font>
     </family>
 
-    <!-- emphasized -->
-    <!-- display -->
     <family customizationType="new-named-family" name="variable-display-large-emphasized" fallback="google-sans">
         <font style="normal" weight="500">SpoqaHanSansNeo-Medium.ttf</font>
     </family>
@@ -102,7 +94,6 @@
     <family customizationType="new-named-family" name="variable-display-small-emphasized" fallback="google-sans">
         <font style="normal" weight="500">SpoqaHanSansNeo-Medium.ttf</font>
     </family>
-    <!-- headline -->
     <family customizationType="new-named-family" name="variable-headline-large-emphasized" fallback="google-sans">
         <font style="normal" weight="500">SpoqaHanSansNeo-Medium.ttf</font>
     </family>
@@ -112,7 +103,6 @@
     <family customizationType="new-named-family" name="variable-headline-small-emphasized" fallback="google-sans">
         <font style="normal" weight="500">SpoqaHanSansNeo-Medium.ttf</font>
     </family>
-    <!-- title -->
     <family customizationType="new-named-family" name="variable-title-large-emphasized" fallback="google-sans">
         <font style="normal" weight="500">SpoqaHanSansNeo-Medium.ttf</font>
     </family>
@@ -122,7 +112,6 @@
     <family customizationType="new-named-family" name="variable-title-small-emphasized" fallback="google-sans-text">
         <font style="normal" weight="600">SpoqaHanSansNeo-Medium.ttf</font>
     </family>
-    <!-- label -->
     <family customizationType="new-named-family" name="variable-label-large-emphasized" fallback="google-sans-text">
         <font style="normal" weight="600">SpoqaHanSansNeo-Medium.ttf</font>
     </family>
@@ -132,7 +121,6 @@
     <family customizationType="new-named-family" name="variable-label-small-emphasized" fallback="google-sans-text">
         <font style="normal" weight="600">SpoqaHanSansNeo-Medium.ttf</font>
     </family>
-    <!-- body -->
     <family customizationType="new-named-family" name="variable-body-large-emphasized" fallback="google-sans-text">
         <font style="normal" weight="500">SpoqaHanSansNeo-Medium.ttf</font>
     </family>

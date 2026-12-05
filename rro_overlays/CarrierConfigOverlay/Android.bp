@@ -3,6 +3,6 @@ runtime_resource_overlay {
     resource_dirs: ["res"],
     vendor: true,
     sdk_version: "current",
-    // Keep attributes as strings: aapt2 would store mnc="05" as 5, which no longer matches.
+    // Keep attributes as strings: aapt2 would store mnc="05" as 5, which does not match MNC 05.
     aaptflags: ["--keep-raw-values"],
 }

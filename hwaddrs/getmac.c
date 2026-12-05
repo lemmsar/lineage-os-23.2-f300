@@ -59,7 +59,7 @@ int checkAddr(char* filepath, int key) {
 	return ret;
 }
 
-// Reads the 6 address bytes at offset in the misc partition
+// Returns 0 once all 6 address bytes at offset are read, -1 otherwise
 int readMiscAddr(off_t offset, uint8_t* macbytes) {
 	int ret = -1;
 	int miscfd = open(MISC_PATH, O_RDONLY);

@@ -90,7 +90,8 @@ BOARD_BOOTIMAGE_PARTITION_SIZE := 16777216 # 16.7M
 BOARD_CACHEIMAGE_FILE_SYSTEM_TYPE := ext4
 BOARD_CACHEIMAGE_PARTITION_SIZE := 838860800 # 830M
 BOARD_PERSISTIMAGE_PARTITION_SIZE := 33554432 # 33.6M
-# No recovery image size: the LineageOS recovery does not fit the partition, which keeps TWRP.
+# No BOARD_RECOVERYIMAGE_PARTITION_SIZE: the LineageOS recovery image does not fit the partition
+# and is never flashed; TWRP stays the recovery.
 BOARD_SYSTEMIMAGE_PARTITION_SIZE := 2684354560 # 2.5G (actually 2.75, but leave room for model variation)
 BOARD_USERDATAIMAGE_PARTITION_SIZE := 13725837312 # 12.8G (its much larger, but this is enough for now)
 # metadata: tmpfs mount point for the aconfig storage; there is no metadata partition.
