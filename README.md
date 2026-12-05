@@ -34,8 +34,7 @@ Updater app; `./f300 flash` end to end (its steps were run by hand); the F300K a
 
 ## Build
 
-Needs Linux x86-64, Docker, about 300 GB of disk and 64 GB of RAM. The repository is private:
-cloning it, and the f300 projects of `manifests/f300-local.xml`, need an invited GitHub account.
+Needs Linux x86-64, Docker, about 300 GB of disk and 64 GB of RAM.
 
 ```sh
 git clone https://github.com/lemmsar/lineage-os-23.2-f300
