@@ -129,7 +129,7 @@ cmd_flash() {
   local src="" gapps="" wipe=0 answer dir sys_sha boot_sha boot_size gz_sha
   while [ $# -gt 0 ]; do
     case "$1" in
-      --gapps) gapps=$2; shift ;;
+      --gapps) [ $# -ge 2 ] || die "--gapps needs a zip"; gapps=$2; shift ;;
       --wipe) wipe=1 ;;
       -*) die "unknown option: $1" ;;
       *) src=$1 ;;
