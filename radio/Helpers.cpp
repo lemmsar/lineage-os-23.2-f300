@@ -31,7 +31,7 @@ void SetRegisteredPlmn(const std::string& numeric) {
 }
 
 // RIL v10 often omits the serving cell's PLMN, and libril writes MNC 05 as "5".
-void FixPlmn(hidl_string& mcc, hidl_string& mnc, bool servingCell) {
+void FixPlmn(hidl_string& mcc, hidl_string& mnc, bool isServingCell) {
     std::string registeredMcc, registeredMnc;
     {
         std::lock_guard<std::mutex> lock(sPlmnLock);
@@ -42,7 +42,8 @@ void FixPlmn(hidl_string& mcc, hidl_string& mnc, bool servingCell) {
     std::string cellMcc = mcc.c_str();
     std::string cellMnc = mnc.c_str();
 
-    if (servingCell && !registeredMcc.empty() && (cellMcc.empty() || cellMcc == registeredMcc) &&
+    if (isServingCell && !registeredMcc.empty() &&
+            (cellMcc.empty() || cellMcc == registeredMcc) &&
             (cellMnc.empty() || (IsDigits(cellMnc) &&
                     atoi(cellMnc.c_str()) == atoi(registeredMnc.c_str())))) {
         mcc = registeredMcc;
