@@ -6,8 +6,8 @@
 set -eo pipefail
 # The clone that ./f300 build mounts read-only at /mnt/$NAME. The path is spelled out because NAME
 # is set by build.env inside the clone.
-R=/mnt/lineage-os-23.2-f300
-. "$R/build.env"
+clone=/mnt/lineage-os-23.2-f300
+. "$clone/build.env"
 export USE_CCACHE=1 CCACHE_EXEC=/usr/bin/ccache CCACHE_DIR=/ccache
 ccache -M "${CCACHE_SIZE:-60G}" >/dev/null
 cd /src
@@ -16,7 +16,7 @@ if [ "$SYNC" = 1 ]; then
   echo "[$(date)] sync ($MANIFEST_BRANCH)"
   # This clone is the manifest repository; manifests/pinned.xml fixes every project's revision.
   rm -rf .repo/local_manifests
-  repo init -u "file://$R" -b "$MANIFEST_BRANCH" -m manifests/pinned.xml $REPO_INIT_ARGS
+  repo init -u "file://$clone" -b "$MANIFEST_BRANCH" -m manifests/pinned.xml $REPO_INIT_ARGS
   # -d puts every project back on its manifest revision, dropping patches applied by a previous run.
   for attempt in 1 2 3; do
     repo sync -c -d --force-sync --no-tags --no-clone-bundle -j"${SYNC_JOBS:-8}" && break
@@ -24,8 +24,8 @@ if [ "$SYNC" = 1 ]; then
     sleep 30
   done
   echo "[$(date)] apply patches"
-  "$R/scripts/apply-patches.sh" /src
-  "$R/scripts/check-trees.sh" /src || echo "warning: the tree differs from the published build (see above)"
+  "$clone/scripts/apply-patches.sh" /src
+  "$clone/scripts/check-trees.sh" /src || echo "warning: the tree differs from the published build (see above)"
 fi
 
 echo "[$(date)] build"
@@ -41,5 +41,5 @@ name=$(basename "$zip")
 cp "$zip" "/dist/$name"
 (cd /dist && sha256sum "$name" > "$name.sha256")
 echo "[$(date)] flash images"
-python3 "$R/scripts/zip2img.py" "/dist/$name" "/dist/${name%.zip}"
+python3 "$clone/scripts/zip2img.py" "/dist/$name" "/dist/${name%.zip}"
 echo "[$(date)] BUILD OK: dist/$name, dist/${name%.zip}/"

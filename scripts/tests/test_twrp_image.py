@@ -13,7 +13,7 @@ def load(name, file):
 
 twrp_image = load("twrp_image", "twrp-image.py")
 HEADER = "<8s10I16s512s32s1024s"
-PARTITION = 16 * 1024 * 1024
+PARTITION_BYTES = 16 * 1024 * 1024
 BUMP_MAGIC = bytes.fromhex("41a9e467744d1d1ba429f2ecea655279")
 BOOT_RAMDISK = gzip.compress(b"init\0sepolicy\0")
 TWRP_RAMDISK = gzip.compress(b"init\0twres/images/\0sbin/recovery\0")
@@ -136,14 +136,14 @@ class Build(unittest.TestCase):
                             "cut.img.gz: truncated")
 
     def test_too_large(self):
-        big = self.write("big.img", boot(kernel=bytes(PARTITION)))
+        big = self.write("big.img", boot(kernel=bytes(PARTITION_BYTES)))
         self.assertRejected(big, self.twrp, "larger than the 16 MiB recovery partition")
 
     def test_image(self):
         printed = self.build(self.boot, self.twrp)
         with open(self.out, "rb") as f:
             out = f.read()
-        self.assertEqual(len(out), PARTITION)
+        self.assertEqual(len(out), PARTITION_BYTES)
         self.assertEqual(printed, f"{hashlib.sha256(out).hexdigest()}  {self.out}\n")
         self.assertFalse(os.path.exists(self.out + ".tmp"))
 
@@ -168,7 +168,7 @@ class Build(unittest.TestCase):
             pos = (end + ps - 1) // ps * ps
             self.assertEqual(out[end:pos], bytes(pos - end))
         self.assertEqual(out[pos:pos + 16], BUMP_MAGIC)
-        self.assertEqual(out[pos + 16:], bytes(PARTITION - pos - 16))
+        self.assertEqual(out[pos + 16:], bytes(PARTITION_BYTES - pos - 16))
 
         again = twrp_image.unpack(out, self.out)
         self.assertEqual((again["kernel"], again["ramdisk"], again["dt"]), (kernel, ramdisk, DT))
