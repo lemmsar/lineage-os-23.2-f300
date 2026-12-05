@@ -1,4 +1,4 @@
-From 82dc2011f9518537b1449f1832291b6c7992e0f4 Mon Sep 17 00:00:00 2001
+From 04575fe8222792ada945ee13731e5e112d6c160d Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Mon, 2 Nov 2026 20:07:34 +0900
 Subject: [PATCH] LineageSettingsProvider: let devices set the default menu key
@@ -35,7 +35,7 @@ index 1d59bac..8c170b0 100644
  
      <!-- Default for Settings.Global.DISABLE_WINDOW_BLURS -->
 diff --git a/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java b/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java
-index 2057bee..aba73e7 100644
+index 2057bee..8ef50e4 100644
 --- a/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java
 +++ b/packages/LineageSettingsProvider/src/org/lineageos/lineagesettings/LineageDatabaseHelper.java
 @@ -488,6 +488,12 @@ public class LineageDatabaseHelper extends SQLiteOpenHelper{
@@ -61,7 +61,7 @@ index 2057bee..aba73e7 100644
 +     * then the setting stays unset and its readers use their own default.
 +     * @param stmt The SQLLiteStatement (transaction) for this setting.
 +     * @param name The name of the value to insert into the table.
-+     * @param resId The name of the integer resource.
++     * @param resId The ID of the integer resource.
 +     */
 +    private void loadOptionalIntegerSetting(SQLiteStatement stmt, String name, int resId) {
 +        int value = mContext.getResources().getInteger(resId);

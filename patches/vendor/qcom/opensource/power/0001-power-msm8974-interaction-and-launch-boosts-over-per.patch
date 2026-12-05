@@ -1,4 +1,4 @@
-From b209245323a5a31219e63673b43be9343787ed39 Mon Sep 17 00:00:00 2001
+From 87584d2644ff6164fd4b11c1c809f774c7860537 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 5 Dec 2026 22:43:41 +0900
 Subject: [PATCH] power: msm8974: interaction and launch boosts over
@@ -37,7 +37,7 @@ index 60c2908..5a8cf09 100644
          "msm8953": ["power-8953.c"],
 diff --git a/power-8974.c b/power-8974.c
 new file mode 100644
-index 0000000..06157e4
+index 0000000..f7f72d5
 --- /dev/null
 +++ b/power-8974.c
 @@ -0,0 +1,94 @@
@@ -89,22 +89,22 @@ index 0000000..06157e4
 +    static struct timespec previous;
 +    static int previous_ms;
 +    struct timespec now;
-+    int duration = kDefaultInteractionMs;
++    int duration_ms = kDefaultInteractionMs;
 +
 +    if (data && *(int*)data > 0) {
-+        duration = *(int*)data < kMaxInteractionMs ? *(int*)data : kMaxInteractionMs;
++        duration_ms = *(int*)data < kMaxInteractionMs ? *(int*)data : kMaxInteractionMs;
 +    }
 +
 +    clock_gettime(CLOCK_MONOTONIC, &now);
 +    pthread_mutex_lock(&boost_lock);
-+    /* Touch events come in bursts: renew the lock at most every 250 ms unless longer. */
-+    if (calc_timespan_us(previous, now) < kMinBoostIntervalUs && duration <= previous_ms) {
++    /* Touch events come in bursts: renew at most once per kMinBoostIntervalUs unless longer. */
++    if (calc_timespan_us(previous, now) < kMinBoostIntervalUs && duration_ms <= previous_ms) {
 +        pthread_mutex_unlock(&boost_lock);
 +        return;
 +    }
 +    previous = now;
-+    previous_ms = duration;
-+    interaction(duration, ARRAY_SIZE(interaction_resources), interaction_resources);
++    previous_ms = duration_ms;
++    interaction(duration_ms, ARRAY_SIZE(interaction_resources), interaction_resources);
 +    pthread_mutex_unlock(&boost_lock);
 +}
 +

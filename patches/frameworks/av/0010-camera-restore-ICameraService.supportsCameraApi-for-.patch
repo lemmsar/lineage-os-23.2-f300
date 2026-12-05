@@ -1,4 +1,4 @@
-From ee261ab6018f4c56e21ab30efd173fd1345315b5 Mon Sep 17 00:00:00 2001
+From ba463d8347a30dbbc60cabdde510c13650aa26a1 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 16:08:08 +0900
 Subject: [PATCH] camera: restore ICameraService.supportsCameraApi for the
