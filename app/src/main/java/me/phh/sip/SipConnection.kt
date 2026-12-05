@@ -674,6 +674,10 @@ class SipConnectionUdpProtectedClient(
     }
 }
 
+/**
+ * The index of a readable channel in [channels], or -1 if none is readable when the wait ends:
+ * after [timeoutMs], or early on an interrupt. A [timeoutMs] of 0 waits without limit.
+ */
 fun select(channels: List<SelectableChannel>, timeoutMs: Long = 0L): Int {
     var returnValue = -1
     Selector.open().use { selector ->

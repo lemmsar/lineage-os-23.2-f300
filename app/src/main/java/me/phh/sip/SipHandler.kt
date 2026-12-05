@@ -1951,6 +1951,11 @@ fun onWfcDisabled(reason: String) {
         imsReconnectSingleFlightReason.set(null)
     }
 
+    /**
+     * Renews the registration when the periodic REGISTER alarm fires: in place without
+     * sec-agree, otherwise as a new registration on new IPsec SAs, deferred until no call is
+     * active or pending. Reconnects when IMS is not registered.
+     */
     fun periodicRegister() {
         val secAgree = imsReady && ipsecServerFlowActive()
         val reason = PERIODIC_IPSEC_REREGISTRATION
@@ -3515,8 +3520,8 @@ fun onWfcDisabled(reason: String) {
             userAgent = userAgent,
         )
 
-    // Without it the registrar routes incoming calls to this binding instead of CS until it
-    // expires. True once the de-REGISTER is written.
+    // Without a de-REGISTER the registrar keeps routing incoming calls to this binding instead
+    // of CS until the binding expires. True once the de-REGISTER is written.
     private fun sendDeregister(reason: String): Boolean {
         if (!imsReady || !this::socket.isInitialized || contact.isEmpty()) return false
         return try {

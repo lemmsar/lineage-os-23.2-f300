@@ -53,7 +53,8 @@ internal data class SipImsIdentity(
             )
         }
 
-        // readCard = true blocks (ISIM wake-up, up to 15 s for its records): worker thread only.
+        // readCard = true blocks for the ISIM wake-up and up to ISIM_RECORDS_WAIT_MS for its
+        // records: worker thread only.
         fun resolve(
             tag: String,
             context: Context,

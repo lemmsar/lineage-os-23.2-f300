@@ -368,6 +368,10 @@ internal object SipAmrRtpPayload {
     }
 }
 
+/**
+ * The AMR RTP payload format of one call. It starts as negotiated in SDP and switches, for
+ * both directions, to the format the remote is found to send.
+ */
 class SipAmrRtpFraming(
     val negotiatedOctetAligned: Boolean = false,
 ) {

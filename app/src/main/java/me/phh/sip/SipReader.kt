@@ -15,6 +15,10 @@ fun InputStream.sipReader(): SipReader = SipReader(this)
 
 fun InputStream.sipDatagramReader(): SipReader = SipReader(this, datagram = true)
 
+/**
+ * A reader over one datagram, which [receive] supplies on the first read. Take a new reader for
+ * each message so that a short or malformed datagram cannot run into the next one.
+ */
 fun sipDatagramReader(receive: () -> ByteArray): SipReader =
     object : InputStream() {
         private var datagram: InputStream? = null

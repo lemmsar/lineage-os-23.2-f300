@@ -79,7 +79,8 @@
         <string name="outgoing_pani_policy" value="LTE_CELL_IDENTITY" />
         <long name="sdp_maxptime_ms" value="120" />
         <long name="sdp_bandwidth_as_amr_wb_kbps" value="49" />
-        <!-- Must outlast the 50 minute periodic REGISTER alarm (600 s lapsed: 403 on calls). -->
+        <!-- Must outlast the 50 minute periodic REGISTER alarm (PERIODIC_REGISTER_EXACT_DELAY_MS):
+             calls get 403 once the registration has lapsed. -->
         <long name="registration_expires_seconds" value="3600" />
         <string name="pcscf_address" value="172.28.109.141" />
         <boolean name="ipsec_supported" value="true" />

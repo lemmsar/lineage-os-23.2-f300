@@ -12,7 +12,12 @@ object SipUserAgent {
 
     private val TOKEN = Regex("#([A-Z]+)#")
 
-    // previous: the value this subscription used so far, to log only changes.
+    /**
+     * The User-Agent for [subId]: the CarrierConfig ims_user_agent_string template with its
+     * #TOKEN# fields filled in, or [FALLBACK] when the carrier sets no template of its own or
+     * the template expands to nothing. [previous] is the value in use so far; the result is
+     * logged only when it differs.
+     */
     fun resolve(
         tag: String,
         context: Context,
