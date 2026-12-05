@@ -28,6 +28,30 @@ PhhIms sends: the initial INVITE and the hold re-INVITE; the AMR-NB retry
 after an SDP rejection keeps the value of the offer it replaces. Without it
 the offers keep 240 ms. Answers still echo the remote offer.
 
+`sdp_bandwidth_as_amr_wb_kbps` (long, 30 to 200) sets the `b=AS` line of the
+audio offers and answers when AMR-WB is the selected codec. Without it they
+carry 88 kbit/s.
+
+`registration_expires_seconds` (long) is the `Expires` of REGISTER; without it
+PhhIms asks for 7200 s. PhhIms refreshes the registration on a 50 minute alarm
+(`PERIODIC_REGISTER_EXACT_DELAY_MS`), so a carrier that grants what it is asked
+for needs a value longer than that, or the registration lapses between two
+refreshes and calls are refused until the next REGISTER.
+
+`pcscf_address` (string) is the P-CSCF PhhIms registers with when the network
+advertises none on the IMS link. Only a literal IPv4 or IPv6 address is
+accepted, so that no DNS lookup is needed; other values are ignored. P-CSCFs
+the network advertises, and the `persist.sys.phhims.pcscf` debug override, take
+precedence over it.
+
+`require_isim_identity` (boolean) makes PhhIms read the IMS identity from the
+ISIM, from the card if telephony does not provide it, and fail the connect and
+retry instead of registering with the identity derived from the IMSI when no
+ISIM identity can be read. The card read delays the connect, so only carriers
+that refuse the IMSI-derived identity set it.
+
+Out of range values are ignored and the default stays.
+
 ## Public reference data
 
 Useful upstream inputs are:
