@@ -91,8 +91,8 @@ static struct qmi_idl_service_object svc_obj;
 static uint64_t svc_info[64];
 static uint64_t os_params[64];
 
-static void msg(int prio, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void msg(int prio, const char *fmt, ...) {
+static void log_msg(int prio, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void log_msg(int prio, const char *fmt, ...) {
     char buf[512];
     va_list ap;
     va_start(ap, fmt);
@@ -145,7 +145,7 @@ static void *open_lib(const char *name) {
         snprintf(path, sizeof(path), "/vendor/lib/%s", name);
         h = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
     }
-    if (!h) msg(ANDROID_LOG_ERROR, "dlopen %s: %s", name, dlerror());
+    if (!h) log_msg(ANDROID_LOG_ERROR, "dlopen %s: %s", name, dlerror());
     return h;
 }
 
@@ -158,7 +158,7 @@ static int load_qcci(void) {
     qcci.client_release = (client_release_fn)dlsym(cci, "qmi_client_release");
     if (!qcci.get_service_list || !qcci.client_init || !qcci.send_msg_sync ||
         !qcci.client_release) {
-        msg(ANDROID_LOG_ERROR, "libqmi_cci.so lacks a QCCI symbol: %s", dlerror());
+        log_msg(ANDROID_LOG_ERROR, "libqmi_cci.so lacks a QCCI symbol: %s", dlerror());
         return -1;
     }
     void *encdec = open_lib("libqmi_encdec.so");
@@ -171,15 +171,15 @@ static int load_idl(const char *idl_lib) {
     if (!idl) return -1;
     const struct qmi_idl_service_object *src = dlsym(idl, "vss_qmi_idl_service_object_v02");
     if (!src) {
-        msg(ANDROID_LOG_ERROR, "%s: no vss_qmi_idl_service_object_v02", idl_lib);
+        log_msg(ANDROID_LOG_ERROR, "%s: no vss_qmi_idl_service_object_v02", idl_lib);
         return -1;
     }
     svc_obj = *src;
-    msg(ANDROID_LOG_DEBUG, "IDL %s: service %u idl v%u.%u lib v%u max_msg_len %u", idl_lib,
+    log_msg(ANDROID_LOG_DEBUG, "IDL %s: service %u idl v%u.%u lib v%u max_msg_len %u", idl_lib,
         src->service_id, src->idl_version, src->idl_minor_version, src->library_version,
         src->max_msg_len);
     if (src->idl_version != 2) {
-        msg(ANDROID_LOG_ERROR, "unexpected VSS IDL major version %u", src->idl_version);
+        log_msg(ANDROID_LOG_ERROR, "unexpected VSS IDL major version %u", src->idl_version);
         return -1;
     }
     if (qcci.c_struct_len) {
@@ -188,7 +188,7 @@ static int load_idl(const char *idl_lib) {
         int32_t r2 = qcci.c_struct_len(&svc_obj, QMI_IDL_RESPONSE, VSS_SET_MODEM_INFO_MSG_ID, &resp_len);
         if (r1 || r2 || req_len != sizeof(struct vss_set_modem_info_req) ||
             resp_len != sizeof(struct qmi_response)) {
-            msg(ANDROID_LOG_ERROR, "IDL msg 0x%04x mismatch: rc %d/%d req %u resp %u",
+            log_msg(ANDROID_LOG_ERROR, "IDL msg 0x%04x mismatch: rc %d/%d req %u resp %u",
                 VSS_SET_MODEM_INFO_MSG_ID, r1, r2, req_len, resp_len);
             return -1;
         }
@@ -213,8 +213,8 @@ static long now_ms(void) {
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 
-static int send_idl(qmi_client_type clnt, const char *value, unsigned int timeout_ms,
-                    struct qmi_response *resp) {
+static int send_modem_info(qmi_client_type clnt, const char *value, unsigned int timeout_ms,
+                           struct qmi_response *resp) {
     static struct vss_set_modem_info_req req;
     memset(&req, 0, sizeof(req));
     req.item = LGE_MODEM_INFO_SKT_VTCALL_STATE;
@@ -267,7 +267,7 @@ static int parse_args(int argc, char **argv, struct options *opts) {
 static int find_service(const uint32_t *ids, unsigned int n_ids, unsigned int wait_ms,
                         uint32_t *service_id) {
     int rc = QMI_SERVICE_ERR;
-    long deadline = now_ms() + wait_ms;
+    long deadline_ms = now_ms() + wait_ms;
     for (;;) {
         for (unsigned int i = 0; i < n_ids; i++) {
             if (lookup(ids[i], &rc)) {
@@ -275,10 +275,11 @@ static int find_service(const uint32_t *ids, unsigned int n_ids, unsigned int wa
                 return 0;
             }
         }
-        if (now_ms() >= deadline) break;
+        if (now_ms() >= deadline_ms) break;
         usleep(200 * 1000);
     }
-    msg(ANDROID_LOG_ERROR, "VSS service not found (last lookup rc %d %s)", rc, qcci_err_name(rc));
+    log_msg(ANDROID_LOG_ERROR, "VSS service not found (last lookup rc %d %s)", rc,
+        qcci_err_name(rc));
     return -1;
 }
 
@@ -288,28 +289,29 @@ static enum exit_code send_volte_state(uint32_t service_id, const char *value,
     qmi_client_type clnt = NULL;
     int rc = qcci.client_init(svc_info, &svc_obj, NULL, NULL, os_params, &clnt);
     if (rc != QMI_NO_ERR || !clnt) {
-        msg(ANDROID_LOG_ERROR, "qmi_client_init(service %u) failed: %d %s", service_id, rc,
+        log_msg(ANDROID_LOG_ERROR, "qmi_client_init(service %u) failed: %d %s", service_id, rc,
             qcci_err_name(rc));
         return EXIT_CLIENT_INIT_FAILED;
     }
 
     struct qmi_response resp = {-1, -1};
-    long t0 = now_ms();
-    rc = send_idl(clnt, value, timeout_ms, &resp);
-    long dt = now_ms() - t0;
+    long start_ms = now_ms();
+    rc = send_modem_info(clnt, value, timeout_ms, &resp);
+    long elapsed_ms = now_ms() - start_ms;
     qcci.client_release(clnt);
 
     if (rc != QMI_NO_ERR) {
-        msg(ANDROID_LOG_ERROR, "service %u msg 0x%04x item 0x%08x value \"%s\": send failed %d %s (%ld ms)",
+        log_msg(ANDROID_LOG_ERROR,
+            "service %u msg 0x%04x item 0x%08x value \"%s\": send failed %d %s (%ld ms)",
             service_id, VSS_SET_MODEM_INFO_MSG_ID, LGE_MODEM_INFO_SKT_VTCALL_STATE, value, rc,
-            qcci_err_name(rc), dt);
+            qcci_err_name(rc), elapsed_ms);
         return EXIT_SEND_FAILED;
     }
     int ok = resp.result == 0;
-    msg(ok ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
+    log_msg(ok ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
         "service %u msg 0x%04x item 0x%08x value \"%s\": result %d error %d %s (%ld ms)", service_id,
         VSS_SET_MODEM_INFO_MSG_ID, LGE_MODEM_INFO_SKT_VTCALL_STATE, value, resp.result, resp.error,
-        qmi_err_name(resp.error), dt);
+        qmi_err_name(resp.error), elapsed_ms);
     return ok ? EXIT_OK : EXIT_MODEM_ERROR;
 }
 
