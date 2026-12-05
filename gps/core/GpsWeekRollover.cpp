@@ -87,7 +87,7 @@ int64_t correctGpsWeekRollover(int64_t utcMs)
     return correctGpsWeekRollover(utcMs, systemClockMs());
 }
 
-static char* nmeaField(char* sentence, int index)
+static char* findNmeaField(char* sentence, int index)
 {
     char* field = sentence;
     for (; index > 0 && field != NULL; index--) {
@@ -98,7 +98,7 @@ static char* nmeaField(char* sentence, int index)
     return field;
 }
 
-static int twoDigits(const char* text)
+static int parseTwoDigits(const char* text)
 {
     if (text[0] < '0' || text[0] > '9' || text[1] < '0' || text[1] > '9')
         return -1;
@@ -107,15 +107,16 @@ static int twoDigits(const char* text)
 
 static bool parseTimeOfDay(const char* hhmmss, CivilTime* t)
 {
-    return (t->hour = twoDigits(hhmmss)) >= 0 && (t->minute = twoDigits(hhmmss + 2)) >= 0 &&
-           (t->second = twoDigits(hhmmss + 4)) >= 0;
+    return (t->hour = parseTwoDigits(hhmmss)) >= 0 &&
+           (t->minute = parseTwoDigits(hhmmss + 2)) >= 0 &&
+           (t->second = parseTwoDigits(hhmmss + 4)) >= 0;
 }
 
 static bool parseRmcDate(const char* ddmmyy, CivilTime* t)
 {
     int yy;
-    if ((t->day = twoDigits(ddmmyy)) < 1 || (t->month = twoDigits(ddmmyy + 2)) < 1 ||
-        (yy = twoDigits(ddmmyy + 4)) < 0)
+    if ((t->day = parseTwoDigits(ddmmyy)) < 1 || (t->month = parseTwoDigits(ddmmyy + 2)) < 1 ||
+        (yy = parseTwoDigits(ddmmyy + 4)) < 0)
         return false;
     t->year = yy >= 80 ? 1900 + yy : 2000 + yy;
     return true;
@@ -124,9 +125,9 @@ static bool parseRmcDate(const char* ddmmyy, CivilTime* t)
 static bool parseZdaDate(const char* dd_mm_yyyy, CivilTime* t)
 {
     int century, yy;
-    if ((t->day = twoDigits(dd_mm_yyyy)) < 1 || dd_mm_yyyy[2] != ',' ||
-        (t->month = twoDigits(dd_mm_yyyy + 3)) < 1 || dd_mm_yyyy[5] != ',' ||
-        (century = twoDigits(dd_mm_yyyy + 6)) < 0 || (yy = twoDigits(dd_mm_yyyy + 8)) < 0)
+    if ((t->day = parseTwoDigits(dd_mm_yyyy)) < 1 || dd_mm_yyyy[2] != ',' ||
+        (t->month = parseTwoDigits(dd_mm_yyyy + 3)) < 1 || dd_mm_yyyy[5] != ',' ||
+        (century = parseTwoDigits(dd_mm_yyyy + 6)) < 0 || (yy = parseTwoDigits(dd_mm_yyyy + 8)) < 0)
         return false;
     t->year = century * 100 + yy;
     return true;
@@ -179,15 +180,15 @@ bool correctNmeaDate(char* sentence, int64_t nowMs)
 {
     if (sentence[0] != '$' || strlen(sentence) < 7)
         return false;
-    bool rmc = strncmp(sentence + 3, "RMC,", 4) == 0;
-    bool zda = strncmp(sentence + 3, "ZDA,", 4) == 0;
-    if ((!rmc && !zda) || !hasValidChecksum(sentence))
+    bool isRmc = strncmp(sentence + 3, "RMC,", 4) == 0;
+    bool isZda = strncmp(sentence + 3, "ZDA,", 4) == 0;
+    if ((!isRmc && !isZda) || !hasValidChecksum(sentence))
         return false;
-    char* hhmmss = nmeaField(sentence, rmc ? kRmcTimeField : kZdaTimeField);
-    char* date = nmeaField(sentence, rmc ? kRmcDateField : kZdaDayField);
+    char* hhmmss = findNmeaField(sentence, isRmc ? kRmcTimeField : kZdaTimeField);
+    char* date = findNmeaField(sentence, isRmc ? kRmcDateField : kZdaDayField);
     CivilTime t;
     if (hhmmss == NULL || date == NULL || !parseTimeOfDay(hhmmss, &t) ||
-        !(rmc ? parseRmcDate(date, &t) : parseZdaDate(date, &t)))
+        !(isRmc ? parseRmcDate(date, &t) : parseZdaDate(date, &t)))
         return false;
     int64_t utcMs = civilToMs(t);
     int64_t correctedMs = correctGpsWeekRollover(utcMs, nowMs);
@@ -195,7 +196,7 @@ bool correctNmeaDate(char* sentence, int64_t nowMs)
         return false;
     CivilTime corrected;
     msToCivil(correctedMs, &corrected);
-    if (rmc)
+    if (isRmc)
         writeRmcDate(date, corrected);
     else
         writeZdaDate(date, corrected);

@@ -11,11 +11,11 @@ using loc_core::isPastModemGpsWeekWindow;
 
 namespace {
 
-const int64_t kNow = 1793853876000LL;          // 2026-11-05 04:44:36 UTC
-const int64_t kRolledBack = 1174538676000LL;   // the same instant 1024 weeks earlier
-const int64_t kWeeks1024 = 619315200000LL;
+const int64_t kNowMs = 1793853876000LL;          // 2026-11-05 04:44:36 UTC
+const int64_t kRolledBackMs = 1174538676000LL;   // the same instant 1024 weeks earlier
+const int64_t kRolloverMs = 619315200000LL;
 
-std::string corrected(const char* sentence, int64_t nowMs = kNow)
+std::string corrected(const char* sentence, int64_t nowMs = kNowMs)
 {
     char buffer[128];
     strcpy(buffer, sentence);
@@ -27,37 +27,39 @@ std::string corrected(const char* sentence, int64_t nowMs = kNow)
 
 TEST(GpsWeekRolloverTest, AddsOneRollover)
 {
-    EXPECT_EQ(kNow, correctGpsWeekRollover(kRolledBack, kNow));
+    EXPECT_EQ(kNowMs, correctGpsWeekRollover(kRolledBackMs, kNowMs));
 }
 
 TEST(GpsWeekRolloverTest, AddsTwoRollovers)
 {
-    EXPECT_EQ(kNow, correctGpsWeekRollover(kNow - 2 * kWeeks1024, kNow));
+    EXPECT_EQ(kNowMs, correctGpsWeekRollover(kNowMs - 2 * kRolloverMs, kNowMs));
 }
 
 TEST(GpsWeekRolloverTest, KeepsCurrentTimes)
 {
-    EXPECT_EQ(kNow, correctGpsWeekRollover(kNow, kNow));
-    EXPECT_EQ(kNow - 3600000, correctGpsWeekRollover(kNow - 3600000, kNow));
-    EXPECT_EQ(kNow + 3600000, correctGpsWeekRollover(kNow + 3600000, kNow));
+    EXPECT_EQ(kNowMs, correctGpsWeekRollover(kNowMs, kNowMs));
+    EXPECT_EQ(kNowMs - 3600000, correctGpsWeekRollover(kNowMs - 3600000, kNowMs));
+    EXPECT_EQ(kNowMs + 3600000, correctGpsWeekRollover(kNowMs + 3600000, kNowMs));
 }
 
 TEST(GpsWeekRolloverTest, MovesOnlyTimesMoreThanHalfARolloverBehind)
 {
-    const int64_t halfRollover = kWeeks1024 / 2;
-    EXPECT_EQ(kNow - halfRollover, correctGpsWeekRollover(kNow - halfRollover, kNow));
-    EXPECT_EQ(kNow + halfRollover - 1, correctGpsWeekRollover(kNow - halfRollover - 1, kNow));
-    EXPECT_EQ(kNow + halfRollover + 1, correctGpsWeekRollover(kNow + halfRollover + 1, kNow));
+    const int64_t halfRolloverMs = kRolloverMs / 2;
+    EXPECT_EQ(kNowMs - halfRolloverMs, correctGpsWeekRollover(kNowMs - halfRolloverMs, kNowMs));
+    EXPECT_EQ(kNowMs + halfRolloverMs - 1,
+              correctGpsWeekRollover(kNowMs - halfRolloverMs - 1, kNowMs));
+    EXPECT_EQ(kNowMs + halfRolloverMs + 1,
+              correctGpsWeekRollover(kNowMs + halfRolloverMs + 1, kNowMs));
 }
 
 TEST(GpsWeekRolloverTest, KeepsUnsetTimes)
 {
-    EXPECT_EQ(0, correctGpsWeekRollover(0, kNow));
+    EXPECT_EQ(0, correctGpsWeekRollover(0, kNowMs));
 }
 
 TEST(GpsWeekRolloverTest, UsesTheEarliestPlausibleTimeWhileTheClockIsUnset)
 {
-    EXPECT_EQ(kNow, correctGpsWeekRollover(kRolledBack, 0));
+    EXPECT_EQ(kNowMs, correctGpsWeekRollover(kRolledBackMs, 0));
 }
 
 TEST(GpsWeekRolloverTest, CorrectsRmcDateAndChecksum)
@@ -98,9 +100,9 @@ TEST(GpsWeekRolloverTest, KeepsMalformedZda)
 
 TEST(GpsWeekRolloverTest, CorrectsDatesAfter2038)
 {
-    const int64_t now2040 = kNow + 14LL * 365 * 24 * 3600 * 1000;  // 2040-11
+    const int64_t now2040Ms = kNowMs + 14LL * 365 * 24 * 3600 * 1000;  // 2040-11
     EXPECT_EQ("$GPZDA,044436.00,01,11,2040,00,00*60",
-              corrected("$GPZDA,044436.00,18,03,2021,00,00*6C", now2040));
+              corrected("$GPZDA,044436.00,18,03,2021,00,00*6C", now2040Ms));
 }
 
 TEST(GpsWeekRolloverTest, TellsTimesPastTheModemWeekWindow)
@@ -110,8 +112,8 @@ TEST(GpsWeekRolloverTest, TellsTimesPastTheModemWeekWindow)
     const int64_t week2443Ms = gpsEpochMs + 2443 * weekMs - 18000;  // 18 leap seconds
     EXPECT_FALSE(isPastModemGpsWeekWindow(week2443Ms - 1));
     EXPECT_TRUE(isPastModemGpsWeekWindow(week2443Ms));
-    EXPECT_TRUE(isPastModemGpsWeekWindow(kNow));
-    EXPECT_FALSE(isPastModemGpsWeekWindow(kRolledBack));
+    EXPECT_TRUE(isPastModemGpsWeekWindow(kNowMs));
+    EXPECT_FALSE(isPastModemGpsWeekWindow(kRolledBackMs));
 }
 
 TEST(GpsWeekRolloverTest, KeepsSentencesWithoutDate)
