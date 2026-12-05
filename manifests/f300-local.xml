@@ -6,16 +6,17 @@
        exact revisions the patches were made against. -->
   <remote name="ul" fetch="https://github.com/Ultra-Legacy-Hippeastrum/" />
 
-  <!-- msm8974 CAF HALs (LineageOS dropped them), the LineageOS-UL caf-msm8974 branches the 21.0
-       build used: they match the LG CAF kernel headers (ion heap_mask, msm_mdp.h MDSS revisions,
-       media/ headers) and the gralloc handle and libqdMetaData layout the LG camera and Adreno
-       blobs were built against. The Ultra-Legacy-Hippeastrum lineage-22.2 repositories are the AOSP
-       hardware/qcom variants hammerhead uses and do not build against this kernel. -->
+  <!-- msm8974 CAF HALs, which LineageOS dropped: the LineageOS-UL caf-msm8974 branches match the
+       LG CAF kernel headers (ion heap_mask, msm_mdp.h MDSS revisions, media/ headers) and the
+       gralloc handle and libqdMetaData layout the LG camera and Adreno blobs were built against.
+       The Ultra-Legacy-Hippeastrum lineage-22.2 repositories are the AOSP hardware/qcom variants
+       hammerhead uses and do not build against this kernel. -->
   <project path="hardware/qcom-caf/msm8974/audio"   name="LineageOS-UL/android_hardware_qcom_audio"   remote="github" revision="lineage-21.0-caf-msm8974" />
   <project path="hardware/qcom-caf/msm8974/display" name="LineageOS-UL/android_hardware_qcom_display" remote="github" revision="lineage-21.0-caf-msm8974" />
   <project path="hardware/qcom-caf/msm8974/media"   name="LineageOS-UL/android_hardware_qcom_media"   remote="github" revision="lineage-21.0-caf-msm8974" />
 
-  <!-- Patches that legacy devices need on LineageOS 23.2 (applied with legacy_support_patches/apply.sh) -->
+  <!-- Patches that legacy devices need on LineageOS 23.2; scripts/apply-patches.sh applies them
+       in the order of legacy_support_patches/apply.sh, without running it -->
   <project path="legacy_support_patches" name="legacy_support_patches" remote="ul" revision="lineage-23.2" />
 
   <!-- Shim for libqomx_jpegenc (old BoringSSL symbols) -->
@@ -25,24 +26,24 @@
        Ultra-Legacy-Hippeastrum keeps the legacy branch (hammerhead 23.2 includes it). -->
   <project path="device/qcom/sepolicy-legacy" name="android_device_qcom_sepolicy" remote="ul" revision="lineage-23.2-legacy" />
 
-  <!-- LineageOS 23.2 links the CAF pickup files only up to msm8998; add msm8974 back as 21.0 had it,
-       so hardware/qcom-caf/msm8974/{audio,display,media} build only for products that put
+  <!-- LineageOS 23.2 links the CAF pickup files only up to msm8998. This link adds msm8974, so
+       hardware/qcom-caf/msm8974/{audio,display,media} build only for products that put
        hardware/qcom-caf/msm8974 into PRODUCT_SOONG_NAMESPACES (BoardConfigQcom.mk does). -->
   <extend-project name="LineageOS/android_hardware_qcom-caf_common" path="hardware/qcom-caf/common">
     <linkfile src="os_pickup.mk" dest="hardware/qcom-caf/msm8974/Android.mk" />
   </extend-project>
 
-  <!-- BCM20791 NFC HAL (nfc_nci.bcm2079x.default) for the g2-common NFC HIDL impl; LineageOS 23.2
-       dropped it. Its last branch is lineage-18.1, the same commit the 21.0 build used -->
+  <!-- BCM20791 NFC HAL (nfc_nci.bcm2079x.default) for the g2-common NFC HIDL implementation;
+       LineageOS 23.2 dropped it, and lineage-18.1 is its last branch -->
   <project path="hardware/broadcom/nfc" name="LineageOS/android_hardware_broadcom_nfc" remote="github" revision="lineage-18.1" />
 
   <!-- TimeKeep (RTC offset keeper for Qualcomm devices that cannot set the RTC); LineageOS keeps
-       a lineage-23.2 branch, but the 23.2 manifest no longer lists it -->
+       a lineage-23.2 branch, but the 23.2 manifest does not list it -->
   <project path="hardware/sony/timekeep" name="LineageOS/android_hardware_sony_timekeep" remote="github" revision="lineage-23.2" />
 
   <!-- dtbToolLineage: g2-common/releasetools/mkbootimg.mk packs the QCDT dt.img the LG bootloader
-       expects (mkbootimg dt option); LineageOS 23.2 no longer has it. lineage-18.1 is its last branch and the same
-       commit (ffd4bcb) the 21.0 build used -->
+       expects (mkbootimg dt option); LineageOS 23.2 does not include it, and lineage-18.1 is its
+       last branch -->
   <project path="system/tools/dtbtool" name="LineageOS/android_system_tools_dtbtool" remote="github" revision="lineage-18.1" />
 
   <!-- PhhIms: open-source IMS service (MMTEL ImsService with SIP, AKA and RTP in the app) for
