@@ -451,7 +451,7 @@ static int dup_mmap(struct mm_struct *mm, struct mm_struct *oldmm)
 		rb_parent = &tmp->vm_rb;
 
 		mm->map_count++;
-		/* retval still holds PTR_ERR(pol) here. */
+		/* retval still holds PTR_ERR(pol), which would fail the fork. */
 		if (!(tmp->vm_flags & VM_WIPEONFORK))
 			retval = copy_page_range(mm, oldmm, mpnt);
 		else

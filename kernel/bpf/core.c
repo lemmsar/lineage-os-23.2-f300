@@ -215,7 +215,10 @@ struct bpf_prog *bpf_patch_insn_single(struct bpf_prog *prog, u32 off,
 #ifdef CONFIG_BPF_JIT
 /* All BPF JIT sysctl knobs here. */
 int bpf_jit_enable   __read_mostly = IS_BUILTIN(CONFIG_BPF_JIT_ALWAYS_ON);
-/* Only Android's BPF loader may write this sysctl, and it does not. */
+/*
+ * Blind the constants of unprivileged programs: only Android's BPF loader may
+ * write this sysctl, and it does not.
+ */
 int bpf_jit_harden   __read_mostly = 1;
 long bpf_jit_limit   __read_mostly;
 

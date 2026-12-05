@@ -1455,7 +1455,10 @@ qpnp_chg_usb_chg_gone_irq_handler(int irq, void *_chip)
 
 	printk("chg_gone triggered\n");
 #ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
-	/* at_charge pauses raise chg-gone although the charger is present. */
+	/*
+	 * at_charge pauses raise chg-gone although the charger is present;
+	 * handling it would run the phone on the battery.
+	 */
 	if (qpnp_chg_charging_held(chip))
 		return IRQ_HANDLED;
 #endif
