@@ -11,7 +11,11 @@ import org.junit.Test
 class SipPcscfPreferenceTest {
     @Test
     fun `override wins over the carrier policy and the network`() {
-        val choice = SipPcscfPreference.choose("10.0.0.1", "192.0.2.1", networkGavePcscfs = true)!!
+        val choice = SipPcscfPreference.choose(
+            override = "10.0.0.1",
+            policyAddress = "192.0.2.1",
+            networkGavePcscfs = true,
+        )!!
 
         assertEquals(SipPcscfPreference.Source.OVERRIDE, choice.source)
         assertEquals(InetAddress.getByName("10.0.0.1"), choice.address)
@@ -19,36 +23,44 @@ class SipPcscfPreferenceTest {
 
     @Test
     fun `carrier policy address applies only without network P-CSCFs`() {
-        val choice = SipPcscfPreference.choose(null, "192.0.2.1", networkGavePcscfs = false)!!
+        val choice = SipPcscfPreference.choose(
+            override = null,
+            policyAddress = "192.0.2.1",
+            networkGavePcscfs = false,
+        )!!
 
         assertEquals(SipPcscfPreference.Source.CARRIER_POLICY, choice.source)
         assertEquals(InetAddress.getByName("192.0.2.1"), choice.address)
-        assertNull(SipPcscfPreference.choose(null, "192.0.2.1", networkGavePcscfs = true))
+        assertNull(SipPcscfPreference.choose(override = null, policyAddress = "192.0.2.1", networkGavePcscfs = true))
     }
 
     @Test
-    fun `nothing configured`() {
-        assertNull(SipPcscfPreference.choose(null, "", networkGavePcscfs = false))
-        assertNull(SipPcscfPreference.choose("", "", networkGavePcscfs = false))
+    fun `nothing configured gives no choice`() {
+        assertNull(SipPcscfPreference.choose(override = null, policyAddress = "", networkGavePcscfs = false))
+        assertNull(SipPcscfPreference.choose(override = "", policyAddress = "", networkGavePcscfs = false))
     }
 
     @Test
-    fun `IPv6 override`() {
-        val choice = SipPcscfPreference.choose("2001:db8::1", "", networkGavePcscfs = true)!!
+    fun `an IPv6 override gives its address`() {
+        val choice = SipPcscfPreference.choose(override = "2001:db8::1", policyAddress = "", networkGavePcscfs = true)!!
 
         assertEquals(InetAddress.getByName("2001:db8::1"), choice.address)
     }
 
     @Test
     fun `a name is reported but not resolved`() {
-        val choice = SipPcscfPreference.choose("pcscf.example.com", "", networkGavePcscfs = false)!!
+        val choice = SipPcscfPreference.choose(
+            override = "pcscf.example.com",
+            policyAddress = "",
+            networkGavePcscfs = false,
+        )!!
 
         assertEquals("pcscf.example.com", choice.wanted)
         assertNull(choice.address)
     }
 
     @Test
-    fun `numeric addresses`() {
+    fun `only literal IPv4 and IPv6 addresses are numeric`() {
         assertTrue(SipPcscfPreference.isNumericAddress("192.0.2.1"))
         assertTrue(SipPcscfPreference.isNumericAddress("2001:db8::1"))
         assertFalse(SipPcscfPreference.isNumericAddress("256.0.2.1"))

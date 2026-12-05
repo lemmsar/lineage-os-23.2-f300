@@ -106,7 +106,7 @@ class SipAmrRtpPayloadTest {
     }
 
     @Test
-    fun `octet-aligned AMR-WB single frames have the sizes seen from KT`() {
+    fun `octet-aligned AMR-WB single frames parse at their RFC 4867 sizes`() {
         for ((ft, payloadBytes) in listOf(2 to 34, 8 to 62, 9 to 7)) {
             val frame = wbFrame(ft, seed = ft.toLong())
             val payload = AmrTestFrames.octetAligned(15, listOf(frame))
@@ -133,7 +133,7 @@ class SipAmrRtpPayloadTest {
     }
 
     @Test
-    fun `bandwidth-efficient AMR-WB 23_85 single frame from the announcement gateway`() {
+    fun `bandwidth-efficient AMR-WB 23_85 single frame parses whichever format was negotiated`() {
         val frame = wbFrame(8, seed = 7)
         val payload = AmrTestFrames.bandwidthEfficient(15, listOf(frame))
         assertEquals(61, payload.size)
@@ -214,11 +214,11 @@ class SipAmrRtpPayloadTest {
     @Test
     fun `reserved frame types discard the packet`() {
         val wbReserved = AmrTestFrames.Frame(11, 1, emptyList())
-        assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.octetAligned(15, listOf(wbReserved))), true))
-        assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.bandwidthEfficient(15, listOf(wbReserved))), false))
+        assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.octetAligned(15, listOf(wbReserved))), octetAligned = true))
+        assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.bandwidthEfficient(15, listOf(wbReserved))), octetAligned = false))
 
         val nbReserved = AmrTestFrames.Frame(9, 1, emptyList())
-        assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.octetAligned(7, listOf(nbReserved))), true, nb))
+        assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.octetAligned(7, listOf(nbReserved))), octetAligned = true, codec = nb))
     }
 
     @Test
@@ -233,7 +233,7 @@ class SipAmrRtpPayloadTest {
     }
 
     @Test
-    fun `AMR-NB 12_2 in both formats`() {
+    fun `AMR-NB 12_2 parses in both formats`() {
         val frame = AmrTestFrames.Frame(7, 1, AmrTestFrames.speech(244, 11))
         val be = AmrTestFrames.bandwidthEfficient(7, listOf(frame))
         assertEquals(32, be.size)
@@ -308,14 +308,14 @@ class SipAmrRtpPayloadTest {
                 val be = build(codec, storage, octetAligned = false)
                 assertArrayEquals(AmrTestFrames.bandwidthEfficient(15, listOf(frame)), payloadOf(be))
                 assertEquals((10 + bits[ft] + 7) / 8, be.size - 12)
-                val parsedBe = SipAmrRtpPayload.storageFramesFromRtp(codec, be, be.size, false)!!
+                val parsedBe = SipAmrRtpPayload.storageFramesFromRtp(codec, be, be.size, octetAligned = false)!!
                 assertFalse(parsedBe.octetAligned)
                 assertArrayEquals(storage, parsedBe.storageFrames.single().codecFrame)
 
                 val oa = build(codec, storage, octetAligned = true)
                 assertArrayEquals(AmrTestFrames.octetAligned(15, listOf(frame)), payloadOf(oa))
                 assertEquals(2 + (bits[ft] + 7) / 8, oa.size - 12)
-                val parsedOa = SipAmrRtpPayload.storageFramesFromRtp(codec, oa, oa.size, true)!!
+                val parsedOa = SipAmrRtpPayload.storageFramesFromRtp(codec, oa, oa.size, octetAligned = true)!!
                 assertTrue(parsedOa.octetAligned)
                 assertArrayEquals(storage, parsedOa.storageFrames.single().codecFrame)
             }
@@ -323,7 +323,7 @@ class SipAmrRtpPayloadTest {
     }
 
     @Test
-    fun `octet-aligned AMR-WB packets have the sizes the network sends`() {
+    fun `octet-aligned AMR-WB packets are built at their RFC 4867 sizes`() {
         for ((ft, payloadBytes) in listOf(2 to 34, 8 to 62, 9 to 7)) {
             val storage = AmrTestFrames.storageFrame(ft, 1, AmrTestFrames.speech(AmrTestFrames.wbBits[ft], 400L + ft))
             val packet = build(wb, storage, octetAligned = true)
@@ -347,7 +347,7 @@ class SipAmrRtpPayloadTest {
     }
 
     @Test
-    fun `NO_DATA packets in both formats`() {
+    fun `NO_DATA packets are built and parsed in both formats`() {
         fun noData(codec: NegotiatedAudioCodec, octetAligned: Boolean): ByteArray =
             payloadOf(
                 SipAmrRtpPayload.buildNoDataRtpPacket(

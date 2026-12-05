@@ -1959,7 +1959,13 @@ fun onWfcDisabled(reason: String) {
     fun periodicRegister() {
         val secAgree = imsReady && ipsecServerFlowActive()
         val reason = PERIODIC_IPSEC_REREGISTRATION
-        when (SipPeriodicRefresh.of(imsReady, secAgree, secAgree && hasActiveOrPendingCallForImsReconnectDeferral())) {
+        when (
+            SipPeriodicRefresh.of(
+                registered = imsReady,
+                secAgree = secAgree,
+                callInProgress = secAgree && hasActiveOrPendingCallForImsReconnectDeferral(),
+            )
+        ) {
             SipPeriodicRefresh.RECONNECT -> reconnectIms("periodic REGISTER while not registered", delayMs = 0L)
             SipPeriodicRefresh.REFRESH -> register()
             SipPeriodicRefresh.REREGISTER_AFTER_CALL -> {

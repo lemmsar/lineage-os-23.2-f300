@@ -7,19 +7,37 @@ import org.junit.Test
 class SipPeriodicRefreshTest {
     @Test
     fun `without a registration it connects again`() {
-        assertEquals(SipPeriodicRefresh.RECONNECT, SipPeriodicRefresh.of(false, false, false))
-        assertEquals(SipPeriodicRefresh.RECONNECT, SipPeriodicRefresh.of(false, true, true))
+        assertEquals(
+            SipPeriodicRefresh.RECONNECT,
+            SipPeriodicRefresh.of(registered = false, secAgree = false, callInProgress = false),
+        )
+        assertEquals(
+            SipPeriodicRefresh.RECONNECT,
+            SipPeriodicRefresh.of(registered = false, secAgree = true, callInProgress = true),
+        )
     }
 
     @Test
     fun `without sec-agree the registration is refreshed in place`() {
-        assertEquals(SipPeriodicRefresh.REFRESH, SipPeriodicRefresh.of(true, false, false))
-        assertEquals(SipPeriodicRefresh.REFRESH, SipPeriodicRefresh.of(true, false, true))
+        assertEquals(
+            SipPeriodicRefresh.REFRESH,
+            SipPeriodicRefresh.of(registered = true, secAgree = false, callInProgress = false),
+        )
+        assertEquals(
+            SipPeriodicRefresh.REFRESH,
+            SipPeriodicRefresh.of(registered = true, secAgree = false, callInProgress = true),
+        )
     }
 
     @Test
     fun `with sec-agree it registers again on new SAs, after any call`() {
-        assertEquals(SipPeriodicRefresh.REREGISTER_ON_NEW_SAS, SipPeriodicRefresh.of(true, true, false))
-        assertEquals(SipPeriodicRefresh.REREGISTER_AFTER_CALL, SipPeriodicRefresh.of(true, true, true))
+        assertEquals(
+            SipPeriodicRefresh.REREGISTER_ON_NEW_SAS,
+            SipPeriodicRefresh.of(registered = true, secAgree = true, callInProgress = false),
+        )
+        assertEquals(
+            SipPeriodicRefresh.REREGISTER_AFTER_CALL,
+            SipPeriodicRefresh.of(registered = true, secAgree = true, callInProgress = true),
+        )
     }
 }

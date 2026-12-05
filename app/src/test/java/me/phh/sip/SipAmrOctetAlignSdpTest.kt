@@ -52,7 +52,7 @@ class SipAmrOctetAlignSdpTest {
         )
 
     @Test
-    fun `fmtp octet-align parsing`() {
+    fun `only octet-align=1 marks an fmtp line octet-aligned`() {
         assertTrue(SipAmrFmtp.isOctetAligned("fmtp:107 octet-align=1;mode-change-capability=2;max-red=0"))
         assertTrue(SipAmrFmtp.isOctetAligned("a=fmtp:96 mode-change-capability=2; octet-align=1; max-red=0"))
         assertTrue(SipAmrFmtp.isOctetAligned("fmtp:99 max-red=0;OCTET-ALIGN = 1"))
