@@ -1,21 +1,18 @@
-From 460160f86d8bdd10fb2a794519ec7fe8aaf0d1a6 Mon Sep 17 00:00:00 2001
+From 9da0f35728253c2922a803b71e188eb03e4228e8 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 01:53:12 +0900
 Subject: [PATCH] CameraClient: report the close, undo the camera ops once,
  skip the HAL dump
 
 - disconnect() never called logClose(), so CameraServiceProxy rejected every
-  later open of the camera as already open; Android 14 clients report the
-  close themselves.
-- initialize() undid startCameraOps() on failure although ~Client does it
-  again through BasicClient::disconnect(), unregistering the uid monitor
-  twice.
+  later open of the camera as already open. Camera2Client and
+  CameraDeviceClient report the close themselves.
+- initialize() undid notifyCameraOpening() on failure with
+  notifyCameraClosing(), which BasicClient::disconnect() calls again from
+  ~Client, unregistering the uid monitor twice.
 - dumpClient() dumped the HAL, which waits for any HAL call in flight while
   CameraService::dump() holds the service locks: a stuck capture blocked
   every camera client.
-
-[Android 16: the open is undone with notifyCameraClosing(), which BasicClient::disconnect()
- calls again from ~Client; Camera2Client and CameraDeviceClient report the close themselves.]
 ---
  .../camera/libcameraservice/api1/CameraClient.cpp   | 13 ++++++-------
  1 file changed, 6 insertions(+), 7 deletions(-)

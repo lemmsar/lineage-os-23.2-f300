@@ -25,8 +25,9 @@
 - Release title: `LineageOS 23.2 YYYY-MM-DD (security patch YYYY-MM-01)`.
 - Assets: the zip and its `.sha256`, as `./f300 build` writes them to `$WORK_DIR/dist`. The TWRP
   recovery images stay in the `originals` release.
-- `CHANGELOG.md` gets a section per release, newest first; the first one lists the changes from the
-  21.0 port.
+- `CHANGELOG.md` gets a section per release, newest first, headed
+  `## 23.2-YYYYMMDD (security patch YYYY-MM-01)`. Changes merged between releases go under
+  `## Unreleased`, which becomes the next release's section.
 - Release notes: the security patch level, the LineageOS range merged, the device changes, the
   known issues that changed and the test results.
 
@@ -56,7 +57,8 @@
    ```
 
    A project that gains or loses its last patch is added to or removed from the list by hand.
-5. Add the release's section to `CHANGELOG.md`, commit on a branch of `main` and push it.
+5. Turn `## Unreleased` in `CHANGELOG.md` into the release's section, commit on a branch of `main`
+   and push it.
 6. Build from a fresh clone with that branch checked out (`./f300 build` needs a branch, and it
    builds the branch's own pins).
 7. Run the test checklist.
@@ -65,9 +67,9 @@
 
 ## Test checklist
 
-Install the zip from TWRP as an update over the previous release, keeping data and GApps. For the
-first release, and whenever the install path changed, also install it after a factory reset
-coming from 21.0, and with `./f300 flash`. Then:
+Install the zip from TWRP as an update over the previous release, keeping data and GApps. Whenever
+the install path changed, also test a first install over another ROM (factory reset, the zip,
+GApps) and an install with `./f300 flash`. Then:
 
 - the boot completes, SELinux is enforcing, Settings > About shows the new security patch level;
 - GApps are still installed (addon.d);

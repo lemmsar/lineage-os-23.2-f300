@@ -21,7 +21,7 @@ TAG = re.compile(r"<project\b[^>]*?/?>")
 ATTR = re.compile(r'\s([\w-]+)="([^"]*)"')
 
 
-def main(heads_path):
+def main(heads_path: str) -> None:
     heads = {}
     with open(heads_path) as f:
         for line in f:
@@ -32,10 +32,10 @@ def main(heads_path):
                 heads[path] = commit
     with open(PINNED) as f:
         text = f.read()
-    seen, changed, missing, skipped = set(), 0, [], []
+    seen, changes, missing, skipped = set(), 0, [], []
 
     def repin(m):
-        nonlocal changed
+        nonlocal changes
         tag = m.group(0)
         attrs = dict(ATTR.findall(tag))
         path = attrs.get("path", attrs.get("name"))
@@ -54,13 +54,13 @@ def main(heads_path):
         if new == tag:
             skipped.append(path)
         else:
-            changed += 1
+            changes += 1
         return new
 
     text = TAG.sub(repin, text)
     with open(PINNED, "w") as f:
         f.write(text)
-    print(f"{changed} pins changed")
+    print(f"{changes} pins changed")
     for path in skipped:
         print(f"skipped, no revision or path attribute to pin: {path} {heads[path]}")
     for path in missing:

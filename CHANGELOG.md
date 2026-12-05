@@ -10,10 +10,8 @@
 
 ## 23.2-20261205 (security patch 2026-11-01)
 
-First release of LineageOS 23.2 (Android 16): LineageOS 23.2 with the November 2026 Android security
-bulletin, and these changes from the 21.0 port
-([lineage-os-21.0-f300](https://github.com/lemmsar/lineage-os-21.0-f300), private).
-Details: [docs/](docs/) and the commit messages.
+First release: LineageOS 23.2 (Android 16) with the November 2026 Android security bulletin, and the
+F300 changes below. Details: [docs/](docs/) and the commit messages.
 
 ### Kernel
 - eBPF and its ARM JIT, cgroup-bpf, bpffs, the BPF socket, netfilter and tc hooks, from the
@@ -30,7 +28,7 @@ Details: [docs/](docs/) and the commit messages.
 - Umount propagation also takes stacked copies of a mount: after a storage reset (boot completion
   after an early unlock) zygote kept a dead FUSE mount and every app lost the shared storage.
 - BPF JIT constant blinding for unprivileged programs (`bpf_jit_harden` starts at 1;
-  `HAVE_EBPF_JIT` is now defined, so the sysctl exists).
+  `HAVE_EBPF_JIT` is defined, so the sysctl exists).
 - cgroup-bpf and compat cgroup2 fixes from the HTC One M8 and A11 22.2 kernels.
 
 ### Android 16 bring-up
@@ -51,7 +49,7 @@ Details: [docs/](docs/) and the commit messages.
 - `ro.bpf.kver_override` for netd and the BPF loaders.
 - Debuggable userdebug with adb from the first boot (keys still required).
 - Native code and the dexpreopted framework built for the Krait CPU (`TARGET_CPU_VARIANT := krait`,
-  as hammerhead); 21.0 built for a generic ARMv7-A.
+  as hammerhead).
 - SELinux enforcing: labels and rules for the new services.
 - No Vulkan driver, and the stub Vulkan HAL now says so (Vulkan 1.0, `vkCreateInstance` fails):
   apps such as KakaoNavi use OpenGL ES instead of aborting.
@@ -91,7 +89,7 @@ Details: [docs/](docs/) and the commit messages.
 - SUPL 2.0 (MS-based) without TLS, which the modem does not use: `wpde.nate.com:7275` (the stock
   server) for SK Telecom SIMs, `supl.google.com:7276` for every other carrier, from the carrier
   config. The framework GNSS parameters come from the device overlay and gps.conf holds only HAL
-  keys (no more bind mount over gps_debug.conf, which overrode the carrier config).
+  keys; there is no gps_debug.conf, which would override the carrier config.
 - GPS week rollover: since 2026-11-01 the modem dates fixes and NMEA sentences 1024 weeks back;
   position timestamps and NMEA dates are corrected against the system clock. No time past the
   modem's GPS week window is injected: mixed with data dated in the window, the true time has

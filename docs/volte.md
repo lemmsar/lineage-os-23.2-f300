@@ -45,8 +45,8 @@ The f300 commits on `phhims`:
   `b=AS` from the carrier policy;
 - ISIM identities and P-CSCFs: from telephony's ISIM records, else (carriers with
   `require_isim_identity`) read from the card, as the RIL can leave the ISIM application unready
-  until an ISIM AUTHENTICATE wakes it, else the last ISIM identity seen for this SIM; the address type octet of the P-CSCF records is decoded and
-  the names are resolved on the IMS network;
+  until an ISIM AUTHENTICATE wakes it, else the last ISIM identity seen for this SIM; the address
+  type octet of the P-CSCF records is decoded and the names are resolved on the IMS network;
 - the VoIP audio mode for every call;
 - the serving LTE cell in `P-Access-Network-Info` of the REGISTER;
 - SIP fixes: each UDP datagram parsed as one message, non-2xx final answers to our INVITEs
@@ -113,8 +113,9 @@ the CarrierConfig values in `rro_overlays/CarrierConfigOverlay` of the device tr
   reads both and sends the format the call uses.
 - Also in the policy: UDP for SIP, no reg-event SUBSCRIBE, the LTE cell identity in
   `P-Access-Network-Info`, `a=maxptime:120` (TTA profile) and `b=AS:49` for AMR-WB (stock client).
-- CarrierConfig: emergency calls not over IMS (on every carrier), the VoLTE switch shown, editable and on by default,
-  no video or Wi-Fi calling, the SUPL server of the stock firmware ([gps.md](gps.md)).
+- CarrierConfig: emergency calls not over IMS (on every carrier), the VoLTE switch shown, editable
+  and on by default, no video or Wi-Fi calling, the SUPL server of the stock firmware
+  ([gps.md](gps.md)).
 
 ## Turning VoLTE off
 

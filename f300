@@ -42,7 +42,8 @@ prepare_clone() {
       die "branch $b not found; clone the whole repository (not --single-branch)"
     fi
   done
-  # Pinned revisions are not always branch tips.
+  # repo fetches each pin by commit id, and git serves a commit that is not a branch tip only
+  # with this setting.
   git -C "$TOP" config uploadpack.allowReachableSHA1InWant true
   if [ -n "$(git -C "$TOP" status --porcelain -- manifests)" ]; then
     say "warning: uncommitted changes in manifests/ are not used; repo reads the committed branch"
@@ -75,11 +76,11 @@ cmd_build() {
     "$NAME-env" nice -n "$NICE" "/mnt/$NAME/scripts/in-container.sh" 2>&1 | tee "$log"
 }
 
-sha_of() {  # <file>
+hash_file() {  # <file>: prints its SHA-256
   if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
-sum_for() {  # <dir> <name>: the checksum SHA256SUMS lists for name
+read_sum() {  # <dir> <name>: the checksum SHA256SUMS lists for name
   awk -v n="$2" '$2 == n { print $1 }' "$1/SHA256SUMS"
 }
 
@@ -94,7 +95,7 @@ cmd_images() {
 
 adb_state() { adb get-state 2>/dev/null || true; }
 
-wait_state() {  # <state> <seconds>
+wait_for_state() {  # <state> <seconds>
   local i=0
   while [ "$(adb_state)" != "$1" ]; do
     i=$((i + 3))
@@ -103,21 +104,21 @@ wait_state() {  # <state> <seconds>
   done
 }
 
-to_recovery() {
+enter_recovery() {
   case "$(adb_state)" in
     recovery) ;;
     device) say "rebooting to recovery"; adb reboot recovery ;;
     *) die "no phone over adb (connect it directly and allow USB debugging)" ;;
   esac
-  wait_state recovery 180
+  wait_for_state recovery 180
   # TWRP re-enumerates USB when it starts MTP; let that pass before talking to it.
   sleep 20
-  wait_state recovery 60
+  wait_for_state recovery 60
 }
 
-# Runs a script in the TWRP shell and fails unless its last output line is OK. (The TWRP adbd does
-# not return the exit status of adb shell.)
-twrp_sh() {  # <script>
+# Runs a script in the TWRP shell and fails unless the script exits with 0. The TWRP adbd does not
+# return the exit status of adb shell, so the script prints it as its last line.
+run_in_twrp() {  # <script>
   local out
   out=$(adb shell "$1; echo RESULT=\$?" | tr -d '\r')
   printf '%s\n' "$out" | grep -v '^RESULT=' || true
@@ -128,7 +129,7 @@ cmd_flash() {
   local src="" gapps="" wipe=0 answer dir sys_sha boot_sha boot_size gz_sha
   while [ $# -gt 0 ]; do
     case "$1" in
-      --gapps) gapps=$2; shift ;;
+      --gapps) [ $# -ge 2 ] || die "--gapps needs a zip"; gapps=$2; shift ;;
       --wipe) wipe=1 ;;
       -*) die "unknown option: $1" ;;
       *) src=$1 ;;
@@ -146,12 +147,12 @@ cmd_flash() {
   fi
   [ -f "$dir/SHA256SUMS" ] && [ -f "$dir/system.raw.img.gz" ] && [ -f "$dir/boot.img" ] \
     || die "$dir needs boot.img, system.raw.img.gz and SHA256SUMS (./f300 images <zip>)"
-  sys_sha=$(sum_for "$dir" system.raw.img)
-  boot_sha=$(sum_for "$dir" boot.img)
-  gz_sha=$(sum_for "$dir" system.raw.img.gz)
+  sys_sha=$(read_sum "$dir" system.raw.img)
+  boot_sha=$(read_sum "$dir" boot.img)
+  gz_sha=$(read_sum "$dir" system.raw.img.gz)
   [ -n "$sys_sha" ] && [ -n "$boot_sha" ] && [ -n "$gz_sha" ] || die "$dir/SHA256SUMS is incomplete"
-  [ "$(sha_of "$dir/boot.img")" = "$boot_sha" ] || die "boot.img does not match SHA256SUMS"
-  [ "$(sha_of "$dir/system.raw.img.gz")" = "$gz_sha" ] || die "system.raw.img.gz does not match SHA256SUMS"
+  [ "$(hash_file "$dir/boot.img")" = "$boot_sha" ] || die "boot.img does not match SHA256SUMS"
+  [ "$(hash_file "$dir/system.raw.img.gz")" = "$gz_sha" ] || die "system.raw.img.gz does not match SHA256SUMS"
   boot_size=$(wc -c < "$dir/boot.img" | tr -d ' ')
   [ "$boot_size" -le 16777216 ] || die "boot.img is larger than the 16 MB boot partition"
   say "images checked: system $sys_sha, boot $boot_sha"
@@ -160,7 +161,7 @@ cmd_flash() {
     read -r answer
     [ "$answer" = yes ] || die "cancelled"
   fi
-  to_recovery
+  enter_recovery
 
   say "copying the images to $STAGE"
   adb shell "rm -rf $STAGE; mkdir -p $STAGE"
@@ -169,10 +170,10 @@ cmd_flash() {
   [ -z "$gapps" ] || adb push "$gapps" "$STAGE/gapps.zip"
 
   say "writing system and boot"
-  twrp_sh "umount /system 2>/dev/null; umount /system_root 2>/dev/null; zcat $STAGE/system.raw.img.gz | dd of=$BLK/system bs=4194304 \
+  run_in_twrp "umount /system 2>/dev/null; umount /system_root 2>/dev/null; zcat $STAGE/system.raw.img.gz | dd of=$BLK/system bs=4194304 \
     && dd if=$STAGE/boot.img of=$BLK/boot bs=1048576 && sync" || die "writing the partitions failed"
   say "checking the partitions"
-  twrp_sh "s=\$(head -c $((SYSTEM_BLOCKS * 4096)) $BLK/system | sha256sum | cut -d' ' -f1); \
+  run_in_twrp "s=\$(head -c $((SYSTEM_BLOCKS * 4096)) $BLK/system | sha256sum | cut -d' ' -f1); \
     b=\$(head -c $boot_size $BLK/boot | sha256sum | cut -d' ' -f1); echo system \$s; echo boot \$b; \
     [ \$s = $sys_sha ] && [ \$b = $boot_sha ]" || die "partition checksums differ from SHA256SUMS; do not reboot, write again"
 
@@ -184,7 +185,7 @@ cmd_flash() {
     say "installing $(basename "$gapps")"
     # The MindTheGapps installer compares its arch with ro.bionic.arch, which TWRP 3.7.0 does not set.
     adb shell "setprop ro.bionic.arch arm; twrp install $STAGE/gapps.zip"
-    twrp_sh 'grep "Updater process ended" /tmp/recovery.log | tail -1 | grep -q "RC=0"' \
+    run_in_twrp 'grep "Updater process ended" /tmp/recovery.log | tail -1 | grep -q "RC=0"' \
       || die "GApps install failed; see adb shell cat /tmp/recovery.log"
   fi
   adb shell "rm -rf $STAGE"
@@ -192,8 +193,8 @@ cmd_flash() {
   adb reboot
 }
 
-# Every f300 project in pinned.xml must name a commit this clone has; a pin that differs from
-# its branch tip is reported (the build still uses the pin).
+# Every f300 project in pinned.xml must name a commit of its branch history in this clone. A pin
+# behind its branch tip is only reported, since the build uses the pin, not the tip.
 cmd_check() {
   prepare_clone
   local line branch sha tip bad=0

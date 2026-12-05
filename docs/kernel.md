@@ -1,7 +1,7 @@
 # Kernel
 
 Branch `kernel` (`kernel/lge/msm8974`, defconfig `lineageos_f300_defconfig`): gyu9907's
-lineage-19.1 kernel (LG 3.4), the 21.0 changes, then the Android 16 port on top.
+lineage-19.1 kernel (LG 3.4) with this port's changes on top.
 
 Android 16 needs eBPF (netd, the tethering and connectivity BPF programs, traffic accounting),
 cgroup-bpf, and a kernel version it accepts. Kernel 3.4 has none of that. The port follows
@@ -39,8 +39,8 @@ kernel.
   f_fs AIO error paths release their locks, and f_fs AIO cancel is serialised with the completion
   worker (a use-after-free at USB disconnect).
 - Umount propagation also takes stacked copies of a mount (side mounts, which upstream avoids
-  since 4.11): after a storage reset (boot completion after an early unlock) zygote kept a dead
-  FUSE mount and every app lost the shared storage.
+  since 4.11): otherwise, after a storage reset (boot completion after an early unlock), zygote
+  keeps a dead FUSE mount and every app loses the shared storage.
 - `net: Fix skb_set_peeked use-after-free bug` (upstream a0a2a6602496, missing from this tree):
   wpa_supplicant reads nl80211 events with `MSG_PEEK`; `skb_set_peeked()` replaced the shared skb
   by a clone and freed it while `__skb_recv_datagram()` kept using it. The double free corrupted
@@ -49,6 +49,12 @@ kernel.
   getsockopt runners skip sockets without a cgroup.
 - Android 16 build: UAPI export lists for `linux/nfc` and `media/`, `xz_wrap` without the BCJ filter
   when the prebuilt xz lacks it.
+- The FAT `time_offset` mount option (from mainline): vold mounts FAT cards with it, and without it
+  microSD cards do not mount.
+- `/proc/config.gz` (`IKCONFIG_PROC`): system_server aborts when it cannot read the kernel
+  configuration.
+- qpnp-charger: the charge pause behind charging control
+  ([charging-control.md](charging-control.md)).
 
 ## Configuration
 

@@ -13,8 +13,8 @@ def load(name, file):
 
 
 zip2img = load("zip2img", "zip2img.py")
-BLOCK = 4096
-PARTITION = 300  # blocks; over 256, so one range can span two of main()'s 1 MiB writes
+BLOCK_BYTES = 4096
+PARTITION_BLOCKS = 300  # over 256, so one range can span two of main()'s 1 MiB writes
 BOOT = b"ANDROID!" + bytes(range(256)) * 4
 # Header (version, blocks written, stash entries, max stash), then the commands.
 TRANSFER_V4 = "4\n5\n0\n0\nerase 2,0,300\nnew 4,0,2,5,7\nzero 2,7,10\nnew 2,10,11\n"
@@ -22,19 +22,20 @@ TRANSFER_V4 = "4\n5\n0\n0\nerase 2,0,300\nnew 4,0,2,5,7\nzero 2,7,10\nnew 2,10,1
 
 def blocks(first, count):
     """system.new.dat content: each block filled with its own number."""
-    return b"".join(i.to_bytes(2, "little") * (BLOCK // 2) for i in range(first, first + count))
+    return b"".join(i.to_bytes(2, "little") * (BLOCK_BYTES // 2)
+                    for i in range(first, first + count))
 
 
 def sparse_image():
     """The image TRANSFER_V4 makes from blocks(0, 5)."""
-    img = bytearray(PARTITION * BLOCK)
+    img = bytearray(PARTITION_BLOCKS * BLOCK_BYTES)
     for pos, n in ((0, 0), (1, 1), (5, 2), (6, 3), (10, 4)):
-        img[pos * BLOCK:(pos + 1) * BLOCK] = blocks(n, 1)
+        img[pos * BLOCK_BYTES:(pos + 1) * BLOCK_BYTES] = blocks(n, 1)
     return bytes(img)
 
 
 def uncompressed(z, name):
-    """Stands in for brotli_stream: the test zip stores system.new.dat as is; uneven chunks."""
+    """Stands in for decompress_brotli: the test zip stores system.new.dat as is; uneven chunks."""
     data = z.read(name)
     for i in range(0, len(data), 5000):
         yield data[i:i + 5000]
@@ -46,15 +47,15 @@ def sha(data):
 
 class Ranges(unittest.TestCase):
     def test_valid(self):
-        self.assertEqual(zip2img.ranges("2,0,10"), [(0, 10)])
-        self.assertEqual(zip2img.ranges("4,0,2,5,7"), [(0, 2), (5, 7)])
-        self.assertEqual(zip2img.ranges("0"), [])
+        self.assertEqual(zip2img.parse_ranges("2,0,10"), [(0, 10)])
+        self.assertEqual(zip2img.parse_ranges("4,0,2,5,7"), [(0, 2), (5, 7)])
+        self.assertEqual(zip2img.parse_ranges("0"), [])
 
     def assertRejected(self, texts, reason):
         for text in texts:
             with self.subTest(text=text):
                 with self.assertRaises(SystemExit) as cm:
-                    zip2img.ranges(text)
+                    zip2img.parse_ranges(text)
                 self.assertEqual(cm.exception.code, f"bad range set: {text} ({reason})")
 
     def test_wrong_count(self):
@@ -82,8 +83,8 @@ class Image(unittest.TestCase):
             z.writestr("system.transfer.list", transfer_list)
             z.writestr("system.new.dat.br", new_dat)
             z.writestr("boot.img", BOOT)
-        with mock.patch.object(zip2img, "brotli_stream", uncompressed), \
-                mock.patch.object(zip2img, "system_blocks", lambda: PARTITION), \
+        with mock.patch.object(zip2img, "decompress_brotli", uncompressed), \
+                mock.patch.object(zip2img, "read_system_blocks", lambda: PARTITION_BLOCKS), \
                 mock.patch.object(sys, "argv", ["zip2img.py", zpath, self.out] + list(flags)), \
                 contextlib.redirect_stdout(io.StringIO()):
             zip2img.main()
@@ -124,7 +125,7 @@ class Image(unittest.TestCase):
     def test_range_over_one_write(self):
         self.convert("4\n270\n0\n0\nnew 2,20,290\n", blocks(0, 270), "--raw")
         self.assertEqual(self.read("system.raw.img"),
-                         bytes(20 * BLOCK) + blocks(0, 270) + bytes(10 * BLOCK))
+                         bytes(20 * BLOCK_BYTES) + blocks(0, 270) + bytes(10 * BLOCK_BYTES))
 
     def test_data_too_short(self):
         self.assertExits("shorter than the transfer list", TRANSFER_V4, blocks(0, 4))

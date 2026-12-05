@@ -1,8 +1,8 @@
-# Android 16 port
+# Porting
 
-What changed from the 21.0 port and why. The commit messages on the branches and in `patches/`
-carry the details. The 21.0 changes are described in the docs of lineage-os-21.0-f300 (private);
-the ones that still apply are on the same branches here.
+How this port is assembled on top of LineageOS 23.2: the sources it adds, the upstream projects it
+patches and the device tree, each with the reason. The commit messages on the component branches
+and in `patches/` carry the details.
 
 ## Base
 
@@ -10,8 +10,8 @@ the ones that still apply are on the same branches here.
 |---|---|
 | Platform | LineageOS lineage-23.2 (Android 16 QPR2, `bp4a`), `--depth=1`, pinned in `manifests/pinned.xml` |
 | Legacy patches | Ultra-Legacy-Hippeastrum `legacy_support_patches` lineage-23.2 (frameworks/base 0009-0012 left out) |
-| Local manifest | LineageOS-UL `android_hardware_qcom_{audio,display,media}` lineage-21.0-caf-msm8974 (the CAF HALs 21.0 built), UL `android_device_qcom_sepolicy` lineage-23.2-legacy, LineageOS `boringssl-compat`, `hardware/broadcom/nfc` and `dtbtool` (lineage-18.1), `timekeep` (lineage-23.2), the msm8974 pickup link in `hardware/qcom-caf/common` |
-| Device, kernel | the 21.0 branches (gyu9907 lineage-19.1 + the 21.0 changes) |
+| Local manifest | LineageOS-UL `android_hardware_qcom_{audio,display,media}` lineage-21.0-caf-msm8974 (they match the LG CAF kernel headers and the gralloc and libqdMetaData layouts the LG camera and Adreno blobs were built against), UL `android_device_qcom_sepolicy` lineage-23.2-legacy, LineageOS `boringssl-compat` (lineage-18.1), `hardware/broadcom/nfc` and `dtbtool` (lineage-18.1, their last branch), `timekeep` (lineage-23.2), the msm8974 pickup link in `hardware/qcom-caf/common`; [`manifests/f300-local.xml`](../manifests/f300-local.xml) gives the reason for each |
+| Device, kernel | gyu9907's lineage-19.1 F300 device and kernel trees with this port's changes, on the component branches ([below](#device), [kernel.md](kernel.md)) |
 | IMS | PhhIms: acroreiser/ims `hammerhead` 4c8006cca3b4 (a fork of phhusson/ims), its submodules rnnoise, WebRTC AEC3 and abseil-cpp at the commits of its gitlinks ([volte.md](volte.md)) |
 | References | Ultra-Legacy-Hippeastrum hammerhead (Nexus 5: MSM8974, LG kernel 3.4, Broadcom) device and kernel lineage-23.2; Oichkatzelesfrettschen lineage-22.2 (HALv1 camera, HTC One M8 kernel fixes) |
 
@@ -40,9 +40,7 @@ the ones that still apply are on the same branches here.
 | hardware/lineage/interfaces | `FastCharge.cpp` prints an `int64_t` with `%ld` (32-bit build error) | `PRId64` |
 | hardware/qcom-caf/common | Both the qcwcn and the Broadcom Wi-Fi namespaces export `wpa_supplicant.conf` | qcwcn only for non-bcmdhd boards |
 | system/sepolicy | The policy tests reject the pre-Treble `device/qcom/sepolicy-legacy` labels | Skipped with `SELINUX_IGNORE_NEVERALLOWS`, as the Android.mk rules did |
-
-packages/modules/adb and bionic, patched on 21.0, need no patch: adbd uses the kernel's f_fs AIO
-backports, and the shims are linked into the blobs instead of `LD_SHIM_LIBS`.
+| vendor/qcom/opensource/power | The msm8974 perf client (the mpctl socket of mpdecision) has `perf_lock_acq()` but no `perf_hint()`, which the common interaction and launch boosts call, so every boost failed | msm8974 boosts as `perf_lock_acq()` resource lists: two cores at 1.1 GHz or more while interacting, four cores at the top frequency during a launch |
 
 ## Device
 
@@ -57,7 +55,7 @@ backports, and the shims are linked into the blobs instead of `LD_SHIM_LIBS`.
 | BPF | `ro.bpf.kver_override=5.4.300` for netd; the kernel reports 4.9.337 to every task and 5.4.300 to the BPF loaders ([kernel.md](kernel.md)) |
 | Linker namespaces | Android 16 always isolates vendor processes: vendor variants of libstdc++, libsqlite, libnetutils and libpower; the camera wrapper and the LG HAL linked against `libshim_camera_parameters` (AOSP CameraParameters) instead of platform libraries; same-process HAL labels for the libraries the Adreno driver loads |
 | Shims | `LD_SHIM_LIBS` is gone: the shims are DT_NEEDED entries of the blobs (patchelf, recorded in the vendor commits and `extract-files.sh`); `libshim_atomic` defines the `android_atomic_*` functions again; the AudioSystem shim for the RIL is `libshim_audiosystem` |
-| HALs | AIDL vibrator, AIDL LiveDisplay (sysfs color calibration), AIDL Wi-Fi (lazy), libbt-vendor through soong config, legacy GNSS HAL and Broadcom NFC HIDL implementation moved into g2-common (LineageOS dropped them), IRadio 1.4 wrapper for the 2013 RIL (from hammerhead), QTI power HAL with tap-to-wake and, on msm8974, interaction and launch boosts as mpdecision perf locks (`perf_lock_acq`: the vendor perf client has no `perf_hint`), health HAL charging control through soong config ([charging-control.md](charging-control.md)), configstore disabled, audio HAL 6.0 |
+| HALs | AIDL vibrator, AIDL LiveDisplay (sysfs color calibration), AIDL Wi-Fi (lazy), libbt-vendor through soong config, legacy GNSS HAL and Broadcom NFC HIDL implementation moved into g2-common (LineageOS dropped them), IRadio 1.4 wrapper for the 2013 RIL (from hammerhead), QTI power HAL with tap-to-wake and the interaction boost through soong config (the msm8974 boosts are a [platform patch](#platform)), health HAL charging control through soong config ([charging-control.md](charging-control.md)), configstore disabled, audio HAL 6.0 |
 | VINTF | Enforced on Android 16: target FCM level 5, a device framework matrix for ILight, IMemtrack and IOemHook |
 | cgroups | Vendor `cgroups.json`: cpuset and memory (v1, /dev/memcg) optional; the platform layout otherwise |
 | SELinux | Enforcing. Labels and rules for the new services, the ODM policy files, the sphal libraries, properties vendor_init may not set, the TimeKeep app and thermal-engine on vndbinder |

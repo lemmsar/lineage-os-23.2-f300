@@ -22,7 +22,7 @@ cameraserver: CameraClient (HALv1) ── CameraHardwareInterface ── camera.
   `CameraDeviceUserShim`, which maps camera2 requests and results onto the camera1 API.
 - Camera1 recording (MediaRecorder with a camera1 app): `ro.camera.record_force_yuv=true` makes
   CameraSource pass YUV frames to the encoder; the encoder cannot read the HAL's camera-source
-  metadata buffers, and mediaserver crashed on them.
+  metadata buffers, and mediaserver crashes on them.
 - **g2-common**: the wrapper is a vendor module in /vendor/lib/hw. Android 16 isolates vendor
   processes from platform libraries, so the wrapper and the LG HAL link `libshim_camera_parameters`
   (AOSP `CameraParameters` with the LG keys) instead of libcamera_client, libgui and libandroid.
@@ -31,8 +31,9 @@ cameraserver: CameraClient (HALv1) ── CameraHardwareInterface ── camera.
   does not have.
 
 The restored code is a port of Oichkatzelesfrettschen's lineage-22.2 (Android 15) work to Android
-16 (the client API from LineageOS-Sony-MSM8994's lineage-23.2), plus the 21.0 fixes; the commit
-messages in `patches/` name each source commit.
+16 (the client API from LineageOS-Sony-MSM8994's lineage-23.2), plus this port's fixes (face
+metadata, a dead provider, camera close and connect errors, configure and JPEG failures); the
+commit messages in `patches/` name each source commit.
 
 ## Video frame rates
 
@@ -62,7 +63,7 @@ of view. The front camera keeps 30 fps at every size.
 
 The wrapper aborts the provider when a vendor call does not return (20 s for
 `take_picture`, 10 s otherwise), init restarts the provider and the camera daemon, and
-cameraserver reports `DEAD_OBJECT` to the app instead of aborting. Untested on 23.2.
+cameraserver reports `DEAD_OBJECT` to the app instead of aborting. Untested.
 
 ```sh
 adb shell dumpsys media.camera | grep -E "CONNECT|DISCONNECT|DIED|EVICT|preview-fps|video-size"
