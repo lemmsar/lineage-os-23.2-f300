@@ -42,7 +42,8 @@ prepare_clone() {
       die "branch $b not found; clone the whole repository (not --single-branch)"
     fi
   done
-  # Pinned revisions are not always branch tips.
+  # repo fetches each pin by commit id, and git serves a commit that is not a branch tip only
+  # with this setting.
   git -C "$TOP" config uploadpack.allowReachableSHA1InWant true
   if [ -n "$(git -C "$TOP" status --porcelain -- manifests)" ]; then
     say "warning: uncommitted changes in manifests/ are not used; repo reads the committed branch"
@@ -115,8 +116,8 @@ to_recovery() {
   wait_state recovery 60
 }
 
-# Runs a script in the TWRP shell and fails unless its last output line is OK. (The TWRP adbd does
-# not return the exit status of adb shell.)
+# Runs a script in the TWRP shell and fails unless the script exits with 0. The TWRP adbd does not
+# return the exit status of adb shell, so the script prints it as its last line.
 twrp_sh() {  # <script>
   local out
   out=$(adb shell "$1; echo RESULT=\$?" | tr -d '\r')
@@ -192,8 +193,8 @@ cmd_flash() {
   adb reboot
 }
 
-# Every f300 project in pinned.xml must name a commit this clone has; a pin that differs from
-# its branch tip is reported (the build still uses the pin).
+# Every f300 project in pinned.xml must name a commit of its branch history in this clone. A pin
+# behind its branch tip is only reported, since the build uses the pin, not the tip.
 cmd_check() {
   prepare_clone
   local line branch sha tip bad=0

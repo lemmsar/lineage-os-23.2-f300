@@ -4,6 +4,8 @@
 # Environment: MANIFEST_BRANCH=<branch of this clone>, SYNC=1|0, JOBS=<parallel jobs>,
 # SYNC_JOBS=<repo sync jobs>, CCACHE_SIZE=<ccache limit>.
 set -eo pipefail
+# The clone that ./f300 build mounts read-only at /mnt/$NAME. The path is spelled out because NAME
+# is set by build.env inside the clone.
 R=/mnt/lineage-os-23.2-f300
 . "$R/build.env"
 export USE_CCACHE=1 CCACHE_EXEC=/usr/bin/ccache CCACHE_DIR=/ccache

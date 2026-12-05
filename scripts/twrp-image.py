@@ -14,6 +14,8 @@ import gzip, hashlib, os, struct, sys, zlib
 
 PARTITION = 16 * 1024 * 1024
 BUMP_MAGIC = bytes.fromhex("41a9e467744d1d1ba429f2ecea655279")
+# v0 boot image header with the QCDT size field: magic; kernel, ramdisk and second stage size and
+# address, tags address, page size, device tree size, unused; name, cmdline, id, extra cmdline.
 HEADER = "<8s10I16s512s32s1024s"
 GZIP_ERRORS = (OSError, EOFError, zlib.error)
 
@@ -72,6 +74,8 @@ def main(boot_path, twrp_path, out_path):
     if not is_twrp(twrp["ramdisk"]):
         sys.exit(f"{twrp_path}: no TWRP ramdisk (arguments swapped?)")
     kernel, ramdisk, dt, ps = boot["kernel"], twrp["ramdisk"], boot["dt"], boot["page_size"]
+    # The header id as mkbootimg computes it: SHA-1 over each section and its length, including
+    # the empty second stage.
     sha = hashlib.sha1()
     for part in (kernel, ramdisk, b"", dt):
         sha.update(part)

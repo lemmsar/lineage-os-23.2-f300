@@ -4,8 +4,8 @@
   scripts/zip2img.py <zip> <output directory> [--raw]
 
 TWRP 3.7.0 on its own kernel cannot run the Android 16 updater (see docs/flashing.md); ./f300 flash
-writes these images instead, with either TWRP. This script does what the updater's
-block_image_update does:
+writes these images instead, from stock TWRP 3.7.0 or from the image of scripts/twrp-image.py.
+This script does what the updater's block_image_update does:
 
   1. system.new.dat.br -> system.new.dat (brotli; the python brotli module or the brotli tool);
   2. the "new" ranges of system.transfer.list, in order, become the raw ext4 image;
@@ -123,7 +123,7 @@ def main():
                     if b > blocks:
                         sys.exit(f"block {b} is beyond the partition ({blocks} blocks)")
                     img.seek(a * BLOCK)
-                    for blk in range(a, b, 256):  # 1 MB at a time
+                    for blk in range(a, b, 256):  # 1 MiB at a time
                         n = min(256, b - blk) * BLOCK
                         chunk = data.read(n)
                         if len(chunk) != n:
