@@ -109,8 +109,9 @@ rewritten.
   ```
 
   Then open a pull request against the component branch and one against `main` with the pin.
-  Pull requests merge with merge commits only (the repository has squash and rebase merges off),
-  so the pinned commits stay in the branch history.
+  Merge the component pull request with a merge commit: a squash merge replaces its commits, and
+  the pin would then name a commit outside the branch history (`./f300 check` fails on that).
+  Pull requests against `main` may be squashed.
 - **Upstream projects (frameworks, system, …):** change `patches/<project>/` and its line in
   `manifests/trees.txt` ([build.md](docs/build.md#manifest-and-patches)).
 - Run `./f300 test` before opening a pull request (the unit tests of `scripts/`; needs only
