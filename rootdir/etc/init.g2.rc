@@ -271,7 +271,7 @@ on boot
 
     # No vmpressure-based adaptive LMK: its false positives kill apps needlessly.
     write /sys/module/lowmemorykiller/parameters/enable_adaptive_lmk 0
-    write /sys/module/lowmemorykiller/parameters/debug_level 0
+    write /sys/module/lowmemorykiller/parameters/debug_level 1
 
     # Wifi firmware reload path
     chown wifi wifi /sys/module/bcmdhd/parameters/firmware_path
