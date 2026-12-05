@@ -1,0 +1,366 @@
+From 737239387f63656db1e7d795f1c797c933e31600 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 11:36:01 +0900
+Subject: [PATCH] sip: drop the bring-up switches
+
+Keep persist.sys.phhims.enabled, ipsec, pcscf and ipsec_debug. Transport, initial port, Via, IP version, Security-Client algorithm, ISIM and ISIM AID overrides go, with their code paths.
+---
+ .../java/me/phh/sip/SipCarrierSettings.kt     |  8 +--
+ .../java/me/phh/sip/SipCommonHeaderBuilder.kt |  9 +--
+ .../main/java/me/phh/sip/SipContactHeaders.kt |  3 +-
+ app/src/main/java/me/phh/sip/SipHandler.kt    | 33 +----------
+ .../main/java/me/phh/sip/SipImsIdentity.kt    |  9 +--
+ app/src/main/java/me/phh/sip/SipIpsecDebug.kt | 30 +---------
+ .../main/java/me/phh/sip/SipIsimCardReader.kt |  9 +--
+ .../java/me/phh/sip/SipRegisterSwitches.kt    | 59 ++-----------------
+ 8 files changed, 18 insertions(+), 142 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+index c168a4b..ceddb3e 100644
+--- a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
++++ b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+@@ -535,8 +535,7 @@ data class SipCarrierSettings(
+     val mccMnc: String get() = policy.mccMnc
+     val isControlSocketUdp: Boolean get() = policy.isControlSocketUdp
+     val transportPolicy: SipTransportPolicy get() = policy.transportPolicy
+-    val ipVersionPolicy: SipIpVersionPolicy
+-        get() = SipRegisterSwitches.ipVersionOverride() ?: policy.ipVersionPolicy
++    val ipVersionPolicy: SipIpVersionPolicy get() = policy.ipVersionPolicy
+     val ipsecSupported: Boolean
+         get() = SipRegisterSwitches.ipsecOverride() ?: policy.ipsecSupported
+     val registrationExpiresSeconds: Int get() = policy.registrationExpiresSeconds
+@@ -642,12 +641,11 @@ data class SipCarrierSettings(
+     fun useSingTelStockPolicy(realm: String, registerTargetRealm: String = realm): Boolean =
+         policy.useSingTelStockPolicy(realm, registerTargetRealm)
+ 
+-    // persist.sys.phhims.sec_client_algs/_ealgs (SipIpsecDebug) replace the policy offer.
+     fun registerSecurityClientAlgs(realm: String, registerTargetRealm: String = realm): List<String> =
+-        SipIpsecDebug.algsOverride() ?: policy.registerSecurityClientAlgs(realm, registerTargetRealm)
++        policy.registerSecurityClientAlgs(realm, registerTargetRealm)
+ 
+     fun registerSecurityClientEalgs(realm: String, registerTargetRealm: String = realm): List<String> =
+-        SipIpsecDebug.ealgsOverride() ?: policy.registerSecurityClientEalgs(realm, registerTargetRealm)
++        policy.registerSecurityClientEalgs(realm, registerTargetRealm)
+ 
+     fun singtelPublicSipUri(number: String): String =
+         policy.singtelPublicSipUri(number)
+diff --git a/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt b/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt
+index 7c303f5..5d8e808 100644
+--- a/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt
++++ b/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt
+@@ -28,16 +28,9 @@ object SipCommonHeaderBuilder {
+             smsIpEnabled = smsIpEnabled,
+             expiresSeconds = expiresSeconds,
+         )
+-        // Via sent-by: the protected server port (TS 24.229), or the source port when
+-        // persist.sys.phhims.via_port=c.
+-        val viaLocal = if (SipRegisterSwitches.viaClientPort()) {
+-            SipContactHeaders.localEndpoint(socket, socket.gLocalPort())
+-        } else {
+-            local
+-        }
+         return SipCommonHeaderUpdate(
+             contact = contact,
+-            headers = SipContactHeaders.viaHeaders(socket, viaLocal),
++            headers = SipContactHeaders.viaHeaders(socket, local),
+         )
+     }
+ }
+diff --git a/app/src/main/java/me/phh/sip/SipContactHeaders.kt b/app/src/main/java/me/phh/sip/SipContactHeaders.kt
+index d7de2ee..c02f726 100644
+--- a/app/src/main/java/me/phh/sip/SipContactHeaders.kt
++++ b/app/src/main/java/me/phh/sip/SipContactHeaders.kt
+@@ -60,9 +60,8 @@ object SipContactHeaders {
+ 
+     fun viaHeaders(socket: SipConnection, localEndpoint: String): SipHeadersMap {
+         val transport = if (socket is SipConnectionTcp) "TCP" else "UDP"
+-        val rport = if (SipRegisterSwitches.viaRport()) ";rport" else ""
+         return """
+-            Via: SIP/2.0/$transport $localEndpoint$rport
++            Via: SIP/2.0/$transport $localEndpoint;rport
+             """.toSipHeadersMap()
+     }
+ }
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index ec526df..33b8ed3 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -149,10 +149,7 @@ class SipHandler(
+     }
+ 
+ 
+-    val isControlSocketUdp: Boolean
+-        get() = SipRegisterSwitches.udpOverride() ?: carrierSettings.useUdpControlSocket()
+-    // persist.sys.phhims.initial_from_port_c: the initial REGISTER socket is the port-c socket.
+-    private var initialRegisterFromPortC = false
++    val isControlSocketUdp = carrierSettings.useUdpControlSocket()
+     val requireNonsessAka = carrierSettings.requireNonsessAka
+ 
+     // Home domain, private and public identity: from the ISIM when its records
+@@ -2312,19 +2309,12 @@ fun onWfcDisabled(reason: String) {
+                 "database=${carrierSettings.transportPolicy} " +
+                 "ipsec=${carrierSettings.ipsecSupported} mss=${carrierSettings.mssSize}",
+         )
+-        Rlog.i(TAG, "Registration switches: ${SipRegisterSwitches.summary()}")
+         plainSocket = if (isControlSocketUdp)
+             SipConnectionUdp(network, pcscfAddr, localAddr)
+         else
+             SipConnectionTcp(network, pcscfAddr, localAddr)
+         connectSipSocketWithWatchdog(plainSocket, 5060, "plain initial")
+-        initialRegisterFromPortC =
+-            plainSocket is SipConnectionUdp && SipRegisterSwitches.initialFromPortC()
+-        socket = if (initialRegisterFromPortC) {
+-            // The initial REGISTER goes out from port-c itself; the protected socket is bound
+-            // to the same port once this one is closed (after the 401).
+-            plainSocket
+-        } else if (plainSocket is SipConnectionTcp)
++        socket = if (plainSocket is SipConnectionTcp)
+                 SipConnectionTcp(network, pcscfAddr, plainSocket.gLocalAddr())
+             else
+                 SipConnectionUdp(network, pcscfAddr, plainSocket.gLocalAddr())
+@@ -2845,15 +2835,6 @@ fun onWfcDisabled(reason: String) {
+         val akaResult = akaChallengeResult.akaResult
+ 
+         plainSocket.close()
+-        if (initialRegisterFromPortC) {
+-            socket = SipConnectionUdp(
+-                network,
+-                pcscfAddr,
+-                plainSocket.gLocalAddr(),
+-                plainSocket.gLocalPort(),
+-            )
+-            Rlog.i(TAG, "Protected UDP socket bound to port-c ${socket.gLocalPort()} of the initial REGISTER")
+-        }
+ 
+         val registerRealmDecision = applyRegisterRealmDecision(registerChallenge.realm)
+         val registerDigestUriRealm = registerRealmDecision.targetRealm
+@@ -3447,16 +3428,6 @@ fun onWfcDisabled(reason: String) {
+         // XXX timeout/retry? notification on fail? receive on thread?
+ 
+         val writer = _writer ?: mainSipWriterForOutbound("REGISTER")
+-        if (SipIpsecDebug.algsOverride() != null || SipIpsecDebug.ealgsOverride() != null) {
+-            Rlog.w(
+-                TAG,
+-                "Security-Client offer overridden by ${SipIpsecDebug.PROP_ALGS}/" +
+-                    "${SipIpsecDebug.PROP_EALGS}: algs=" +
+-                    "${carrierSettings.registerSecurityClientAlgs(realm, registerTargetRealm)} ealgs=" +
+-                    "${carrierSettings.registerSecurityClientEalgs(realm, registerTargetRealm)}",
+-            )
+-        }
+-
+         val msg = SipRegisterRequestBuilder.build(
+             realm = registerTargetRealm,
+             registerHeaders = registerHeaders,
+diff --git a/app/src/main/java/me/phh/sip/SipImsIdentity.kt b/app/src/main/java/me/phh/sip/SipImsIdentity.kt
+index 0fe3650..b75c32c 100644
+--- a/app/src/main/java/me/phh/sip/SipImsIdentity.kt
++++ b/app/src/main/java/me/phh/sip/SipImsIdentity.kt
+@@ -4,7 +4,6 @@ package me.phh.sip
+ import android.content.Context
+ import android.net.InetAddresses
+ import android.os.SystemClock
+-import android.os.SystemProperties
+ import android.telephony.Rlog
+ import android.telephony.TelephonyManager
+ import android.util.Base64
+@@ -35,8 +34,7 @@ internal enum class SipImsIdentitySource {
+  * application if telephony left it DETECTED, see wakeIsim); the ISIM files read
+  * directly (SipIsimCardReader), when telephony has not loaded them; the last
+  * ISIM identity seen for this subscriber (device-protected app storage, keyed
+- * by a hash of the IMSI); the IMSI. persist.sys.phhims.use_isim=false skips the
+- * three ISIM sources.
++ * by a hash of the IMSI); the IMSI.
+  */
+ internal data class SipImsIdentity(
+     val privateIdentity: String,
+@@ -52,7 +50,6 @@ internal data class SipImsIdentity(
+             "publicScheme=${publicIdentity.substringBefore(':')} isimPcscfs=$pcscfs"
+ 
+     companion object {
+-        const val PROP_USE_ISIM = "persist.sys.phhims.use_isim"
+         private const val CACHE_NAME = "isim_identity"
+         private const val ISIM_WAKE_INTERVAL_MS = 5 * 60_000L
+         private const val ISIM_RECORDS_WAIT_MS = 15_000L
+@@ -87,10 +84,6 @@ internal data class SipImsIdentity(
+             readCard: Boolean,
+         ): SipImsIdentity {
+             val derived = derivedFromImsi(imsi, mcc, mnc)
+-            if (!SystemProperties.getBoolean(PROP_USE_ISIM, true)) {
+-                return derived
+-            }
+-
+             val impi = readIsim(tag, "IMPI") { telephonyManager.isimImpi }
+             val domain = readIsim(tag, "DOMAIN") { telephonyManager.isimDomain }
+             val impus = readIsim(tag, "IMPU") { telephonyManager.isimImpu?.toList() }.orEmpty()
+diff --git a/app/src/main/java/me/phh/sip/SipIpsecDebug.kt b/app/src/main/java/me/phh/sip/SipIpsecDebug.kt
+index add7c65..8306a30 100644
+--- a/app/src/main/java/me/phh/sip/SipIpsecDebug.kt
++++ b/app/src/main/java/me/phh/sip/SipIpsecDebug.kt
+@@ -4,30 +4,13 @@ package me.phh.sip
+ import android.os.SystemProperties
+ 
+ /**
+- * IPsec bring-up switches, persist.sys.phhims.*:
+- *
+- * sec_client_algs   comma list replacing the integrity algorithms of the Security-Client
+- *                   offer, e.g. "hmac-md5-96" or "hmac-sha-1-96,hmac-md5-96"
+- * sec_client_ealgs  comma list replacing the encryption algorithms, e.g. "null" to ask the
+- *                   P-CSCF for integrity protection only
+- * ipsec_debug       1: log the four security associations, the layout of the AKA response
+- *                   (tag and length bytes) and, for each key, its length and first two
+- *                   bytes; 2 (development only): also RES, CK and IK in full, to check an
+- *                   ESP capture offline. The keys only protect the registration they come
+- *                   from, but they are secrets of that registration: do not use 2 on a
+- *                   line that is not a test line, and do not share such logs.
+- *
+- * Read at every REGISTER, so a change applies to the next registration attempt.
++ * persist.sys.phhims.ipsec_debug: 1 logs the security associations, the AKA response layout,
++ * key lengths and REGISTER headers; 2 also logs RES, CK and IK in full. The keys are secrets of
++ * the registration: use 2 on test SIMs only.
+  */
+ internal object SipIpsecDebug {
+-    const val PROP_ALGS = "persist.sys.phhims.sec_client_algs"
+-    const val PROP_EALGS = "persist.sys.phhims.sec_client_ealgs"
+     const val PROP_DEBUG = "persist.sys.phhims.ipsec_debug"
+ 
+-    fun algsOverride(): List<String>? = list(PROP_ALGS)
+-
+-    fun ealgsOverride(): List<String>? = list(PROP_EALGS)
+-
+     fun level(): Int = SystemProperties.getInt(PROP_DEBUG, 0)
+ 
+     fun enabled(): Boolean = level() >= 1
+@@ -43,11 +26,4 @@ internal object SipIpsecDebug {
+             "${key.size} bytes, starts " +
+                 key.take(2).joinToString(" ") { "%02x".format(it.toInt() and 0xff) }
+         }
+-
+-    private fun list(prop: String): List<String>? =
+-        SystemProperties.get(prop, "")
+-            .split(',')
+-            .map(String::trim)
+-            .filter(String::isNotEmpty)
+-            .ifEmpty { null }
+ }
+diff --git a/app/src/main/java/me/phh/sip/SipIsimCardReader.kt b/app/src/main/java/me/phh/sip/SipIsimCardReader.kt
+index 387ae8b..f474281 100644
+--- a/app/src/main/java/me/phh/sip/SipIsimCardReader.kt
++++ b/app/src/main/java/me/phh/sip/SipIsimCardReader.kt
+@@ -1,7 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0
+ package me.phh.sip
+ 
+-import android.os.SystemProperties
+ import android.telephony.IccOpenLogicalChannelResponse
+ import android.telephony.Rlog
+ import android.telephony.TelephonyManager
+@@ -16,12 +15,10 @@ import android.telephony.TelephonyManager
+  * logical channel on the ISIM application, SELECTs each EF (TS 31.103 4.2) and
+  * READs it, then closes the channel.
+  *
+- * The ISIM AID is taken from persist.sys.phhims.isim_aid when set, else the
+- * partial AID A0000000871004 (RID + ISIM application code), which a UICC
+- * resolves to its ISIM.
++ * The partial AID A0000000871004 (RID + ISIM application code) selects the
++ * card's ISIM.
+  */
+ internal object SipIsimCardReader {
+-    const val PROP_ISIM_AID = "persist.sys.phhims.isim_aid"
+     private const val PARTIAL_ISIM_AID = "A0000000871004"
+ 
+     private const val EF_IMPI = 0x6F02
+@@ -49,7 +46,7 @@ internal object SipIsimCardReader {
+     private class FileInfo(val size: Int, val recordLength: Int, val records: Int)
+ 
+     fun read(tag: String, telephonyManager: TelephonyManager): Records? {
+-        val aid = SystemProperties.get(PROP_ISIM_AID, "").trim().ifEmpty { PARTIAL_ISIM_AID }
++        val aid = PARTIAL_ISIM_AID
+         val open: IccOpenLogicalChannelResponse? = try {
+             telephonyManager.iccOpenLogicalChannel(aid, 0x00)
+         } catch (t: Throwable) {
+diff --git a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+index d35b792..50295e3 100644
+--- a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
++++ b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+@@ -4,77 +4,26 @@ package me.phh.sip
+ import android.os.SystemProperties
+ 
+ /**
+- * Registration bring-up switches, persist.sys.phhims.*, read at every connect (and the Via
+- * ones at every REGISTER), for trying variants of the sec-agree flow without a rebuild:
+- *
+- * transport           tcp or udp: SIP control transport, for the initial and the protected
+- *                     REGISTER (port-c to port-s), instead of the carrier policy
+- * initial_from_port_c 1: send the initial unprotected REGISTER from the protected client port
+- *                     (port-c of the Security-Client) instead of a separate port (UDP only)
+- * via_rport           0: no "rport" parameter in Via
+- * via_port            c: put the protected client port (the source port) in the Via sent-by
+- *                     instead of the protected server port
+- * ip_version          ipv4, ipv6 or any: preferred address family of the P-CSCF and local
+- *                     address, instead of the carrier policy
+- * ipsec               0: no sec-agree (no Security-Client, no IPsec SAs; the REGISTER with the
+- *                     AKA answer goes to port 5060 in clear), 1: sec-agree, instead of the
+- *                     carrier policy
+- * pcscf               a numeric P-CSCF address, for example 220.103.220.200: register with
+- *                     that P-CSCF instead of the first one of the list (PCO or ISIM); it does
+- *                     not have to be on the list
++ * Registration overrides for tests, read at every connect:
++ * persist.sys.phhims.ipsec 0 or 1 replaces the carrier policy's sec-agree setting;
++ * persist.sys.phhims.pcscf (a numeric address) replaces the P-CSCF selection.
+  */
+ internal object SipRegisterSwitches {
+-    const val PROP_TRANSPORT = "persist.sys.phhims.transport"
+-    const val PROP_INITIAL_FROM_PORT_C = "persist.sys.phhims.initial_from_port_c"
+-    const val PROP_VIA_RPORT = "persist.sys.phhims.via_rport"
+-    const val PROP_VIA_PORT = "persist.sys.phhims.via_port"
+-    const val PROP_IP_VERSION = "persist.sys.phhims.ip_version"
+     const val PROP_IPSEC = "persist.sys.phhims.ipsec"
+     const val PROP_PCSCF = "persist.sys.phhims.pcscf"
+ 
+-    // null: no override.
+     fun pcscfOverride(): String? =
+         SystemProperties.get(PROP_PCSCF, "").trim().takeIf { it.isNotEmpty() }
+ 
+-    // IPv4 dotted quad or IPv6 literal: InetAddress.getByName() then does no DNS lookup.
++    // A literal address, so that InetAddress.getByName() does no DNS lookup.
+     fun isNumericAddress(value: String): Boolean =
+         Regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$").matches(value) ||
+             (value.contains(':') && Regex("^[0-9a-fA-F:.]+$").matches(value))
+ 
+-    // null: no override.
+-    fun udpOverride(): Boolean? =
+-        when (SystemProperties.get(PROP_TRANSPORT, "").trim().lowercase()) {
+-            "udp" -> true
+-            "tcp" -> false
+-            else -> null
+-        }
+-
+-    fun initialFromPortC(): Boolean = SystemProperties.getBoolean(PROP_INITIAL_FROM_PORT_C, false)
+-
+-    fun viaRport(): Boolean = SystemProperties.getBoolean(PROP_VIA_RPORT, true)
+-
+-    fun viaClientPort(): Boolean =
+-        SystemProperties.get(PROP_VIA_PORT, "").trim().equals("c", ignoreCase = true)
+-
+-    fun ipVersionOverride(): SipIpVersionPolicy? =
+-        when (SystemProperties.get(PROP_IP_VERSION, "").trim().lowercase()) {
+-            "ipv4" -> SipIpVersionPolicy.IPV4
+-            "ipv6" -> SipIpVersionPolicy.IPV6
+-            "any" -> SipIpVersionPolicy.ANY
+-            else -> null
+-        }
+-
+     fun ipsecOverride(): Boolean? =
+         when (SystemProperties.get(PROP_IPSEC, "").trim()) {
+             "0" -> false
+             "1" -> true
+             else -> null
+         }
+-
+-    fun summary(): String =
+-        "transport=${SystemProperties.get(PROP_TRANSPORT, "")} " +
+-            "initial_from_port_c=${initialFromPortC()} via_rport=${viaRport()} " +
+-            "via_port=${if (viaClientPort()) "c" else "s"} " +
+-            "ip_version=${SystemProperties.get(PROP_IP_VERSION, "")} " +
+-            "ipsec=${SystemProperties.get(PROP_IPSEC, "")}"
+ }

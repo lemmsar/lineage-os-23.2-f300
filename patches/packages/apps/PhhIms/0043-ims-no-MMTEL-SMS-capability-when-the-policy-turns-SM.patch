@@ -1,0 +1,46 @@
+From aeed9ebf0d1d716c0c7c53e1322efc5f12a87e85 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 11:08:39 +0900
+Subject: [PATCH] ims: no MMTEL SMS capability when the policy turns SMS over
+ IP off
+
+The SMS capability was reported as soon as SIP registered, whatever the
+carrier policy said: telephony then sent each SMS over IMS first, where
+sendSms() refused it, and retried over CS. Report it only when SMS over
+IP is enabled, so telephony sends over CS at once.
+---
+ app/src/main/java/me/phh/ims/PhhMmTelFeature.kt | 6 +++++-
+ app/src/main/java/me/phh/sip/SipHandler.kt      | 3 +++
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index fbb0049..7cd89d9 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -157,7 +157,11 @@ class PhhMmTelFeature(
+             0
+         } else {
+             configuredCapabilities or
+-                if (sipRegistrationReadyForCapabilities) {
++                // No SMS capability when the carrier policy turns SMS over IP off: telephony
++                // then sends over CS at once instead of failing over IMS first.
++                if (sipRegistrationReadyForCapabilities &&
++                    (!this::sipHandler.isInitialized || sipHandler.smsOverIpEnabled())
++                ) {
+                     MmTelCapabilities.CAPABILITY_TYPE_SMS
+                 } else {
+                     0
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 3e1cf25..392a078 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -522,6 +522,9 @@ class SipHandler(
+     private fun effectiveSmsIpEnabled(): Boolean =
+         carrierSettings.smsIpEnabled(imsRegistrationTech) &&
+             carrierAllowsCurrentRoaming()
++
++    // Whether SMS goes over IMS at all (MMTEL SMS capability).
++    fun smsOverIpEnabled(): Boolean = effectiveSmsIpEnabled()
+     var imsReadyCallback: (() -> Unit)? = null
+     var imsFailureCallback: (() -> Unit)? = null
+     var imsRegisteringCallback: ((Int) -> Unit)? = null

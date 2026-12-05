@@ -1,0 +1,107 @@
+From 9e232dfa5e25e7e83f9018970588931cb94a9f17 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 10:32:56 +0900
+Subject: [PATCH] sip: match SDP codec candidates against the codec profiles
+
+The candidate ranking and the "implemented now" checks compared against
+the literals "AMR-WB"/16000 and "AMR"/8000, while the selection code
+next to them used SipAudioCodecs.AMR_WB and AMR_NB. Compare against the
+profiles everywhere through one helper, so the logs and the selection
+cannot drift apart if a profile changes. Same results as before.
+---
+ app/src/main/java/me/phh/sip/SipAudioCodec.kt | 43 +++++++------------
+ 1 file changed, 16 insertions(+), 27 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/sip/SipAudioCodec.kt b/app/src/main/java/me/phh/sip/SipAudioCodec.kt
+index 9d4673a..3c704c3 100644
+--- a/app/src/main/java/me/phh/sip/SipAudioCodec.kt
++++ b/app/src/main/java/me/phh/sip/SipAudioCodec.kt
+@@ -64,6 +64,12 @@ internal data class RemoteAudioCodecCandidate(
+ )
+ 
+ internal object SipAudioCodecSdpLogger {
++    private fun RemoteAudioCodecCandidate.isCodec(audioCodec: NegotiatedAudioCodec): Boolean =
++        codec == audioCodec.sdpCodecName && rate == audioCodec.rtpClockRate
++
++    private fun RemoteAudioCodecCandidate.isImplementedNow(): Boolean =
++        isCodec(SipAudioCodecs.AMR_NB) || isCodec(SipAudioCodecs.AMR_WB)
++
+     fun parseRemoteAudioCodecCandidates(sdp: List<String>): List<RemoteAudioCodecCandidate> {
+         val mediaPayloads = sdp.firstOrNull { it.startsWith("m=audio ") }
+             ?.split("\\s+".toRegex())
+@@ -121,10 +127,10 @@ internal object SipAudioCodecSdpLogger {
+         val octetAligned = SipAmrFmtp.octetAligned(fmtp)
+         return when {
+             candidate.codec == "EVS" -> 600 + ((candidate.rate ?: 0) / 1000)
+-            candidate.codec == "AMR-WB" && candidate.rate == 16000 && octetAligned -> 520
+-            candidate.codec == "AMR-WB" && candidate.rate == 16000 -> 500
+-            candidate.codec == "AMR" && candidate.rate == 8000 && !octetAligned -> 300
+-            candidate.codec == "AMR" && candidate.rate == 8000 -> 250
++            candidate.isCodec(SipAudioCodecs.AMR_WB) && octetAligned -> 520
++            candidate.isCodec(SipAudioCodecs.AMR_WB) -> 500
++            candidate.isCodec(SipAudioCodecs.AMR_NB) && !octetAligned -> 300
++            candidate.isCodec(SipAudioCodecs.AMR_NB) -> 250
+             candidate.codec == "PCMA" && candidate.rate == 8000 -> 210
+             candidate.codec == "PCMU" && candidate.rate == 8000 -> 200
+             candidate.codec == "TELEPHONE-EVENT" -> 0
+@@ -137,9 +143,7 @@ internal object SipAudioCodecSdpLogger {
+         if (SipAmrFmtp.octetAligned(candidate.fmtp)) {
+             flags += "octet-align"
+         }
+-        if ((candidate.codec == "AMR" && candidate.rate == 8000) ||
+-            (candidate.codec == "AMR-WB" && candidate.rate == 16000)
+-        ) {
++        if (candidate.isImplementedNow()) {
+             flags += "implemented-now"
+         }
+         return buildString {
+@@ -170,18 +174,12 @@ internal object SipAudioCodecSdpLogger {
+ 
+     fun bestKnownWidebandCandidate(sdp: List<String>): RemoteAudioCodecCandidate? =
+         parseRemoteAudioCodecCandidates(sdp)
+-            .filter {
+-                it.codec == SipAudioCodecs.AMR_WB.sdpCodecName &&
+-                    it.rate == SipAudioCodecs.AMR_WB.rtpClockRate
+-            }
++            .filter { it.isCodec(SipAudioCodecs.AMR_WB) }
+             .minByOrNull { it.offeredOrder }
+ 
+     fun bestCurrentlyImplementedCandidate(sdp: List<String>): RemoteAudioCodecCandidate? =
+         parseRemoteAudioCodecCandidates(sdp)
+-            .filter {
+-                it.codec == SipAudioCodecs.AMR_NB.sdpCodecName &&
+-                    it.rate == SipAudioCodecs.AMR_NB.rtpClockRate
+-            }
++            .filter { it.isCodec(SipAudioCodecs.AMR_NB) }
+             .minWithOrNull(
+                 compareBy<RemoteAudioCodecCandidate> { SipAmrFmtp.octetAligned(it.fmtp) }
+                     .thenBy { it.offeredOrder },
+@@ -189,14 +187,8 @@ internal object SipAudioCodecSdpLogger {
+ 
+     fun widebandDiagnosticSummary(sdp: List<String>): String {
+         val candidates = parseRemoteAudioCodecCandidates(sdp)
+-        val amrWbCandidates = candidates.filter {
+-            it.codec == SipAudioCodecs.AMR_WB.sdpCodecName &&
+-                it.rate == SipAudioCodecs.AMR_WB.rtpClockRate
+-        }
+-        val amrNbCandidates = candidates.filter {
+-            it.codec == SipAudioCodecs.AMR_NB.sdpCodecName &&
+-                it.rate == SipAudioCodecs.AMR_NB.rtpClockRate
+-        }
++        val amrWbCandidates = candidates.filter { it.isCodec(SipAudioCodecs.AMR_WB) }
++        val amrNbCandidates = candidates.filter { it.isCodec(SipAudioCodecs.AMR_NB) }
+         val telephoneEvent16000 = candidates.filter {
+             it.codec == "TELEPHONE-EVENT" &&
+                 it.rate == SipAudioCodecs.AMR_WB.rtpClockRate
+@@ -225,10 +217,7 @@ internal object SipAudioCodecSdpLogger {
+         }
+ 
+         val implementedNowPayloads = candidates
+-            .filter {
+-                (it.codec == "AMR" && it.rate == 8000) ||
+-                    (it.codec == "AMR-WB" && it.rate == 16000)
+-            }
++            .filter { it.isImplementedNow() }
+             .map { it.payload }
+ 
+         val futureRanked = candidates

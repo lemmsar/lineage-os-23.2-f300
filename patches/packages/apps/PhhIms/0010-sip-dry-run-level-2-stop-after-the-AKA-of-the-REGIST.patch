@@ -1,0 +1,186 @@
+From c07cb241fcc398df94e5bbb73062012a6af16013 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 00:03:48 +0900
+Subject: [PATCH] sip: dry run level 2: stop after the AKA of the REGISTER
+ challenge
+
+The zero-challenge AKA probe of the dry run fails in any case (the card
+rejects the AUTN), and on the F300 qcril such a rejection looks like any
+RIL failure: GENERIC_FAILURE with SW 00 00. Only a real network challenge
+shows whether the SIM authentication works.
+
+persist.sys.phhims.dry_run=2 runs the level 1 diagnostics, then sends the
+initial unprotected REGISTER, runs the AKA of the 401 challenge on the
+USIM, logs the outcome (RES/CK/IK lengths, or the AUTS of a
+synchronization failure, or the error) with the challenge realm, qop and
+Security-Server, and stops before the authenticated REGISTER. Nothing is
+registered. The dry run also resolves the ISIM P-CSCF names, and the probe
+comment says how to read the radio log.
+---
+ app/src/main/java/me/phh/sip/SipDryRun.kt  | 76 ++++++++++++++++++----
+ app/src/main/java/me/phh/sip/SipHandler.kt | 25 +++++--
+ 2 files changed, 83 insertions(+), 18 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/sip/SipDryRun.kt b/app/src/main/java/me/phh/sip/SipDryRun.kt
+index ee79331..29f9e6a 100644
+--- a/app/src/main/java/me/phh/sip/SipDryRun.kt
++++ b/app/src/main/java/me/phh/sip/SipDryRun.kt
+@@ -10,17 +10,24 @@ import android.util.Base64
+ import java.net.InetAddress
+ 
+ /**
+- * Bring-up diagnostics without registering.
++ * Bring-up diagnostics without registering, persist.sys.phhims.dry_run:
+  *
+- * With persist.sys.phhims.dry_run=1 the stack requests the IMS bearer as usual,
+- * then logs what it would register with (bearer, identities, P-CSCF candidates,
+- * DNS answers of the IMS network, an AKA probe of the USIM and ISIM) and stops
+- * before opening any SIP socket. The bearer stays up for inspection.
++ * 1: request the IMS bearer as usual, log what the stack would register with
++ *    (bearer, identities, P-CSCF candidates, DNS answers of the IMS network, an
++ *    AKA probe of the USIM and ISIM) and stop before opening any SIP socket. The
++ *    bearer stays up for inspection.
++ * 2: the same, then send the initial (unprotected) REGISTER, run the AKA of the
++ *    401 challenge on the USIM and log the outcome, and stop before the
++ *    authenticated REGISTER: the network has authenticated nothing, so nothing is
++ *    registered.
+  */
+ internal object SipDryRun {
+     const val PROP_DRY_RUN = "persist.sys.phhims.dry_run"
+ 
+-    fun enabled(): Boolean = SystemProperties.getBoolean(PROP_DRY_RUN, false)
++    const val LEVEL_BEARER = 1
++    const val LEVEL_CHALLENGE = 2
++
++    fun level(): Int = SystemProperties.getInt(PROP_DRY_RUN, 0)
+ 
+     fun report(
+         tag: String,
+@@ -41,10 +48,12 @@ internal object SipDryRun {
+         Rlog.w(tag, "Dry run: identity ${identity.logSummary()}")
+         Rlog.w(tag, "Dry run: P-CSCF candidates=$pcscfCandidates endpoint=${describe(endpoint)}")
+ 
+-        listOf(
+-            identity.homeDomain,
+-            "ims.mnc$mnc.mcc$mcc.pub.3gppnetwork.org",
+-            "ims.mnc$mnc.mcc$mcc.3gppnetwork.org",
++        (
++            listOf(
++                identity.homeDomain,
++                "ims.mnc$mnc.mcc$mcc.pub.3gppnetwork.org",
++                "ims.mnc$mnc.mcc$mcc.3gppnetwork.org",
++            ) + identity.pcscfs
+         ).distinct().forEach { name ->
+             val answer = try {
+                 network.getAllByName(name).joinToString { it.hostAddress ?: "?" }
+@@ -56,7 +65,42 @@ internal object SipDryRun {
+ 
+         akaProbe(tag, telephonyManager, TelephonyManager.APPTYPE_USIM, "USIM")
+         akaProbe(tag, telephonyManager, TelephonyManager.APPTYPE_ISIM, "ISIM")
+-        Rlog.w(tag, "Dry run: stopping before SIP; clear $PROP_DRY_RUN and reboot to register")
++        if (level() < LEVEL_CHALLENGE) {
++            Rlog.w(tag, "Dry run: stopping before SIP; clear $PROP_DRY_RUN and reboot to register")
++        }
++    }
++
++    fun reportChallenge(
++        tag: String,
++        telephonyManager: TelephonyManager,
++        challengeResponse: SipResponse,
++        challenge: SipRegisterChallenge,
++    ) {
++        Rlog.w(
++            tag,
++            "Dry run: ${challengeResponse.statusCode} to the initial REGISTER: " +
++                "realm=${challenge.realm} qop=${challenge.qop} " +
++                "security-server=${challengeResponse.headers["security-server"]}",
++        )
++        val outcome = try {
++            when (val result = sipAkaChallengeForRegistration(telephonyManager, challenge.nonceB64)) {
++                is SipAkaChallengeResult.Success ->
++                    "success: RES ${result.akaResult.res.size} bytes, CK ${result.akaResult.ck.size}, " +
++                        "IK ${result.akaResult.ik.size}"
++                is SipAkaChallengeResult.SynchronizationFailure ->
++                    "synchronization failure, AUTS ${result.auts.size} bytes: the card verified the " +
++                        "challenge, its sequence number is ahead of the network's (resynchronized " +
++                        "by the first real registration)"
++            }
++        } catch (t: Throwable) {
++            "failed: ${t.message}"
++        }
++        Rlog.w(tag, "Dry run: USIM AKA with the network challenge: $outcome")
++        Rlog.w(
++            tag,
++            "Dry run: stopping before the authenticated REGISTER, nothing is registered; " +
++                "clear $PROP_DRY_RUN and reboot to register",
++        )
+     }
+ 
+     private fun describe(endpoint: ImsNetworkEndpointResolution): String =
+@@ -69,9 +113,13 @@ internal object SipDryRun {
+ 
+     /*
+      * AUTHENTICATE with an all-zero RAND and AUTN. The application rejects the AUTN
+-     * (MAC failure, no counter or sequence number changes), so this only shows whether
+-     * the RIL passes EAP-AKA authentication to that application at all: a null result
+-     * is explained by the SIM_AUTHENTICATION error in the radio log.
++     * (MAC failure, no counter or sequence number changes), so the result is null in
++     * any case; what tells whether the RIL passes the request to the card is the radio
++     * log. The F300 qcril answers a request it rejects itself without a payload
++     * (rild logs "Invalid response: NULL" within a few ms); one the card rejected comes
++     * back after the card round trip as GENERIC_FAILURE with SW 00 00, as qcril drops
++     * the status words of a failed QMI authentication. LEVEL_CHALLENGE gives the
++     * real answer.
+      */
+     private fun akaProbe(tag: String, telephonyManager: TelephonyManager, appType: Int, label: String) {
+         val challenge = byteArrayOf(16) + ByteArray(16) + byteArrayOf(16) + ByteArray(16)
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index dda90dd..a72073f 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -2136,7 +2136,7 @@ fun onWfcDisabled(reason: String) {
+             network = network,
+             simPcscfs = simPcscfAddrs,
+         )
+-        if (SipDryRun.enabled()) {
++        if (SipDryRun.level() > 0) {
+             SipDryRun.report(
+                 tag = TAG,
+                 telephonyManager = subTelephonyManager,
+@@ -2148,9 +2148,13 @@ fun onWfcDisabled(reason: String) {
+                 mcc = mcc,
+                 mnc = mnc,
+             )
+-            // Undo the registering state reported above.
+-            imsFailureCallback?.invoke()
+-            return false
++            if (SipDryRun.level() < SipDryRun.LEVEL_CHALLENGE ||
++                endpoint !is ImsNetworkEndpointResolution.Success
++            ) {
++                // Undo the registering state reported above.
++                imsFailureCallback?.invoke()
++                return false
++            }
+         }
+         when (endpoint) {
+             is ImsNetworkEndpointResolution.Success -> {
+@@ -2675,6 +2679,19 @@ fun onWfcDisabled(reason: String) {
+         clientSpiC: IpSecManager.SecurityParameterIndex,
+     ) {
+         val plainRegisterChallenge = readPlainRegisterChallenge() ?: return
++        if (SipDryRun.level() >= SipDryRun.LEVEL_CHALLENGE) {
++            SipDryRun.reportChallenge(
++                tag = TAG,
++                telephonyManager = subTelephonyManager,
++                challengeResponse = plainRegisterChallenge.plainRegReply,
++                challenge = plainRegisterChallenge.registerChallenge,
++            )
++            plainSocket.close()
++            dropImsConnection("dry run stopped after the REGISTER challenge", notifyFramework = false)
++            // Undo the registering state reported when the connect started.
++            imsFailureCallback?.invoke()
++            return
++        }
+         var plainRegReply = plainRegisterChallenge.plainRegReply
+         var registerChallenge = plainRegisterChallenge.registerChallenge
+         val akaChallengeResult = resolveAkaRegisterChallenge(

@@ -1,4 +1,4 @@
-From d141cb8f357b4d8c91128216d106f34e3349fb5c Mon Sep 17 00:00:00 2001
+From 5598dc857d69b8e5c7d1e9af4bb725f5c0893140 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 7 Nov 2026 01:56:16 +0900
 Subject: [PATCH] backuptool: find the ROM version without a /product mount

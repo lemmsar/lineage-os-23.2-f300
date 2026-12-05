@@ -1,0 +1,122 @@
+From 113764124442a790c13f4b631b6e8212be27cf4d Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 00:48:40 +0900
+Subject: [PATCH] sip: SK Telecom: ISIM identity only, no retry timer after 403
+
+With the IMSI-derived identity SK Telecom answers the first REGISTER with
+403 (Reason: SIP;cause=3201;text="DTPF-0/CXS:CX-DIAMETER RESULT ERROR"),
+and the stack retried every 30 to 60 s.
+
+- New policy key require_isim_identity: when set and no ISIM identity is
+  available (telephony, card read, cache), do not send REGISTER; report
+  deregistered and retry the connect with the usual back-off (no network
+  traffic while waiting).
+- SK Telecom: require_isim_identity=true and
+  registration_403_pcscf_policy=PERMANENT_STOP, the stock profile's
+  perm_stop: no retry timer after a 403. The next attempt comes with a new
+  IMS bearer or the periodic REGISTER alarm (50 minutes).
+- The permanent-stop path now also reports the deregistration, as the
+  registering state was reported when the connect started.
+---
+ .../java/me/phh/sip/SipCarrierPolicyOverlay.kt    |  2 ++
+ .../main/java/me/phh/sip/SipCarrierSettings.kt    |  4 +++-
+ app/src/main/java/me/phh/sip/SipHandler.kt        | 15 ++++++++++++++-
+ app/src/main/res/xml/sip_carrier_policies.xml     |  8 ++++++++
+ 4 files changed, 27 insertions(+), 2 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt b/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
+index ae4cae0..b470b26 100644
+--- a/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
++++ b/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
+@@ -207,6 +207,8 @@ internal data class SipCarrierPolicyOverlay(
+                 ?.toSet()
+                 ?: base.audioCodecs,
+             evsEnabled = booleans["evs_enabled"] ?: base.evsEnabled,
++            requireIsimIdentity = booleans["require_isim_identity"]
++                ?: base.requireIsimIdentity,
+             sdpMaxptimeMs = longs["sdp_maxptime_ms"]
+                 ?.takeIf { it in 20L..1000L }
+                 ?.toInt()
+diff --git a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+index d0ce635..5cc30f1 100644
+--- a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
++++ b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+@@ -280,6 +280,7 @@ data class SipCarrierPolicy(
+     val audioCodecs: Set<String> = emptySet(),
+     val evsEnabled: Boolean = false,
+     val sdpMaxptimeMs: Int = DEFAULT_SDP_MAXPTIME_MS,
++    val requireIsimIdentity: Boolean = false,
+     val emergencyDomain: String? = null,
+     val emergencyCsfbStatusRules: Set<String> = emptySet(),
+     val noSimEmergencyDomain: String? = null,
+@@ -589,7 +590,8 @@ data class SipCarrierSettings(
+             "regExpires=${policy.registrationExpiresSeconds} " +
+             "sessionExpires=${policy.sessionExpiresSeconds} minSe=${policy.minSeSeconds} " +
+             "mss=${policy.mssSize} codecs=${policy.audioCodecs} evs=${policy.evsEnabled} " +
+-            "maxptime=${policy.sdpMaxptimeMs} " +
++            "maxptime=${policy.sdpMaxptimeMs} requireIsim=${policy.requireIsimIdentity} " +
++            "on403=${policy.registrationRecoveryPolicy.forbiddenPcscfPolicy} " +
+             "csfb=${policy.inviteFailurePolicy.csfbStatusRules}"
+     }
+ 
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index a50e234..1bbb5e6 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -2161,6 +2161,16 @@ fun onWfcDisabled(reason: String) {
+                 return false
+             }
+         }
++        if (carrierSettings.policy.requireIsimIdentity && !imsIdentity.fromIsim) {
++            // The carrier rejects the IMSI-derived identity (SK Telecom: 403 on the first
++            // REGISTER); wait for the ISIM instead of sending a REGISTER that will fail.
++            failConnectAndRetry(
++                "No ISIM identity (telephony, card read and cache all failed) and the carrier " +
++                    "does not accept the IMSI-derived one",
++                blockCurrentPcscf = false,
++            )
++            return false
++        }
+         when (endpoint) {
+             is ImsNetworkEndpointResolution.Success -> {
+                 localAddr = endpoint.localAddr
+@@ -2595,9 +2605,12 @@ fun onWfcDisabled(reason: String) {
+             val reason = "REGISTER $status requested permanent stop"
+             Rlog.w(
+                 TAG,
+-                "$reason for the current IMS session",
++                "$reason for the current IMS session: no retry timer; the next attempt comes " +
++                    "with a new IMS bearer or the periodic REGISTER alarm",
+             )
+             dropImsConnection(reason)
++            // Undo the registering state reported when the connect started.
++            imsFailureCallback?.invoke()
+             return
+         }
+ 
+diff --git a/app/src/main/res/xml/sip_carrier_policies.xml b/app/src/main/res/xml/sip_carrier_policies.xml
+index 5908862..57643d9 100644
+--- a/app/src/main/res/xml/sip_carrier_policies.xml
++++ b/app/src/main/res/xml/sip_carrier_policies.xml
+@@ -81,6 +81,12 @@
+          (IPsec hmac-sha-1-96/aes-cbc, AKAv1-MD5 with qop when the challenge
+          offers it). If REGISTER fails they are the first knobs to try:
+          require_nonsess_aka=true (as for LG U+), then ipsec_supported=false.
++         require_isim_identity: the network answers 403 (Cx "DIAMETER RESULT ERROR") to the
++         IMSI-derived identity; register only with the ISIM identity (telephony records, card
++         read or cache).
++         registration_403_pcscf_policy=PERMANENT_STOP: as the stock profile (perm_stop), no
++         retry timer after a 403; the next attempt comes with a new IMS bearer or the periodic
++         REGISTER alarm.
+          registration_expires_seconds: ask for one hour instead of the profile's 600000 s,
+          so that a registration the stack can no longer refresh (crash, switched off without
+          de-REGISTER) lapses within an hour instead of keeping incoming calls on IMS for days.
+@@ -92,6 +98,8 @@
+         <string name="outgoing_pani_policy" value="LTE_CELL_IDENTITY" />
+         <long name="sdp_maxptime_ms" value="120" />
+         <long name="registration_expires_seconds" value="3600" />
++        <boolean name="require_isim_identity" value="true" />
++        <string name="registration_403_pcscf_policy" value="PERMANENT_STOP" />
+     </carrier>
+ 
+     <!-- AOSP canonical carrierId 31. -->

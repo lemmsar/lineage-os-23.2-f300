@@ -1,0 +1,241 @@
+From 16d62ac1ddd82ae1677038c6eba6d6feca4ba590 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Mon, 2 Nov 2026 15:36:12 +0900
+Subject: [PATCH] camera2 legacy: offer the fixed video frame rates of Qualcomm
+ HAL1 cameras
+
+CameraX, and so Aperture, picks a video frame rate among the fixed ranges
+in CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES only. The F300 HAL lists
+(1000,30000) and (10000,30000) as preview fps ranges and no fixed one, so
+Aperture found no frame rate for any video quality and stopped when it
+switched to video or to the front camera.
+
+Qualcomm HAL1 cameras accept any part of a listed range in setParameters
+and run preview and video at a fixed N fps for preview-fps-range
+N000,N000: the LG msm8974 HAL runs both cameras at 30, 24 and 15 fps that
+way. The parameters do not say so reliably (QCamera2 reports
+"frame-rate-fixed" in preview-frame-rate-modes, the LG HAL has no such
+key), so a device declares it with ro.camera.legacy.fixed_fps_ranges=true.
+
+With the property, advertise [15,15], [24,24] and [30,30] where the rate
+is in preview-frame-rate-values and a listed range covers it, and pass a
+request for one of them to the HAL as that preview-fps-range. The shim
+reads the parameters at open so that the request templates skip exactly
+these ranges and keep choosing among the ones the HAL lists. Without the
+property nothing changes.
+---
+ .../camera2/legacy/CameraDeviceUserShim.java  | 25 ++++++---
+ .../camera2/legacy/LegacyMetadataMapper.java  | 22 ++++++--
+ .../camera2/legacy/LegacyRequestMapper.java   | 54 +++++++++++++++++++
+ 3 files changed, 90 insertions(+), 11 deletions(-)
+
+diff --git a/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java b/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
+index ba4b3492f..69b440652 100644
+--- a/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
++++ b/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
+@@ -85,17 +85,19 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+     private boolean mConfiguring;
+     private final SparseArray<Surface> mSurfaces;
+     private final CameraCharacteristics mCameraCharacteristics;
++    private final List<Integer> mUnlistedFixedFps;
+     private final CameraLooper mCameraInit;
+     private final CameraCallbackThread mCameraCallbacks;
+ 
+ 
+     protected CameraDeviceUserShim(int cameraId, LegacyCameraDevice legacyCamera,
+-            CameraCharacteristics characteristics, CameraLooper cameraInit,
+-            CameraCallbackThread cameraCallbacks) {
++            CameraCharacteristics characteristics, List<Integer> unlistedFixedFps,
++            CameraLooper cameraInit, CameraCallbackThread cameraCallbacks) {
+         mLegacyDevice = legacyCamera;
+         mConfiguring = false;
+         mSurfaces = new SparseArray<Surface>();
+         mCameraCharacteristics = characteristics;
++        mUnlistedFixedFps = unlistedFixedFps;
+         mCameraInit = cameraInit;
+         mCameraCallbacks = cameraCallbacks;
+ 
+@@ -421,12 +423,23 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+             // Camera2 clients suppress shutter sounds through the API1 connection.
+             legacyCamera.disableShutterSound();
+ 
++            List<Integer> unlistedFixedFps = new ArrayList<>();
++            if (LegacyRequestMapper.offersUnlistedFixedFps()) {
++                try {
++                    unlistedFixedFps =
++                            LegacyRequestMapper.getUnlistedFixedFps(legacyCamera.getParameters());
++                } catch (RuntimeException e) {
++                    throw new ServiceSpecificException(ICameraService.ERROR_INVALID_OPERATION,
++                            "Unable to get initial parameters: " + e.getMessage());
++                }
++            }
++
+             CameraCallbackThread threadCallbacks = new CameraCallbackThread(callbacks);
+             try {
+                 LegacyCameraDevice device = new LegacyCameraDevice(
+                         cameraId, legacyCamera, characteristics, threadCallbacks);
+-                return new CameraDeviceUserShim(cameraId, device, characteristics, init,
+-                        threadCallbacks);
++                return new CameraDeviceUserShim(cameraId, device, characteristics,
++                        unlistedFixedFps, init, threadCallbacks);
+             } catch (RuntimeException e) {
+                 threadCallbacks.close();
+                 throw e;
+@@ -769,8 +782,8 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+ 
+         CameraMetadataNative template;
+         try {
+-            template =
+-                    LegacyMetadataMapper.createRequestTemplate(mCameraCharacteristics, templateId);
++            template = LegacyMetadataMapper.createRequestTemplate(mCameraCharacteristics,
++                    templateId, mUnlistedFixedFps);
+         } catch (IllegalArgumentException e) {
+             String err = "createDefaultRequest - invalid templateId specified";
+             Log.e(TAG, err);
+diff --git a/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java b/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java
+index 4b40cd609..9a2b733d7 100644
+--- a/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java
++++ b/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java
+@@ -418,13 +418,19 @@ public class LegacyMetadataMapper {
+             if (rangesSize <= 0) {
+                 throw new AssertionError("At least one FPS range must be supported.");
+             }
+-            Range<Integer>[] ranges = new Range[rangesSize];
++            // Fixed video rates the HAL supports without listing them as a range; camera2
++            // video apps (CameraX) choose a frame rate among the fixed ranges only.
++            List<Integer> fixedFps = LegacyRequestMapper.getUnlistedFixedFps(p);
++            Range<Integer>[] ranges = new Range[rangesSize + fixedFps.size()];
+             int i = 0;
+             for (int[] r : fpsRanges) {
+                 ranges[i++] = Range.create(
+                         (int) Math.floor(r[Camera.Parameters.PREVIEW_FPS_MIN_INDEX] / 1000.0),
+                         (int) Math.ceil(r[Camera.Parameters.PREVIEW_FPS_MAX_INDEX] / 1000.0));
+             }
++            for (int fps : fixedFps) {
++                ranges[i++] = Range.create(fps, fps);
++            }
+             m.set(CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES, ranges);
+         }
+ 
+@@ -1246,6 +1252,7 @@ public class LegacyMetadataMapper {
+      *
+      * @param c a non-{@code null} camera characteristics for this camera
+      * @param templateId a non-negative template ID
++     * @param unlistedFixedFps the {@link LegacyRequestMapper#getUnlistedFixedFps} of the camera
+      *
+      * @return a non-{@code null} request template
+      *
+@@ -1254,7 +1261,7 @@ public class LegacyMetadataMapper {
+      * @see android.hardware.camera2.CameraDevice#TEMPLATE_MANUAL
+      */
+     public static CameraMetadataNative createRequestTemplate(
+-            CameraCharacteristics c, int templateId) {
++            CameraCharacteristics c, int templateId, List<Integer> unlistedFixedFps) {
+         if (!ArrayUtils.contains(sAllowedTemplates, templateId)) {
+             throw new IllegalArgumentException("templateId out of range");
+         }
+@@ -1375,10 +1382,15 @@ public class LegacyMetadataMapper {
+             Range<Integer>[] availableFpsRange = c.
+                     get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+ 
+-            // Pick FPS range with highest max value, tiebreak on higher min value
+-            Range<Integer> bestRange = availableFpsRange[0];
++            // Pick FPS range with highest max value, tiebreak on higher min value. The fixed
++            // ranges that mapControlAe adds for unlistedFixedFps are left for apps to request, so
++            // the defaults keep the HAL's own ranges.
++            Range<Integer> bestRange = null;
+             for (Range<Integer> r : availableFpsRange) {
+-                if (bestRange.getUpper() < r.getUpper()) {
++                if (r.getLower().equals(r.getUpper()) && unlistedFixedFps.contains(r.getUpper())) {
++                    continue;
++                }
++                if (bestRange == null || bestRange.getUpper() < r.getUpper()) {
+                     bestRange = r;
+                 } else if (bestRange.getUpper() == r.getUpper() &&
+                         bestRange.getLower() < r.getLower()) {
+diff --git a/core/java/android/hardware/camera2/legacy/LegacyRequestMapper.java b/core/java/android/hardware/camera2/legacy/LegacyRequestMapper.java
+index c9cb0e0d6..74f857e0b 100644
+--- a/core/java/android/hardware/camera2/legacy/LegacyRequestMapper.java
++++ b/core/java/android/hardware/camera2/legacy/LegacyRequestMapper.java
+@@ -24,6 +24,7 @@ import android.hardware.camera2.params.MeteringRectangle;
+ import android.hardware.camera2.utils.ListUtils;
+ import android.hardware.camera2.utils.ParamsUtils;
+ import android.location.Location;
++import android.os.SystemProperties;
+ import android.util.Log;
+ import android.util.Range;
+ import android.util.Size;
+@@ -46,6 +47,17 @@ public class LegacyRequestMapper {
+     /** Default quality for android.jpeg.quality, android.jpeg.thumbnailQuality */
+     private static final byte DEFAULT_JPEG_QUALITY = 85;
+ 
++    /**
++     * Set by a device whose HAL1 cameras list only variable ranges in preview-fps-range-values
++     * but, like Qualcomm ones, accept any part of a listed range in setParameters and fix the
++     * preview and video frame rate at N for preview-fps-range N000,N000. The parameters do not
++     * say so reliably.
++     */
++    private static final String PROP_FIXED_FPS_RANGES = "ro.camera.legacy.fixed_fps_ranges";
++
++    /** The fixed video frame rates offered as [N, N] target fps ranges when the HAL can. */
++    private static final int[] FIXED_VIDEO_FPS = { 15, 24, 30 };
++
+     /**
+      * Set the legacy parameters using the {@link LegacyRequest legacy request}.
+      *
+@@ -176,6 +188,10 @@ public class LegacyRequestMapper {
+             if (rangeToApply != null) {
+                 params.setPreviewFpsRange(rangeToApply[Camera.Parameters.PREVIEW_FPS_MIN_INDEX],
+                         rangeToApply[Camera.Parameters.PREVIEW_FPS_MAX_INDEX]);
++            } else if (aeFpsRange.getLower().equals(aeFpsRange.getUpper())
++                    && getUnlistedFixedFps(params).contains(aeFpsRange.getUpper())) {
++                params.setPreviewFpsRange(legacyFps[Camera.Parameters.PREVIEW_FPS_MIN_INDEX],
++                        legacyFps[Camera.Parameters.PREVIEW_FPS_MAX_INDEX]);
+             } else {
+                 Log.w(TAG, "Unsupported FPS range set [" + legacyFps[0] + "," + legacyFps[1] + "]");
+             }
+@@ -629,6 +645,44 @@ public class LegacyRequestMapper {
+         }
+     }
+ 
++    /**
++     * The fixed video frame rates (fps) that the HAL supports but does not list as a preview
++     * fps range: each lies within a listed range and in preview-frame-rate-values. Empty unless
++     * the device sets ro.camera.legacy.fixed_fps_ranges. LegacyMetadataMapper advertises them
++     * as [N, N] target fps ranges.
++     */
++    static List<Integer> getUnlistedFixedFps(Camera.Parameters params) {
++        List<Integer> rates = new ArrayList<>();
++        List<Integer> fixedRates = params.getSupportedPreviewFrameRates();
++        List<int[]> ranges = params.getSupportedPreviewFpsRange();
++        if (!offersUnlistedFixedFps() || fixedRates == null || ranges == null) {
++            return rates;
++        }
++        for (int fps : FIXED_VIDEO_FPS) {
++            if (!fixedRates.contains(fps)) {
++                continue;
++            }
++            boolean covered = false;
++            boolean listed = false;
++            for (int[] r : ranges) {
++                int min = r[Camera.Parameters.PREVIEW_FPS_MIN_INDEX];
++                int max = r[Camera.Parameters.PREVIEW_FPS_MAX_INDEX];
++                covered |= min <= fps * 1000 && max >= fps * 1000;
++                listed |= (int) Math.floor(min / 1000.0) == fps
++                        && (int) Math.ceil(max / 1000.0) == fps;
++            }
++            if (covered && !listed) {
++                rates.add(fps);
++            }
++        }
++        return rates;
++    }
++
++    /** Whether the device asks for its unlisted fixed video frame rates (see above). */
++    static boolean offersUnlistedFixedFps() {
++        return SystemProperties.getBoolean(PROP_FIXED_FPS_RANGES, false);
++    }
++
+     private static int[] convertAeFpsRangeToLegacy(Range<Integer> fpsRange) {
+         int[] legacyFps = new int[2];
+         legacyFps[Camera.Parameters.PREVIEW_FPS_MIN_INDEX] = fpsRange.getLower() * 1000;

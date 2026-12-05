@@ -1,0 +1,549 @@
+From a43684fc389155f8ad1b9488eef24f77231febbd Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 13:07:43 +0900
+Subject: [PATCH] Revert "sip: carrier policy for the REGISTER Contact of the
+ stock SKT client"
+
+This reverts commit 565e27b4f843d99c01843701c64da1e1ca719deb. The
+de-REGISTER takes the Contact of the registration again.
+---
+ .../me/phh/sip/SipCarrierPolicyOverlay.kt     |   3 -
+ .../java/me/phh/sip/SipCarrierSettings.kt     |  28 ----
+ .../java/me/phh/sip/SipCommonHeaderBuilder.kt |  15 --
+ .../main/java/me/phh/sip/SipContactHeaders.kt |  42 -----
+ app/src/main/java/me/phh/sip/SipHandler.kt    |  24 +--
+ .../me/phh/sip/SipRegisterRequestBuilder.kt   |  10 +-
+ .../java/me/phh/sip/SipRegisterSwitches.kt    |  12 +-
+ .../phh/sip/SipRegisterContactProfileTest.kt  | 147 ------------------
+ 8 files changed, 9 insertions(+), 272 deletions(-)
+ delete mode 100644 app/src/test/java/me/phh/sip/SipRegisterContactProfileTest.kt
+
+diff --git a/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt b/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
+index 97c92e0..be13011 100644
+--- a/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
++++ b/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
+@@ -156,9 +156,6 @@ internal data class SipCarrierPolicyOverlay(
+                 ?: base.subscribeRegEvent,
+             registerGruuSupported = booleans["register_gruu_supported"]
+                 ?: base.registerGruuSupported,
+-            registerContactProfile = strings["register_contact_profile"]
+-                ?.let(SipRegisterContactProfile::fromValue)
+-                ?: base.registerContactProfile,
+             forceCsfbDialStrings = stringArrays["force_csfb_dial_strings"]
+                 ?.toSet() ?: base.forceCsfbDialStrings,
+             plainTelShortCodes = stringArrays["plain_tel_short_codes"]
+diff --git a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+index 29980a8..c168a4b 100644
+--- a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
++++ b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+@@ -77,29 +77,6 @@ enum class SipTransportPolicy {
+     }
+ }
+ 
+-/**
+- * Shape of the REGISTER Contact (carrier policy register_contact_profile).
+- *
+- * DEFAULT: this stack's Contact (transport parameter, +sip.instance, service tags) and an
+- * Expires header. SKT_STOCK: the Contact of the stock SK Telecom client (see
+- * [SipContactHeaders.sktStockRegistrationContact]) and no Expires header.
+- */
+-enum class SipRegisterContactProfile {
+-    DEFAULT,
+-    SKT_STOCK;
+-
+-    val sendsExpiresHeader: Boolean get() = this == DEFAULT
+-
+-    companion object {
+-        // "" and "default" select DEFAULT; null for an unknown value.
+-        fun fromValue(raw: String): SipRegisterContactProfile? = when (raw.trim().lowercase()) {
+-            "", "default" -> DEFAULT
+-            "skt_stock" -> SKT_STOCK
+-            else -> null
+-        }
+-    }
+-}
+-
+ data class SipPreconditionPolicy(
+     val cellular: Boolean = true,
+     val iwlan: Boolean = false,
+@@ -279,7 +256,6 @@ data class SipCarrierPolicy(
+     val registerExtraHeaders: SipHeadersMap = emptyMap(),
+     val subscribeRegEvent: Boolean = true,
+     val registerGruuSupported: Boolean = true,
+-    val registerContactProfile: SipRegisterContactProfile = SipRegisterContactProfile.DEFAULT,
+     val forceCsfbDialStrings: Set<String> = emptySet(),
+     val plainTelShortCodes: Set<String> = emptySet(),
+     val plainTelAllLocalShortCodes: Boolean = false,
+@@ -569,9 +545,6 @@ data class SipCarrierSettings(
+     val registerExtraHeaders: SipHeadersMap get() = policy.registerExtraHeaders
+     val subscribeRegEvent: Boolean get() = policy.subscribeRegEvent
+     val registerGruuSupported: Boolean get() = policy.registerGruuSupported
+-    // persist.sys.phhims.contact_profile (SipRegisterSwitches) replaces the policy value.
+-    val registerContactProfile: SipRegisterContactProfile
+-        get() = SipRegisterSwitches.contactProfileOverride() ?: policy.registerContactProfile
+     val registrationRecoveryPolicy: SipRegistrationRecoveryPolicy get() = policy.registrationRecoveryPolicy
+     val smsPolicy: SipSmsPolicy get() = policy.smsPolicy
+     val callSignalingKeepAlivePolicy: SipCallSignalingKeepAlivePolicy
+@@ -622,7 +595,6 @@ data class SipCarrierSettings(
+             "pani=${policy.outgoingPaniPolicy} " +
+             "visitedNetwork=${policy.outgoingVisitedNetworkPolicy} " +
+             "subscribe=${policy.subscribeRegEvent} gruu=${policy.registerGruuSupported} " +
+-            "contactProfile=${policy.registerContactProfile} " +
+             "regExpires=${policy.registrationExpiresSeconds} " +
+             "sessionExpires=${policy.sessionExpiresSeconds} minSe=${policy.minSeSeconds} " +
+             "mss=${policy.mssSize} " +
+diff --git a/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt b/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt
+index 60b40b0..7c303f5 100644
+--- a/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt
++++ b/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt
+@@ -2,11 +2,8 @@
+ package me.phh.sip
+ 
+ data class SipCommonHeaderUpdate(
+-    // Contact of in-dialog requests.
+     val contact: String,
+     val headers: SipHeadersMap,
+-    // Contact of REGISTER: [contact] unless the register_contact_profile shapes it.
+-    val registerContact: String = contact,
+ )
+ 
+ object SipCommonHeaderBuilder {
+@@ -18,7 +15,6 @@ object SipCommonHeaderBuilder {
+         voiceEnabled: Boolean = true,
+         smsIpEnabled: Boolean = true,
+         expiresSeconds: Int = 7200,
+-        contactProfile: SipRegisterContactProfile = SipRegisterContactProfile.DEFAULT,
+     ): SipCommonHeaderUpdate {
+         val local = SipContactHeaders.localEndpoint(socket, serverPort)
+         val sipInstance = SipContactHeaders.sipInstanceFromImei(imei)
+@@ -32,16 +28,6 @@ object SipCommonHeaderBuilder {
+             smsIpEnabled = smsIpEnabled,
+             expiresSeconds = expiresSeconds,
+         )
+-        val registerContact = SipContactHeaders.registrationContactFor(
+-            profile = contactProfile,
+-            userPart = imsi,
+-            localEndpoint = local,
+-            transport = transport,
+-            sipInstance = sipInstance,
+-            voiceEnabled = voiceEnabled,
+-            smsIpEnabled = smsIpEnabled,
+-            expiresSeconds = expiresSeconds,
+-        )
+         // Via sent-by: the protected server port (TS 24.229), or the source port when
+         // persist.sys.phhims.via_port=c.
+         val viaLocal = if (SipRegisterSwitches.viaClientPort()) {
+@@ -52,7 +38,6 @@ object SipCommonHeaderBuilder {
+         return SipCommonHeaderUpdate(
+             contact = contact,
+             headers = SipContactHeaders.viaHeaders(socket, viaLocal),
+-            registerContact = registerContact,
+         )
+     }
+ }
+diff --git a/app/src/main/java/me/phh/sip/SipContactHeaders.kt b/app/src/main/java/me/phh/sip/SipContactHeaders.kt
+index d8370b4..d7de2ee 100644
+--- a/app/src/main/java/me/phh/sip/SipContactHeaders.kt
++++ b/app/src/main/java/me/phh/sip/SipContactHeaders.kt
+@@ -4,8 +4,6 @@ package me.phh.sip
+ import java.net.Inet6Address
+ 
+ object SipContactHeaders {
+-    private const val MMTEL_ICSI_REF =
+-        "+g.3gpp.icsi-ref=\"urn%3Aurn-7%3A3gpp-service.ims.icsi.mmtel\""
+     private const val MMTEL_CONTACT_FEATURES =
+         "+g.3gpp.icsi-ref=\"urn%3Aurn-7%3A3gpp-service.ims.icsi.mmtel\";+g.3gpp.smsip;audio"
+     private const val SMS_ONLY_CONTACT_FEATURES = "+g.3gpp.smsip"
+@@ -60,46 +58,6 @@ object SipContactHeaders {
+             .trimEnd(';')
+     }
+ 
+-    /**
+-     * REGISTER Contact of the stock SK Telecom client (LG F300S20m): no transport parameter in
+-     * the URI, voice and video feature tags with the MMTEL ICSI and v_cc, no +sip.instance, no
+-     * +g.3gpp.smsip, and the registration time only as the expires parameter.
+-     */
+-    fun sktStockRegistrationContact(
+-        userPart: String,
+-        localEndpoint: String,
+-        expiresSeconds: Int,
+-    ): String =
+-        """<sip:$userPart@$localEndpoint>;audio;video;$MMTEL_ICSI_REF;v_cc;expires=$expiresSeconds"""
+-
+-    /**
+-     * Contact of REGISTER for [profile]. The stock SKT form is a voice registration: without
+-     * voice it falls back to the default Contact.
+-     */
+-    fun registrationContactFor(
+-        profile: SipRegisterContactProfile,
+-        userPart: String,
+-        localEndpoint: String,
+-        transport: String,
+-        sipInstance: String,
+-        voiceEnabled: Boolean,
+-        smsIpEnabled: Boolean,
+-        expiresSeconds: Int,
+-    ): String =
+-        if (profile == SipRegisterContactProfile.SKT_STOCK && voiceEnabled) {
+-            sktStockRegistrationContact(userPart, localEndpoint, expiresSeconds)
+-        } else {
+-            registrationContact(
+-                userPart = userPart,
+-                localEndpoint = localEndpoint,
+-                transport = transport,
+-                sipInstance = sipInstance,
+-                voiceEnabled = voiceEnabled,
+-                smsIpEnabled = smsIpEnabled,
+-                expiresSeconds = expiresSeconds,
+-            )
+-        }
+-
+     fun viaHeaders(socket: SipConnection, localEndpoint: String): SipHeadersMap {
+         val transport = if (socket is SipConnectionTcp) "TCP" else "UDP"
+         val rport = if (SipRegisterSwitches.viaRport()) ";rport" else ""
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 11fe075..fb561f2 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -281,11 +281,7 @@ class SipHandler(
+         To: <$registerPublicIdentity>
+         """.toSipHeadersMap() + generateCallId()
+     private var commonHeaders = "".toSipHeadersMap()
+-    // contact: Contact of in-dialog requests. registerContact: Contact of REGISTER, shaped by
+-    // the register Contact profile read at connect.
+     private var contact = ""
+-    private var registerContact = ""
+-    private var registerContactProfile = SipRegisterContactProfile.DEFAULT
+     private var mySip = ""
+     private var myTel = ""
+ 
+@@ -1036,7 +1032,6 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
+         registerSecurityClientOverride = null
+         selectedSecurityClientForPromotedRegister = null
+         contact = ""
+-        registerContact = ""
+         mySip = ""
+         myTel = ""
+         imsReady = false
+@@ -2338,8 +2333,6 @@ fun onWfcDisabled(reason: String) {
+                 "ipsec=${carrierSettings.ipsecSupported} mss=${carrierSettings.mssSize}",
+         )
+         Rlog.i(TAG, "Registration switches: ${SipRegisterSwitches.summary()}")
+-        registerContactProfile = carrierSettings.registerContactProfile
+-        Rlog.i(TAG, "REGISTER Contact profile $registerContactProfile")
+         plainSocket = if (isControlSocketUdp)
+             SipConnectionUdp(network, pcscfAddr, localAddr)
+         else
+@@ -3458,16 +3451,14 @@ fun onWfcDisabled(reason: String) {
+             voiceEnabled = effectiveVoiceEnabled(),
+             smsIpEnabled = effectiveSmsIpEnabled(),
+             expiresSeconds = carrierSettings.registrationExpiresSeconds,
+-            contactProfile = registerContactProfile,
+         )
+         contact = update.contact
+-        registerContact = update.registerContact
+         registerHeaders += update.headers
+         commonHeaders += update.headers
+     }
+ 
+     private fun updateRegistrationContact(socket: SipConnection) {
+-        val update = SipCommonHeaderBuilder.build(
++        contact = SipCommonHeaderBuilder.build(
+             socket = socket,
+             serverPort = serverSocket.localPort,
+             imei = imei,
+@@ -3475,10 +3466,7 @@ fun onWfcDisabled(reason: String) {
+             voiceEnabled = effectiveVoiceEnabled(),
+             smsIpEnabled = effectiveSmsIpEnabled(),
+             expiresSeconds = carrierSettings.registrationExpiresSeconds,
+-            contactProfile = registerContactProfile,
+-        )
+-        contact = update.contact
+-        registerContact = update.registerContact
++        ).contact
+     }
+ 
+     fun register(_writer: OutputStream? = null) {
+@@ -3506,7 +3494,7 @@ fun onWfcDisabled(reason: String) {
+             realm = registerTargetRealm,
+             registerHeaders = registerHeaders,
+             registerCounter = registerCounter,
+-            contact = registerContact,
++            contact = contact,
+             akaDigest = akaDigest,
+             ipsecSettings = ipsecSettings,
+             clientPort = socket.gLocalPort(),
+@@ -3520,7 +3508,6 @@ fun onWfcDisabled(reason: String) {
+             supportGruu = carrierSettings.registerGruuSupported,
+             supportSecurityAgreement = carrierSettings.ipsecSupported,
+             registrationExpiresSeconds = carrierSettings.registrationExpiresSeconds,
+-            sendExpiresHeader = registerContactProfile.sendsExpiresHeader,
+         )
+         val registerBytesWithNetworkHeaders = addCarrierRegisterNetworkHeaders(msg.toByteArray())
+         Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
+@@ -3540,14 +3527,14 @@ fun onWfcDisabled(reason: String) {
+     // end in voicemail) instead of falling back to CS. The response is not awaited; the
+     // transports close right after.
+     private fun sendDeregister(reason: String) {
+-        if (!imsReady || !this::socket.isInitialized || registerContact.isEmpty()) return
++        if (!imsReady || !this::socket.isInitialized || contact.isEmpty()) return
+         try {
+             val writer = mainSipWriterForOutbound("de-REGISTER")
+             val msg = SipRegisterRequestBuilder.build(
+                 realm = registerTargetRealm,
+                 registerHeaders = registerHeaders,
+                 registerCounter = registerCounter,
+-                contact = registerContact.replace(Regex(";expires=[0-9]+"), ";expires=0"),
++                contact = contact.replace(Regex(";expires=[0-9]+"), ";expires=0"),
+                 akaDigest = akaDigest,
+                 ipsecSettings = ipsecSettings,
+                 clientPort = socket.gLocalPort(),
+@@ -3561,7 +3548,6 @@ fun onWfcDisabled(reason: String) {
+                 supportGruu = carrierSettings.registerGruuSupported,
+                 supportSecurityAgreement = carrierSettings.ipsecSupported,
+                 registrationExpiresSeconds = 0,
+-                sendExpiresHeader = true,
+             )
+             val bytes = addCarrierRegisterNetworkHeaders(msg.toByteArray())
+             Rlog.w(TAG, "Sending de-REGISTER before shutdown: $reason")
+diff --git a/app/src/main/java/me/phh/sip/SipRegisterRequestBuilder.kt b/app/src/main/java/me/phh/sip/SipRegisterRequestBuilder.kt
+index f7b0eed..242a567 100644
+--- a/app/src/main/java/me/phh/sip/SipRegisterRequestBuilder.kt
++++ b/app/src/main/java/me/phh/sip/SipRegisterRequestBuilder.kt
+@@ -113,8 +113,7 @@ object SipRegisterRequestBuilder {
+         registerCounter: Int,
+         contact: String,
+         akaDigest: String,
+-        // Only read with sec-agree.
+-        ipsecSettings: SipIpsecSettings?,
++        ipsecSettings: SipIpsecSettings,
+         clientPort: Int,
+         serverPort: Int,
+         securityClientOverride: String? = null,
+@@ -126,15 +125,13 @@ object SipRegisterRequestBuilder {
+         supportGruu: Boolean = true,
+         supportSecurityAgreement: Boolean = true,
+         registrationExpiresSeconds: Int = 7200,
+-        // false: the registration time is only the expires parameter of the Contact.
+-        sendExpiresHeader: Boolean = true,
+     ): SipRequest {
+         val defaultSecClientLine = if (
+             supportSecurityAgreement &&
+             (registerCounter == 1 || akaDigest.isNotBlank())
+         ) {
+             SipSecurityClientHeader.build(
+-                ipsecSettings = checkNotNull(ipsecSettings) { "sec-agree REGISTER without IPsec settings" },
++                ipsecSettings = ipsecSettings,
+                 clientPort = clientPort,
+                 serverPort = serverPort,
+                 algs = securityClientAlgs,
+@@ -145,7 +142,6 @@ object SipRegisterRequestBuilder {
+         }
+         val effectiveRegisterHeaders = registerHeaders
+         val authLine = authorizationLine(akaDigest)
+-        val expiresLine = if (sendExpiresHeader) "Expires: $registrationExpiresSeconds" else ""
+         val baseSecClientLine = securityClientOverride ?: defaultSecClientLine
+         val effectiveSecClientLine = baseSecClientLine
+         val secClientLine = if (useSelectedSecurityClient) {
+@@ -175,7 +171,7 @@ object SipRegisterRequestBuilder {
+             // "sip:lte-lguplus.co.kr",
+             effectiveRegisterHeaders +
+                 """
+-                $expiresLine
++                Expires: $registrationExpiresSeconds
+                 Cseq: $registerCounter REGISTER
+                 Contact: $contact
+                 Supported: $supported
+diff --git a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+index 4bfb591..d35b792 100644
+--- a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
++++ b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+@@ -19,8 +19,6 @@ import android.os.SystemProperties
+  * ipsec               0: no sec-agree (no Security-Client, no IPsec SAs; the REGISTER with the
+  *                     AKA answer goes to port 5060 in clear), 1: sec-agree, instead of the
+  *                     carrier policy
+- * contact_profile     skt_stock or default: REGISTER Contact shape, instead of the carrier
+- *                     policy register_contact_profile
+  * pcscf               a numeric P-CSCF address, for example 220.103.220.200: register with
+  *                     that P-CSCF instead of the first one of the list (PCO or ISIM); it does
+  *                     not have to be on the list
+@@ -32,7 +30,6 @@ internal object SipRegisterSwitches {
+     const val PROP_VIA_PORT = "persist.sys.phhims.via_port"
+     const val PROP_IP_VERSION = "persist.sys.phhims.ip_version"
+     const val PROP_IPSEC = "persist.sys.phhims.ipsec"
+-    const val PROP_CONTACT_PROFILE = "persist.sys.phhims.contact_profile"
+     const val PROP_PCSCF = "persist.sys.phhims.pcscf"
+ 
+     // null: no override.
+@@ -74,17 +71,10 @@ internal object SipRegisterSwitches {
+             else -> null
+         }
+ 
+-    // Empty or unknown: no override.
+-    fun contactProfileOverride(): SipRegisterContactProfile? =
+-        SystemProperties.get(PROP_CONTACT_PROFILE, "").trim()
+-            .takeIf { it.isNotEmpty() }
+-            ?.let(SipRegisterContactProfile::fromValue)
+-
+     fun summary(): String =
+         "transport=${SystemProperties.get(PROP_TRANSPORT, "")} " +
+             "initial_from_port_c=${initialFromPortC()} via_rport=${viaRport()} " +
+             "via_port=${if (viaClientPort()) "c" else "s"} " +
+             "ip_version=${SystemProperties.get(PROP_IP_VERSION, "")} " +
+-            "ipsec=${SystemProperties.get(PROP_IPSEC, "")} " +
+-            "contact_profile=${SystemProperties.get(PROP_CONTACT_PROFILE, "")}"
++            "ipsec=${SystemProperties.get(PROP_IPSEC, "")}"
+ }
+diff --git a/app/src/test/java/me/phh/sip/SipRegisterContactProfileTest.kt b/app/src/test/java/me/phh/sip/SipRegisterContactProfileTest.kt
+deleted file mode 100644
+index 25a1010..0000000
+--- a/app/src/test/java/me/phh/sip/SipRegisterContactProfileTest.kt
++++ /dev/null
+@@ -1,147 +0,0 @@
+-// SPDX-License-Identifier: GPL-2.0
+-package me.phh.sip
+-
+-import org.junit.Assert.assertEquals
+-import org.junit.Assert.assertFalse
+-import org.junit.Assert.assertNull
+-import org.junit.Assert.assertTrue
+-import org.junit.Test
+-
+-class SipRegisterContactProfileTest {
+-    private val sipInstance = "<urn:gsma:imei:12345678-123456-0>"
+-
+-    private fun contactFor(
+-        profile: SipRegisterContactProfile,
+-        localEndpoint: String = "192.0.2.1:5060",
+-        voiceEnabled: Boolean = true,
+-    ) = SipContactHeaders.registrationContactFor(
+-        profile = profile,
+-        userPart = "user",
+-        localEndpoint = localEndpoint,
+-        transport = "udp",
+-        sipInstance = sipInstance,
+-        voiceEnabled = voiceEnabled,
+-        smsIpEnabled = true,
+-        expiresSeconds = 600,
+-    )
+-
+-    private fun register(contact: String, sendExpiresHeader: Boolean): SipRequest =
+-        SipRegisterRequestBuilder.build(
+-            realm = "ims.example.test",
+-            registerHeaders = """
+-                From: <sip:user@ims.example.test>;tag=abc
+-                To: <sip:user@ims.example.test>
+-                Call-ID: call-id-1
+-                """.toSipHeadersMap(),
+-            registerCounter = 2,
+-            contact = contact,
+-            akaDigest = "",
+-            ipsecSettings = null,
+-            clientPort = 5060,
+-            serverPort = 5060,
+-            supportGruu = false,
+-            supportSecurityAgreement = false,
+-            registrationExpiresSeconds = 600,
+-            sendExpiresHeader = sendExpiresHeader,
+-        )
+-
+-    @Test
+-    fun `stock SKT Contact has the stock shape`() {
+-        assertEquals(
+-            "<sip:user@192.0.2.1:5060>;audio;video;" +
+-                "+g.3gpp.icsi-ref=\"urn%3Aurn-7%3A3gpp-service.ims.icsi.mmtel\";v_cc;expires=600",
+-            contactFor(SipRegisterContactProfile.SKT_STOCK),
+-        )
+-        assertEquals(
+-            "<sip:user@[2001:db8::1]:5060>;audio;video;" +
+-                "+g.3gpp.icsi-ref=\"urn%3Aurn-7%3A3gpp-service.ims.icsi.mmtel\";v_cc;expires=600",
+-            contactFor(SipRegisterContactProfile.SKT_STOCK, localEndpoint = "[2001:db8::1]:5060"),
+-        )
+-    }
+-
+-    @Test
+-    fun `stock SKT Contact leaves out instance SMS tag and transport`() {
+-        val contact = contactFor(SipRegisterContactProfile.SKT_STOCK)
+-
+-        assertFalse(contact.contains("+sip.instance"))
+-        assertFalse(contact.contains("smsip"))
+-        assertFalse(contact.contains("transport="))
+-        assertFalse(contact.contains("reg-id"))
+-    }
+-
+-    @Test
+-    fun `default profile keeps the current Contact`() {
+-        assertEquals(
+-            SipContactHeaders.registrationContact(
+-                userPart = "user",
+-                localEndpoint = "192.0.2.1:5060",
+-                transport = "udp",
+-                sipInstance = sipInstance,
+-                voiceEnabled = true,
+-                smsIpEnabled = true,
+-                expiresSeconds = 600,
+-            ),
+-            contactFor(SipRegisterContactProfile.DEFAULT),
+-        )
+-    }
+-
+-    @Test
+-    fun `stock SKT profile without voice falls back to the default Contact`() {
+-        assertEquals(
+-            contactFor(SipRegisterContactProfile.DEFAULT, voiceEnabled = false),
+-            contactFor(SipRegisterContactProfile.SKT_STOCK, voiceEnabled = false),
+-        )
+-    }
+-
+-    @Test
+-    fun `profile values parse case and blank insensitive`() {
+-        assertEquals(SipRegisterContactProfile.DEFAULT, SipRegisterContactProfile.fromValue(""))
+-        assertEquals(SipRegisterContactProfile.DEFAULT, SipRegisterContactProfile.fromValue("Default"))
+-        assertEquals(SipRegisterContactProfile.SKT_STOCK, SipRegisterContactProfile.fromValue(" skt_stock "))
+-        assertEquals(SipRegisterContactProfile.SKT_STOCK, SipRegisterContactProfile.fromValue("SKT_STOCK"))
+-        assertNull(SipRegisterContactProfile.fromValue("stock"))
+-        assertTrue(SipRegisterContactProfile.DEFAULT.sendsExpiresHeader)
+-        assertFalse(SipRegisterContactProfile.SKT_STOCK.sendsExpiresHeader)
+-    }
+-
+-    @Test
+-    fun `overlay selects the register Contact profile`() {
+-        val base = SipCarrierPolicy.defaultFor("450", "005")
+-        assertEquals(SipRegisterContactProfile.DEFAULT, base.registerContactProfile)
+-
+-        val stock = SipCarrierPolicyOverlay(
+-            strings = mapOf("register_contact_profile" to "skt_stock"),
+-        ).applyTo(base)
+-        assertEquals(SipRegisterContactProfile.SKT_STOCK, stock.registerContactProfile)
+-
+-        val unknown = SipCarrierPolicyOverlay(
+-            strings = mapOf("register_contact_profile" to "bogus"),
+-        ).applyTo(stock)
+-        assertEquals(SipRegisterContactProfile.SKT_STOCK, unknown.registerContactProfile)
+-
+-        val empty = SipCarrierPolicyOverlay(
+-            strings = mapOf("register_contact_profile" to ""),
+-        ).applyTo(stock)
+-        assertEquals(SipRegisterContactProfile.DEFAULT, empty.registerContactProfile)
+-    }
+-
+-    @Test
+-    fun `stock SKT REGISTER has no Expires header`() {
+-        val contact = contactFor(SipRegisterContactProfile.SKT_STOCK)
+-        val request = register(contact, sendExpiresHeader = false)
+-        val text = request.toByteArray().toString(Charsets.US_ASCII)
+-
+-        assertNull(request.headers["expires"])
+-        assertEquals(listOf(contact), request.headers["contact"])
+-        assertTrue(text.contains("\r\nContact: $contact\r\n"))
+-        assertFalse(text.contains("Expires:"))
+-        assertEquals(listOf("path"), request.headers["supported"])
+-    }
+-
+-    @Test
+-    fun `default REGISTER keeps the Expires header`() {
+-        val request = register(contactFor(SipRegisterContactProfile.DEFAULT), sendExpiresHeader = true)
+-
+-        assertEquals(listOf("600"), request.headers["expires"])
+-    }
+-}

@@ -1,0 +1,111 @@
+From bf98e49330e3f221cc40c072ac08b0632a5f321d Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 10:20:40 +0900
+Subject: [PATCH] sip: keep the ISIM wake-up time per SipHandler
+
+The time of the last ISIM wake-up AUTHENTICATE was one process-wide
+value, so a wake-up on one SIM held back the wake-up of the other for
+five minutes. Each SipHandler now owns it and passes it to
+SipImsIdentity.resolve.
+
+A new SipHandler for the same slot starts without a previous wake-up and
+may send one at its first connect; the card is still only woken when
+telephony has not loaded the ISIM records.
+---
+ app/src/main/java/me/phh/sip/SipHandler.kt    |  4 +++-
+ .../main/java/me/phh/sip/SipImsIdentity.kt    | 20 +++++++++++++------
+ 2 files changed, 17 insertions(+), 7 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 1fa0383..2969a38 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -148,8 +148,9 @@ class SipHandler(
+     val isControlSocketUdp = carrierSettings.useUdpControlSocket()
+     val requireNonsessAka = carrierSettings.requireNonsessAka
+ 
++    private val isimWake = SipIsimWakeState()
+     @Volatile private var imsIdentity = SipImsIdentity.resolve(
+-        TAG, ctxt, subTelephonyManager, imsi, mcc, mnc, readCard = false,
++        TAG, ctxt, subTelephonyManager, imsi, mcc, mnc, readCard = false, isimWake = isimWake,
+     )
+     @Volatile private var realm = imsIdentity.homeDomain
+     @Volatile private var user = imsIdentity.privateIdentity
+@@ -1039,6 +1040,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
+         val identity = SipImsIdentity.resolve(
+             TAG, ctxt, subTelephonyManager, imsi, mcc, mnc,
+             readCard = carrierSettings.policy.requireIsimIdentity,
++            isimWake = isimWake,
+         )
+         Rlog.i(TAG, "IMS identity ${identity.logSummary()}")
+         imsIdentity = identity
+diff --git a/app/src/main/java/me/phh/sip/SipImsIdentity.kt b/app/src/main/java/me/phh/sip/SipImsIdentity.kt
+index 57c3698..7758ffb 100644
+--- a/app/src/main/java/me/phh/sip/SipImsIdentity.kt
++++ b/app/src/main/java/me/phh/sip/SipImsIdentity.kt
+@@ -17,6 +17,11 @@ internal enum class SipImsIdentitySource {
+     IMSI,
+ }
+ 
++// When the ISIM wake-up AUTHENTICATE was last sent for one subscription.
++internal class SipIsimWakeState {
++    @Volatile var lastElapsedMs = 0L
++}
++
+ internal data class SipImsIdentity(
+     val privateIdentity: String,
+     val publicIdentity: String,
+@@ -36,8 +41,6 @@ internal data class SipImsIdentity(
+         private const val ISIM_RECORDS_WAIT_MS = 15_000L
+         private const val ISIM_RECORDS_POLL_MS = 500L
+ 
+-        @Volatile private var lastIsimWakeElapsedMs = 0L
+-
+         fun derivedFromImsi(imsi: String?, mcc: String, mnc: String): SipImsIdentity {
+             val domain = "ims.mnc$mnc.mcc$mcc.3gppnetwork.org"
+             val privateIdentity = "$imsi@$domain"
+@@ -59,6 +62,7 @@ internal data class SipImsIdentity(
+             mcc: String,
+             mnc: String,
+             readCard: Boolean,
++            isimWake: SipIsimWakeState,
+         ): SipImsIdentity {
+             val derived = derivedFromImsi(imsi, mcc, mnc)
+             val impi = readIsim(tag, "IMPI") { telephonyManager.isimImpi }
+@@ -74,7 +78,7 @@ internal data class SipImsIdentity(
+                     "domain=${domain != null} impus=${impus.size})",
+             )
+ 
+-            if (readCard && wakeIsim(tag, telephonyManager)) {
++            if (readCard && wakeIsim(tag, telephonyManager, isimWake)) {
+                 waitForIsimRecords(tag, telephonyManager)?.let {
+                     return withCachedPcscfs(tag, context, imsi, it).also { saveToCache(tag, context, imsi, it) }
+                 }
+@@ -103,7 +107,11 @@ internal data class SipImsIdentity(
+         }
+ 
+         // Some RILs leave the ISIM DETECTED until an AUTHENTICATE; all-zero RAND/AUTN keeps the SQN.
+-        private fun wakeIsim(tag: String, telephonyManager: TelephonyManager): Boolean {
++        private fun wakeIsim(
++            tag: String,
++            telephonyManager: TelephonyManager,
++            isimWake: SipIsimWakeState,
++        ): Boolean {
+             val hasIsim = try {
+                 telephonyManager.isApplicationOnUicc(TelephonyManager.APPTYPE_ISIM)
+             } catch (t: Throwable) {
+@@ -116,12 +124,12 @@ internal data class SipImsIdentity(
+             }
+ 
+             val now = SystemClock.elapsedRealtime()
+-            val last = lastIsimWakeElapsedMs
++            val last = isimWake.lastElapsedMs
+             if (last != 0L && now - last < ISIM_WAKE_INTERVAL_MS) {
+                 Rlog.i(tag, "ISIM wake-up sent ${(now - last) / 1000} s ago; not sending another")
+                 return false
+             }
+-            lastIsimWakeElapsedMs = now
++            isimWake.lastElapsedMs = now
+ 
+             val challenge = byteArrayOf(16) + ByteArray(16) + byteArrayOf(16) + ByteArray(16)
+             val result = try {

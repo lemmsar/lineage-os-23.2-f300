@@ -1,0 +1,847 @@
+From 7df511cc653dad7da43da34b4002a3728157ec6e Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 10:27:01 +0900
+Subject: [PATCH] sip: keep the User-Agent per SipHandler
+
+The User-Agent resolved from CarrierConfig was stored in one
+process-wide value that message autofill read, so with two subscriptions
+every message carried the User-Agent of the SIM that connected last.
+
+Each SipHandler now keeps the value it resolves on connect and passes it
+to the requests and responses it builds; autofill adds the header only
+when it is given one. Every message that autofill completes is built
+with the handler's value, so what goes on the wire is unchanged for a
+single subscription.
+---
+ app/src/main/java/me/phh/sip/SipDispatcher.kt |  2 ++
+ app/src/main/java/me/phh/sip/SipHandler.kt    | 36 ++++++++++++++++---
+ .../main/java/me/phh/sip/SipInDialogInvite.kt |  2 ++
+ .../phh/sip/SipIncomingInviteDialogSetup.kt   |  4 ++-
+ app/src/main/java/me/phh/sip/SipMessage.kt    | 10 ++++--
+ .../java/me/phh/sip/SipOutgoingDialogSdp.kt   |  2 ++
+ .../me/phh/sip/SipOutgoingInviteFinalAck.kt   |  8 +++--
+ .../sip/SipOutgoingInviteRequestBuilder.kt    |  6 +++-
+ .../phh/sip/SipOutgoingInviteRetryPolicy.kt   |  4 +++
+ .../me/phh/sip/SipRegEventSubscribeBuilder.kt |  2 ++
+ .../me/phh/sip/SipRegisterRequestBuilder.kt   |  2 ++
+ .../me/phh/sip/SipRemoteDialogTermination.kt  |  4 +++
+ .../java/me/phh/sip/SipSessionRefresher.kt    |  2 ++
+ .../me/phh/sip/SipSessionTimerNegotiation.kt  |  2 ++
+ app/src/main/java/me/phh/sip/SipSmsHandler.kt |  3 ++
+ .../java/me/phh/sip/SipUpdateResponses.kt     |  7 ++++
+ app/src/main/java/me/phh/sip/SipUserAgent.kt  | 14 ++++----
+ .../test/java/me/phh/sip/SipDispatcherTest.kt | 26 +++++++++++---
+ .../SipOutgoingInviteNonSuccessAcksTest.kt    | 19 +++++-----
+ 19 files changed, 123 insertions(+), 32 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/sip/SipDispatcher.kt b/app/src/main/java/me/phh/sip/SipDispatcher.kt
+index 20c09ba..8b7c253 100644
+--- a/app/src/main/java/me/phh/sip/SipDispatcher.kt
++++ b/app/src/main/java/me/phh/sip/SipDispatcher.kt
+@@ -18,6 +18,7 @@ import kotlin.concurrent.withLock
+  */
+ internal class SipDispatcher(
+     private val tag: String,
++    private val userAgent: () -> String,
+     private val onResponse: (SipResponse) -> Unit = {},
+ ) {
+     private val lock = ReentrantLock()
+@@ -173,6 +174,7 @@ internal class SipDispatcher(
+                 else -> "ERROR"
+             },
+             headersParam = responseHeaders,
++            userAgent = userAgent(),
+         )
+ 
+         Rlog.d(tag, "Replying with ${reply.safeLogSummary()}")
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 2969a38..1478915 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -314,7 +314,13 @@ class SipHandler(
+         return terminatedIncomingCallIds.contains(callId)
+     }
+ 
+-    private val dispatcher = SipDispatcher(TAG, onResponse = ::ackInviteNonSuccessResponse)
++    // Resolved from CarrierConfig for this subscription on every connect.
++    @Volatile private var userAgent = SipUserAgent.FALLBACK
++    private val dispatcher = SipDispatcher(
++        TAG,
++        userAgent = { userAgent },
++        onResponse = ::ackInviteNonSuccessResponse,
++    )
+     private val inviteNonSuccessAcks = SipOutgoingInviteNonSuccessAcks()
+     private val callSignalingKeepAlive = SipCallSignalingKeepAlive(
+         tag = TAG,
+@@ -599,6 +605,7 @@ private val smsHandler = SipSmsHandler(
+         sipWriteFailureListener = { reason -> reconnectIms(reason) },
+         timeoutScheduler = { delayMs, action -> myHandler.postDelayed({ action() }, delayMs) },
+         registrationTechProvider = { imsRegistrationTech },
++        userAgentProvider = { userAgent },
+     )
+ 
+     private val sessionRefresher = SipSessionRefresher(
+@@ -626,6 +633,7 @@ private val smsHandler = SipSmsHandler(
+             }
+         },
+         reconnectIms = { reason -> reconnectIms(reason) },
++        userAgent = { userAgent },
+     )
+ 
+     var onSmsReceived: ((Int, String, ByteArray) -> Unit)?
+@@ -2230,7 +2238,7 @@ fun onWfcDisabled(reason: String) {
+             return false
+         }
+         resetRegistrationStateForConnect()
+-        SipUserAgent.refresh(TAG, ctxt, subId, subTelephonyManager)
++        userAgent = SipUserAgent.resolve(TAG, ctxt, subId, subTelephonyManager, previous = userAgent)
+         Rlog.d(TAG, "Trying to connect to SIP server ${imsDualSimDebugContext()}")
+         val lp = connectivityManager.getLinkProperties(network)
+         Rlog.d(TAG, "Got link properties $lp")
+@@ -3448,6 +3456,7 @@ fun onWfcDisabled(reason: String) {
+             supportGruu = carrierSettings.registerGruuSupported,
+             supportSecurityAgreement = carrierSettings.ipsecSupported,
+             registrationExpiresSeconds = carrierSettings.registrationExpiresSeconds,
++            userAgent = userAgent,
+         )
+         val registerBytesWithNetworkHeaders = addCarrierRegisterNetworkHeaders(msg.toByteArray())
+         Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
+@@ -3485,6 +3494,7 @@ fun onWfcDisabled(reason: String) {
+                 supportGruu = carrierSettings.registerGruuSupported,
+                 supportSecurityAgreement = carrierSettings.ipsecSupported,
+                 registrationExpiresSeconds = 0,
++                userAgent = userAgent,
+             )
+             val bytes = addCarrierRegisterNetworkHeaders(msg.toByteArray())
+             Rlog.w(TAG, "Sending de-REGISTER before shutdown: $reason")
+@@ -3720,6 +3730,7 @@ fun onWfcDisabled(reason: String) {
+             socket = socket,
+             serverPort = serverSocket.localPort,
+             imei = imei,
++            userAgent = userAgent,
+             supportSecurityAgreement = carrierSettings.ipsecSupported,
+         )
+         setResponseCallback(msg.headers["call-id"]!![0], ::subscribeCallback)
+@@ -3949,6 +3960,7 @@ fun onWfcDisabled(reason: String) {
+         val updateResponseWriter = updateResponseWriterFor(request)
+         SipSessionTimerNegotiation.rejectionResponseForIncomingRequest(
+             request = request,
++            userAgent = userAgent,
+             logTag = TAG,
+         )?.let { response ->
+             if (!writeSipBytesWithFlush(
+@@ -4001,6 +4013,7 @@ fun onWfcDisabled(reason: String) {
+                 updateResponseWriter = updateResponseWriter,
+                 updatedCallId = updateSdpAnswerState.updatedCall.callIdOrEmpty(),
+                 answerSdp = updateSdpAnswerState.answerSdp,
++                userAgent = userAgent,
+                 logTag = TAG,
+             )
+         ) {
+@@ -4390,6 +4403,7 @@ fun onWfcDisabled(reason: String) {
+             destination = pending.destination,
+             retryHeaders = retryHeaders,
+             retryBody = retryBody,
++            userAgent = userAgent,
+         )
+ 
+         pendingOutgoingInvite = pending.copy(
+@@ -4458,6 +4472,7 @@ fun onWfcDisabled(reason: String) {
+             destination = pending.destination,
+             retryHeaders = retry.headers,
+             body = pending.body,
++            userAgent = userAgent,
+         )
+ 
+         pendingOutgoingInvite = pending.copy(headers = retryInvite.headers)
+@@ -5177,7 +5192,7 @@ fun onWfcDisabled(reason: String) {
+     }
+ 
+     private fun ackInviteNonSuccessResponse(response: SipResponse) {
+-        val ack = inviteNonSuccessAcks.ackFor(response) ?: return
++        val ack = inviteNonSuccessAcks.ackFor(response, userAgent) ?: return
+         Rlog.d(TAG, "Sending ${ack.safeLogSummary()} for INVITE final response ${response.statusCode}")
+         try {
+             writeSipBytesWithFlush(
+@@ -5220,7 +5235,8 @@ fun onWfcDisabled(reason: String) {
+                     To: ${resp.headers["to"]!![0]}
+                     From: ${resp.headers["from"]!![0]}
+                     Call-Id: $callId
+-                    """.toSipHeadersMap()
++                    """.toSipHeadersMap(),
++                userAgent = userAgent,
+             )
+         Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
+         if (!writeSipBytesWithFlush(
+@@ -5336,6 +5352,7 @@ fun onWfcDisabled(reason: String) {
+         val cancel = SipRemoteDialogTermination.cancelRequest(
+             destination = pending.destination,
+             cancelHeaders = cancelHeaders,
++            userAgent = userAgent,
+         )
+         Rlog.d(TAG, SipRemoteDialogTermination.pendingCancelSendLog(pending.callId, reason, cancel))
+         if (!writeSipBytesWithFlush(
+@@ -5374,6 +5391,7 @@ fun onWfcDisabled(reason: String) {
+         val bye = SipRemoteDialogTermination.byeRequest(
+             remoteContact = call.remoteContact,
+             byeHeaders = byeHeaders,
++            userAgent = userAgent,
+         )
+         Rlog.d(TAG, SipRemoteDialogTermination.byeLog(bye))
+         val registeredDialogWriter =
+@@ -5824,6 +5842,7 @@ fun onWfcDisabled(reason: String) {
+             ),
+             singtelStockOutgoingCarrier = useSingTelStockOutgoingPolicy(),
+             singtelPublicSipUri = { number -> carrierSettings.singtelPublicSipUri(number) },
++            userAgent = userAgent,
+             preconditionEnabled = carrierSettings.preconditionEnabled(
+                 imsRegistrationTech,
+             ),
+@@ -5902,6 +5921,7 @@ fun onWfcDisabled(reason: String) {
+             myHeaders = myHeaders,
+             fallbackTarget = to,
+             extractDestinationFromContact = { contact -> extractDestinationFromContact(contact) },
++            userAgent = userAgent,
+         )
+     }
+ 
+@@ -6593,6 +6613,7 @@ fun onWfcDisabled(reason: String) {
+                 fallbackTarget = fallbackTarget,
+                 updateHeaders = updateHeaders,
+                 newSdp = newSdp,
++                userAgent = userAgent,
+             )
+             Rlog.d(TAG, SipOutgoingDialogSdp.sendingPreconditionUpdateLog(msg2))
+             if (!writeSipBytesWithFlush(
+@@ -7455,6 +7476,7 @@ fun onWfcDisabled(reason: String) {
+             contact = call.callHeaders["contact"]!!.first(),
+             answerSdp = answerSdp,
+             inDialogSessionTimerHeaders = inDialogSessionTimerHeaders,
++            userAgent = userAgent,
+             logTag = TAG,
+         )
+ 
+@@ -7994,6 +8016,7 @@ fun onWfcDisabled(reason: String) {
+             SipMethod.ACK,
+             ackDestination,
+             ackHeaders,
++            userAgent = userAgent,
+         )
+         Rlog.d(TAG, "Sending ACK for $label: ${ack.safeLogSummary()}")
+         return writeSipBytesWithFlush(socket.gWriter(), "$label ACK", ack.toByteArray())
+@@ -8018,6 +8041,7 @@ fun onWfcDisabled(reason: String) {
+             call.remoteContact,
+             headers,
+             holdSdp,
++            userAgent = userAgent,
+         )
+ 
+         setResponseCallback(callId, inviteCseq, SipMethod.INVITE) { response ->
+@@ -8242,6 +8266,7 @@ fun onWfcDisabled(reason: String) {
+             call.remoteContact,
+             headers,
+             resumeSdp,
++            userAgent = userAgent,
+         )
+ 
+         setResponseCallback(callId, inviteCseq, SipMethod.INVITE) { response ->
+@@ -8342,6 +8367,7 @@ fun onWfcDisabled(reason: String) {
+             call.remoteContact,
+             headers,
+             resumeSdp,
++            userAgent = userAgent,
+         )
+ 
+         setResponseCallback(callId, inviteCseq, SipMethod.INVITE) { response ->
+@@ -8912,6 +8938,7 @@ fun onWfcDisabled(reason: String) {
+             val msg = SipIncomingInviteDialogSetup.reliableProvisionalResponse(
+                 headers = headers,
+                 sdp = sdp,
++                userAgent = userAgent,
+             )
+             Rlog.d(TAG, SipIncomingInviteRequestFlowLogs.reliableIncoming183Log(msg))
+             if (!writeSipBytesWithFlush(
+@@ -9149,6 +9176,7 @@ fun onWfcDisabled(reason: String) {
+         val incomingResponseWriter = dispatcher.writerForCallId(incomingCallId) ?: socket.gWriter()
+         SipSessionTimerNegotiation.rejectionResponseForIncomingRequest(
+             request = request,
++            userAgent = userAgent,
+             logTag = TAG,
+         )?.let { response ->
+             if (!writeSipBytesWithFlush(
+diff --git a/app/src/main/java/me/phh/sip/SipInDialogInvite.kt b/app/src/main/java/me/phh/sip/SipInDialogInvite.kt
+index e50c355..b97aad7 100644
+--- a/app/src/main/java/me/phh/sip/SipInDialogInvite.kt
++++ b/app/src/main/java/me/phh/sip/SipInDialogInvite.kt
+@@ -378,6 +378,7 @@ internal object SipInDialogInvite {
+         contact: String,
+         answerSdp: ByteArray,
+         inDialogSessionTimerHeaders: Map<String, List<String>>,
++        userAgent: String,
+         logTag: String,
+     ): SipResponse {
+         val responseHeaders = SipDialogHeaderBuilder.responseHeadersFromRequest(
+@@ -393,6 +394,7 @@ internal object SipInDialogInvite {
+             statusString = "OK",
+             headersParam = responseHeaders,
+             body = answerSdp,
++            userAgent = userAgent,
+         )
+         Rlog.d(
+             logTag,
+diff --git a/app/src/main/java/me/phh/sip/SipIncomingInviteDialogSetup.kt b/app/src/main/java/me/phh/sip/SipIncomingInviteDialogSetup.kt
+index 52872c4..75a1ab7 100644
+--- a/app/src/main/java/me/phh/sip/SipIncomingInviteDialogSetup.kt
++++ b/app/src/main/java/me/phh/sip/SipIncomingInviteDialogSetup.kt
+@@ -246,12 +246,14 @@ internal object SipIncomingInviteDialogSetup {
+     fun reliableProvisionalResponse(
+         headers: Map<String, List<String>>,
+         sdp: ByteArray,
++        userAgent: String,
+     ): SipResponse =
+         SipResponse(
+             statusCode = 183,
+             statusString = "Session Progress",
+             headersParam = headers,
+-            body = sdp
++            body = sdp,
++            userAgent = userAgent,
+         )
+ 
+     fun plainRingingResponse(
+diff --git a/app/src/main/java/me/phh/sip/SipMessage.kt b/app/src/main/java/me/phh/sip/SipMessage.kt
+index 8f3ae64..782be9a 100644
+--- a/app/src/main/java/me/phh/sip/SipMessage.kt
++++ b/app/src/main/java/me/phh/sip/SipMessage.kt
+@@ -94,6 +94,8 @@ open class SipCommonMessage(
+     // See RFC5621 section 3
+     override val body: ByteArray = ByteArray(0),
+     private val autofill: Boolean = true,
++    // The User-Agent that autofill adds; null leaves the header out.
++    private val userAgent: String? = null,
+ ) : SipMessage() {
+     override val headers: SipHeadersMap = if (autofill) completeHeaders() else headersParam
+ 
+@@ -120,8 +122,8 @@ open class SipCommonMessage(
+         if (headersParam["max-forwards"] == null) {
+             newHeaders["max-forwards"] = listOf("70")
+         }
+-        if (headersParam["user-agent"] == null) {
+-            newHeaders["user-agent"] = listOf(SipUserAgent.current)
++        if (userAgent != null && headersParam["user-agent"] == null) {
++            newHeaders["user-agent"] = listOf(userAgent)
+         }
+         val via = headersParam["via"]
+         if (via != null) {
+@@ -145,6 +147,7 @@ data class SipRequest(
+     private val headersParam: SipHeadersMap,
+     override val body: ByteArray = ByteArray(0),
+     private val autofill: Boolean = true,
++    private val userAgent: String? = null,
+ ) : SipMessage() {
+     private val message: SipCommonMessage
+     init {
+@@ -156,6 +159,7 @@ data class SipRequest(
+                 headersParam = headers,
+                 body = body,
+                 autofill = autofill,
++                userAgent = userAgent,
+             )
+     }
+ 
+@@ -193,6 +197,7 @@ data class SipResponse(
+     private val headersParam: SipHeadersMap,
+     override val body: ByteArray = ByteArray(0),
+     private val autofill: Boolean = true,
++    private val userAgent: String? = null,
+ ) : SipMessage() {
+     private val message: SipCommonMessage
+     init {
+@@ -204,6 +209,7 @@ data class SipResponse(
+                 headersParam = headers,
+                 body = body,
+                 autofill = autofill,
++                userAgent = userAgent,
+             )
+     }
+     override val firstLine = message.firstLine
+diff --git a/app/src/main/java/me/phh/sip/SipOutgoingDialogSdp.kt b/app/src/main/java/me/phh/sip/SipOutgoingDialogSdp.kt
+index c781cc4..b03888a 100644
+--- a/app/src/main/java/me/phh/sip/SipOutgoingDialogSdp.kt
++++ b/app/src/main/java/me/phh/sip/SipOutgoingDialogSdp.kt
+@@ -148,12 +148,14 @@ internal object SipOutgoingDialogSdp {
+         fallbackTarget: String,
+         updateHeaders: Map<String, List<String>>,
+         newSdp: ByteArray,
++        userAgent: String,
+     ): SipRequest =
+         SipRequest(
+             SipMethod.UPDATE,
+             remoteContact ?: fallbackTarget,
+             updateHeaders,
+             newSdp,
++            userAgent = userAgent,
+         )
+ 
+     fun precondition183State(
+diff --git a/app/src/main/java/me/phh/sip/SipOutgoingInviteFinalAck.kt b/app/src/main/java/me/phh/sip/SipOutgoingInviteFinalAck.kt
+index f275548..e721363 100644
+--- a/app/src/main/java/me/phh/sip/SipOutgoingInviteFinalAck.kt
++++ b/app/src/main/java/me/phh/sip/SipOutgoingInviteFinalAck.kt
+@@ -13,6 +13,7 @@ internal object SipOutgoingInviteFinalAck {
+         myHeaders: Map<String, List<String>>,
+         fallbackTarget: String,
+         extractDestinationFromContact: (String) -> String,
++        userAgent: String,
+     ): OutgoingFinalInviteAckRequest {
+         // ACK C-Seq must be the same as INVITE C-Seq.
+         val cseqLine = response.headers["cseq"]!![0]
+@@ -39,7 +40,8 @@ internal object SipOutgoingInviteFinalAck {
+                     CSeq: $cseq ACK
+                     To: $newTo
+                     From: $newFrom
+-                    """.toSipHeadersMap()
++                    """.toSipHeadersMap(),
++                userAgent = userAgent,
+             )
+ 
+         return OutgoingFinalInviteAckRequest(
+@@ -64,7 +66,7 @@ internal class SipOutgoingInviteNonSuccessAcks(private val capacity: Int = 8) {
+     }
+ 
+     @Synchronized
+-    fun ackFor(response: SipResponse): SipRequest? {
++    fun ackFor(response: SipResponse, userAgent: String): SipRequest? {
+         if (response.statusCode !in 300..699) return null
+         val cseq = response.headers["cseq"]?.firstOrNull()?.trim()?.split(Regex("\\s+")) ?: return null
+         if (!cseq.getOrNull(1).equals("INVITE", ignoreCase = true)) return null
+@@ -80,7 +82,7 @@ internal class SipOutgoingInviteNonSuccessAcks(private val capacity: Int = 8) {
+             "call-id" to invite.headers["call-id"].orEmpty(),
+             "cseq" to listOf("${cseq[0]} ACK"),
+         ) + (invite.headers["route"]?.let { mapOf("route" to it) } ?: emptyMap())
+-        return SipRequest(SipMethod.ACK, invite.requestUri, headers)
++        return SipRequest(SipMethod.ACK, invite.requestUri, headers, userAgent = userAgent)
+     }
+ 
+     private fun transactionKey(headers: SipHeadersMap): String? {
+diff --git a/app/src/main/java/me/phh/sip/SipOutgoingInviteRequestBuilder.kt b/app/src/main/java/me/phh/sip/SipOutgoingInviteRequestBuilder.kt
+index 30183ac..97335d9 100644
+--- a/app/src/main/java/me/phh/sip/SipOutgoingInviteRequestBuilder.kt
++++ b/app/src/main/java/me/phh/sip/SipOutgoingInviteRequestBuilder.kt
+@@ -77,6 +77,7 @@ internal object SipOutgoingInviteRequestBuilder {
+         accessNetworkHeaders: SipHeadersMap = emptyMap(),
+         singtelStockOutgoingCarrier: Boolean,
+         singtelPublicSipUri: (String) -> String,
++        userAgent: String,
+         preconditionEnabled: Boolean = true,
+         supportSecurityAgreement: Boolean = true,
+     ): OutgoingInviteRequestContext {
+@@ -121,6 +122,7 @@ internal object SipOutgoingInviteRequestBuilder {
+             outgoingInviteBody = outgoingInviteBody,
+             baseRequestContext = baseRequestContext,
+             carrierRequestShape = carrierRequestShape,
++            userAgent = userAgent,
+         )
+     }
+ 
+@@ -328,13 +330,15 @@ internal object SipOutgoingInviteRequestBuilder {
+         outgoingInviteBody: ByteArray,
+         baseRequestContext: OutgoingInviteBaseRequestContext,
+         carrierRequestShape: OutgoingInviteCarrierRequestShape,
++        userAgent: String,
+     ): OutgoingInviteRequestContext {
+         val request =
+             SipRequest(
+                 SipMethod.INVITE,
+                 carrierRequestShape.targetUri,
+                 carrierRequestShape.headers,
+-                outgoingInviteBody
++                outgoingInviteBody,
++                userAgent = userAgent,
+             )
+ 
+         return OutgoingInviteRequestContext(
+diff --git a/app/src/main/java/me/phh/sip/SipOutgoingInviteRetryPolicy.kt b/app/src/main/java/me/phh/sip/SipOutgoingInviteRetryPolicy.kt
+index 540d6f0..b8fdd55 100644
+--- a/app/src/main/java/me/phh/sip/SipOutgoingInviteRetryPolicy.kt
++++ b/app/src/main/java/me/phh/sip/SipOutgoingInviteRetryPolicy.kt
+@@ -25,12 +25,14 @@ internal object SipOutgoingInviteRetryPolicy {
+         destination: String,
+         retryHeaders: SipHeadersMap,
+         body: ByteArray,
++        userAgent: String,
+     ): SipRequest =
+         SipRequest(
+             SipMethod.INVITE,
+             destination,
+             retryHeaders,
+             body,
++            userAgent = userAgent,
+         )
+ 
+     fun desiredNextCseqAfter422Retry(retryCseqNumber: Int): Int =
+@@ -67,12 +69,14 @@ internal object SipOutgoingInviteRetryPolicy {
+         destination: String,
+         retryHeaders: SipHeadersMap,
+         retryBody: ByteArray,
++        userAgent: String,
+     ): SipRequest =
+         SipRequest(
+             SipMethod.INVITE,
+             destination,
+             retryHeaders,
+             retryBody,
++            userAgent = userAgent,
+         )
+ 
+     fun illegalSdpRetryLog(
+diff --git a/app/src/main/java/me/phh/sip/SipRegEventSubscribeBuilder.kt b/app/src/main/java/me/phh/sip/SipRegEventSubscribeBuilder.kt
+index 5f52f26..0c467b7 100644
+--- a/app/src/main/java/me/phh/sip/SipRegEventSubscribeBuilder.kt
++++ b/app/src/main/java/me/phh/sip/SipRegEventSubscribeBuilder.kt
+@@ -9,6 +9,7 @@ object SipRegEventSubscribeBuilder {
+         socket: SipConnection,
+         serverPort: Int,
+         imei: String,
++        userAgent: String,
+         supportSecurityAgreement: Boolean = true,
+     ): SipRequest {
+         val contactTel = SipContactHeaders.mmtelContact(
+@@ -42,6 +43,7 @@ object SipRegEventSubscribeBuilder {
+                 Accept: application/reginfo+xml
+                 P-Access-Network-Info: 3GPP-E-UTRAN-FDD;utran-cell-id-3gpp=20810b8c49752501
+                 """.toSipHeadersMap(),
++            userAgent = userAgent,
+         )
+     }
+ }
+diff --git a/app/src/main/java/me/phh/sip/SipRegisterRequestBuilder.kt b/app/src/main/java/me/phh/sip/SipRegisterRequestBuilder.kt
+index 242a567..0a5569f 100644
+--- a/app/src/main/java/me/phh/sip/SipRegisterRequestBuilder.kt
++++ b/app/src/main/java/me/phh/sip/SipRegisterRequestBuilder.kt
+@@ -125,6 +125,7 @@ object SipRegisterRequestBuilder {
+         supportGruu: Boolean = true,
+         supportSecurityAgreement: Boolean = true,
+         registrationExpiresSeconds: Int = 7200,
++        userAgent: String,
+     ): SipRequest {
+         val defaultSecClientLine = if (
+             supportSecurityAgreement &&
+@@ -179,6 +180,7 @@ object SipRegisterRequestBuilder {
+                 $authLine
+                 $securityAgreementHeaders
+                 """.toSipHeadersMap(),
++            userAgent = userAgent,
+         ) // route present on all calls except this
+     }
+ }
+diff --git a/app/src/main/java/me/phh/sip/SipRemoteDialogTermination.kt b/app/src/main/java/me/phh/sip/SipRemoteDialogTermination.kt
+index 6b2c85a..07470e2 100644
+--- a/app/src/main/java/me/phh/sip/SipRemoteDialogTermination.kt
++++ b/app/src/main/java/me/phh/sip/SipRemoteDialogTermination.kt
+@@ -68,11 +68,13 @@ internal object SipRemoteDialogTermination {
+     fun cancelRequest(
+         destination: String,
+         cancelHeaders: SipHeadersMap,
++        userAgent: String,
+     ): SipRequest =
+         SipRequest(
+             SipMethod.CANCEL,
+             destination,
+             headersParam = cancelHeaders,
++            userAgent = userAgent,
+         )
+ 
+     fun pendingCancelSendLog(
+@@ -135,11 +137,13 @@ internal object SipRemoteDialogTermination {
+     fun byeRequest(
+         remoteContact: String,
+         byeHeaders: SipHeadersMap,
++        userAgent: String,
+     ): SipRequest =
+         SipRequest(
+             SipMethod.BYE,
+             remoteContact,
+             headersParam = byeHeaders,
++            userAgent = userAgent,
+         )
+ 
+     fun byeLog(request: SipRequest): String =
+diff --git a/app/src/main/java/me/phh/sip/SipSessionRefresher.kt b/app/src/main/java/me/phh/sip/SipSessionRefresher.kt
+index deaf0e9..62c72cd 100644
+--- a/app/src/main/java/me/phh/sip/SipSessionRefresher.kt
++++ b/app/src/main/java/me/phh/sip/SipSessionRefresher.kt
+@@ -29,6 +29,7 @@ internal class SipSessionRefresher(
+     private val responseCallbackRemover: (String, Int, SipMethod) -> Unit,
+     private val terminateDialog: (String, String) -> Unit,
+     private val reconnectIms: (String) -> Unit,
++    private val userAgent: () -> String,
+ ) {
+     companion object {
+         private const val MIN_INTERVAL_SECONDS = 90
+@@ -319,6 +320,7 @@ internal class SipSessionRefresher(
+             method = SipMethod.UPDATE,
+             destination = dialog.destination,
+             headersParam = headers,
++            userAgent = userAgent(),
+         )
+     }
+ 
+diff --git a/app/src/main/java/me/phh/sip/SipSessionTimerNegotiation.kt b/app/src/main/java/me/phh/sip/SipSessionTimerNegotiation.kt
+index 3456dea..13f6b86 100644
+--- a/app/src/main/java/me/phh/sip/SipSessionTimerNegotiation.kt
++++ b/app/src/main/java/me/phh/sip/SipSessionTimerNegotiation.kt
+@@ -57,6 +57,7 @@ internal object SipSessionTimerNegotiation {
+ 
+     fun rejectionResponseForIncomingRequest(
+         request: SipRequest,
++        userAgent: String,
+         logTag: String,
+     ): SipResponse? {
+         val rawSessionExpires = sessionExpiresHeader(request.headers) ?: return null
+@@ -90,6 +91,7 @@ internal object SipSessionTimerNegotiation {
+             statusCode = 422,
+             statusString = "Session Interval Too Small",
+             headersParam = responseHeaders,
++            userAgent = userAgent,
+         )
+     }
+ 
+diff --git a/app/src/main/java/me/phh/sip/SipSmsHandler.kt b/app/src/main/java/me/phh/sip/SipSmsHandler.kt
+index 807c95e..678a6cb 100644
+--- a/app/src/main/java/me/phh/sip/SipSmsHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipSmsHandler.kt
+@@ -24,6 +24,7 @@ internal class SipSmsHandler(
+     private val sipWriteFailureListener: (String) -> Unit,
+     private val timeoutScheduler: (Long, () -> Unit) -> Unit,
+     private val registrationTechProvider: () -> Int,
++    private val userAgentProvider: () -> String,
+ ) {
+     var onSmsReceived: ((Int, String, ByteArray) -> Unit)? = null
+     var onSmsStatusReportReceived: ((Int, String, ByteArray) -> Unit)? = null
+@@ -443,6 +444,7 @@ internal class SipSmsHandler(
+                 Request-Disposition: no-fork
+             """.toSipHeadersMap(),
+             data,
++            userAgent = userAgentProvider(),
+         )
+ 
+         val callId = msg.headers["call-id"]!![0]
+@@ -510,6 +512,7 @@ internal class SipSmsHandler(
+                 Accept-Contact: *;+g.3gpp.smsip
+             """.toSipHeadersMap(),
+             body,
++            userAgent = userAgentProvider(),
+         )
+ 
+         // Ignore response.
+diff --git a/app/src/main/java/me/phh/sip/SipUpdateResponses.kt b/app/src/main/java/me/phh/sip/SipUpdateResponses.kt
+index 605228e..d02a093 100644
+--- a/app/src/main/java/me/phh/sip/SipUpdateResponses.kt
++++ b/app/src/main/java/me/phh/sip/SipUpdateResponses.kt
+@@ -54,6 +54,7 @@ internal object SipUpdateResponseBuilder {
+         request: SipRequest,
+         callId: String,
+         answerSdp: ByteArray,
++        userAgent: String,
+     ): SipResponse {
+         val sessionTimerHeaders =
+             SipSessionTimerNegotiation.responseHeadersForIncomingRequest(
+@@ -80,6 +81,7 @@ internal object SipUpdateResponseBuilder {
+                 sessionTimerHeaders +
+                 mapOf("require" to requiredExtensions),
+             body = answerSdp,
++            userAgent = userAgent,
+         )
+     }
+ }
+@@ -123,12 +125,14 @@ internal object SipUpdateResponseWriter {
+         updateResponseWriter: OutputStream,
+         updatedCallId: String,
+         answerSdp: ByteArray,
++        userAgent: String,
+         logTag: String,
+     ): Boolean {
+         val reply = SipUpdateResponseBuilder.okWithSdp(
+             request = request,
+             callId = updatedCallId,
+             answerSdp = answerSdp,
++            userAgent = userAgent,
+         )
+         if (!writeReply(
+                 updateResponseWriter = updateResponseWriter,
+@@ -142,6 +146,7 @@ internal object SipUpdateResponseWriter {
+         sendIncomingRingingIfNeeded(
+             call = call,
+             updateResponseWriter = updateResponseWriter,
++            userAgent = userAgent,
+             logTag = logTag,
+         )
+         return true
+@@ -150,6 +155,7 @@ internal object SipUpdateResponseWriter {
+     fun sendIncomingRingingIfNeeded(
+         call: SipHandler.Call,
+         updateResponseWriter: OutputStream,
++        userAgent: String,
+         logTag: String,
+     ) {
+         if (call.outgoing) {
+@@ -161,6 +167,7 @@ internal object SipUpdateResponseWriter {
+             statusCode = 180,
+             statusString = "Ringing",
+             headersParam = myHeaders2,
++            userAgent = userAgent,
+         )
+         Rlog.d(logTag, "Sending ${msg2.safeLogSummary()}")
+         SipMessageWriter.write(
+diff --git a/app/src/main/java/me/phh/sip/SipUserAgent.kt b/app/src/main/java/me/phh/sip/SipUserAgent.kt
+index 803d89a..1389f1d 100644
+--- a/app/src/main/java/me/phh/sip/SipUserAgent.kt
++++ b/app/src/main/java/me/phh/sip/SipUserAgent.kt
+@@ -12,16 +12,14 @@ object SipUserAgent {
+ 
+     private val TOKEN = Regex("#([A-Z]+)#")
+ 
+-    @Volatile
+-    var current: String = FALLBACK
+-        private set
+-
+-    fun refresh(
++    // previous: the value this subscription used so far, to log only changes.
++    fun resolve(
+         tag: String,
+         context: Context,
+         subId: Int,
+         telephonyManager: TelephonyManager,
+-    ) {
++        previous: String,
++    ): String {
+         val key = CarrierConfigManager.Ims.KEY_IMS_USER_AGENT_STRING
+         val template = try {
+             context.getSystemService(CarrierConfigManager::class.java)
+@@ -42,10 +40,10 @@ object SipUserAgent {
+         } else {
+             expand(template, tokenValues(telephonyManager)).trim().ifEmpty { FALLBACK }
+         }
+-        if (resolved != current) {
++        if (resolved != previous) {
+             Rlog.i(tag, "SIP User-Agent for subId=$subId: \"$resolved\" (carrier template=\"$template\")")
+         }
+-        current = resolved
++        return resolved
+     }
+ 
+     internal fun expand(template: String, values: Map<String, String>): String =
+diff --git a/app/src/test/java/me/phh/sip/SipDispatcherTest.kt b/app/src/test/java/me/phh/sip/SipDispatcherTest.kt
+index e91da9a..d638c85 100644
+--- a/app/src/test/java/me/phh/sip/SipDispatcherTest.kt
++++ b/app/src/test/java/me/phh/sip/SipDispatcherTest.kt
+@@ -18,7 +18,7 @@ class SipDispatcherTest {
+ 
+     @Test
+     fun `completed callback does not remove replacement`() {
+-        val dispatcher = SipDispatcher("test")
++        val dispatcher = SipDispatcher("test", userAgent = { "test UA" })
+         var replacementCalled = false
+         dispatcher.setResponseCallback("dialog") {
+             dispatcher.setResponseCallback("dialog") {
+@@ -36,7 +36,7 @@ class SipDispatcherTest {
+ 
+     @Test
+     fun `transaction callback requires exact cseq and method`() {
+-        val dispatcher = SipDispatcher("test")
++        val dispatcher = SipDispatcher("test", userAgent = { "test UA" })
+         var fallbackCalls = 0
+         var transactionCalls = 0
+         dispatcher.setResponseCallback("dialog") {
+@@ -59,7 +59,7 @@ class SipDispatcherTest {
+     @Test
+     fun `response hook sees responses without a callback`() {
+         val seen = mutableListOf<Int>()
+-        val dispatcher = SipDispatcher("test", onResponse = { seen += it.statusCode })
++        val dispatcher = SipDispatcher("test", userAgent = { "test UA" }, onResponse = { seen += it.statusCode })
+ 
+         require(dispatcher.handleResponse(response("gone", "2 INVITE")))
+         require(seen == listOf(200))
+@@ -67,7 +67,7 @@ class SipDispatcherTest {
+ 
+     @Test
+     fun `closed transport drops only its request writers`() {
+-        val dispatcher = SipDispatcher("test")
++        val dispatcher = SipDispatcher("test", userAgent = { "test UA" })
+         val firstWriter = ByteArrayOutputStream()
+         val secondWriter = ByteArrayOutputStream()
+         val firstRequest = "OPTIONS sip:test@example.test SIP/2.0\r\n" +
+@@ -88,4 +88,22 @@ class SipDispatcherTest {
+         require(!dispatcher.hasWriterForCallId("first"))
+         require(dispatcher.hasWriterForCallId("second"))
+     }
++
++    @Test
++    fun `automatic replies carry the User-Agent of their dispatcher`() {
++        val request = "OPTIONS sip:test@example.test SIP/2.0\r\n" +
++            "Call-ID: ua\r\nCSeq: 1 OPTIONS\r\nContent-Length: 0\r\n\r\n"
++        val replies = listOf("UA one", "UA two").map { userAgent ->
++            ByteArrayOutputStream().also { writer ->
++                SipDispatcher("test", userAgent = { userAgent }).parseMessage(
++                    ByteArrayInputStream(request.toByteArray()).sipReader(),
++                    writer,
++                )
++            }.toString(Charsets.US_ASCII.name())
++        }
++
++        require(replies[0].startsWith("SIP/2.0 200 OK\r\n"))
++        require(replies[0].contains("\r\nUser-Agent: UA one\r\n"))
++        require(replies[1].contains("\r\nUser-Agent: UA two\r\n"))
++    }
+ }
+diff --git a/app/src/test/java/me/phh/sip/SipOutgoingInviteNonSuccessAcksTest.kt b/app/src/test/java/me/phh/sip/SipOutgoingInviteNonSuccessAcksTest.kt
+index 063314c..e2e788f 100644
+--- a/app/src/test/java/me/phh/sip/SipOutgoingInviteNonSuccessAcksTest.kt
++++ b/app/src/test/java/me/phh/sip/SipOutgoingInviteNonSuccessAcksTest.kt
+@@ -47,7 +47,7 @@ class SipOutgoingInviteNonSuccessAcksTest {
+         val acks = SipOutgoingInviteNonSuccessAcks()
+         acks.remember(invite)
+ 
+-        val ack = acks.ackFor(response(487))
++        val ack = acks.ackFor(response(487), "test UA")
+ 
+         assertNotNull(ack)
+         ack!!
+@@ -62,6 +62,7 @@ class SipOutgoingInviteNonSuccessAcksTest {
+         assertNull(ack.headers["content-type"])
+         assertNull(ack.headers["contact"])
+         assertEquals(0, ack.body.size)
++        assertEquals(listOf("test UA"), ack.headers["user-agent"])
+     }
+ 
+     @Test
+@@ -69,8 +70,8 @@ class SipOutgoingInviteNonSuccessAcksTest {
+         val acks = SipOutgoingInviteNonSuccessAcks()
+         acks.remember(invite)
+ 
+-        assertNotNull(acks.ackFor(response(487)))
+-        assertNotNull(acks.ackFor(response(487)))
++        assertNotNull(acks.ackFor(response(487), "test UA"))
++        assertNotNull(acks.ackFor(response(487), "test UA"))
+     }
+ 
+     @Test
+@@ -78,11 +79,11 @@ class SipOutgoingInviteNonSuccessAcksTest {
+         val acks = SipOutgoingInviteNonSuccessAcks()
+         acks.remember(invite)
+ 
+-        assertNull(acks.ackFor(response(183)))
+-        assertNull(acks.ackFor(response(200)))
+-        assertNull(acks.ackFor(response(481, cseq = "2 CANCEL")))
+-        assertNull(acks.ackFor(response(487, cseq = "3 INVITE")))
+-        assertNull(acks.ackFor(response(487, branch = "z9hG4bKother")))
+-        assertNull(SipOutgoingInviteNonSuccessAcks().ackFor(response(487)))
++        assertNull(acks.ackFor(response(183), "test UA"))
++        assertNull(acks.ackFor(response(200), "test UA"))
++        assertNull(acks.ackFor(response(481, cseq = "2 CANCEL"), "test UA"))
++        assertNull(acks.ackFor(response(487, cseq = "3 INVITE"), "test UA"))
++        assertNull(acks.ackFor(response(487, branch = "z9hG4bKother"), "test UA"))
++        assertNull(SipOutgoingInviteNonSuccessAcks().ackFor(response(487), "test UA"))
+     }
+ }

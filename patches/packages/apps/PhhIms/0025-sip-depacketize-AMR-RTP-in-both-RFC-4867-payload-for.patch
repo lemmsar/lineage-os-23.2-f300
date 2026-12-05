@@ -1,0 +1,658 @@
+From 907e82c62da7f13fc52c6b4848d6276242313bf4 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 07:45:58 +0900
+Subject: [PATCH] sip: depacketize AMR RTP in both RFC 4867 payload formats
+
+Downlink RTP was always read as one bandwidth-efficient AMR frame. On an
+answered call to KT the 200 OK said octet-align=0, but the packets were
+octet-aligned AMR-WB (34, 62 and 7 bytes: CMR octet, ToC octet, then a
+12.65k or 23.85k frame or a SID); read bit-shifted they gave FT=0 and
+garbage, and the call sounded broken. Packets carrying more than one
+frame (F=1) were dropped whole.
+
+Parse the payload as RFC 4867 asks: CMR, the ToC chain up to F=0, then
+every frame, in the bandwidth-efficient or the octet-aligned layout. A
+packet is accepted only when its length is exactly what its ToC calls
+for (bandwidth-efficient padded to the next octet only) and every FT is
+valid for the codec (packets with AMR FT 9..14 or AMR-WB FT 10..13 are
+discarded; NO_DATA and AMR-WB SPEECH_LOST carry no frame); RTP padding
+is dropped first. Each speech or SID frame goes to the decoder in ToC
+order, Q kept in the storage header. Interleaving, CRC and robust
+sorting are still not supported.
+
+Each call carries its payload format (SipAmrRtpFraming, bandwidth-
+efficient for now). A packet that does not fit that format but fits the
+other one is decoded in the other one, which becomes the call's format;
+the first switch is logged.
+---
+ .../main/java/me/phh/sip/SipAmrRtpPayload.kt  | 197 ++++++++++--
+ app/src/main/java/me/phh/sip/SipHandler.kt    |  33 +-
+ .../java/me/phh/sip/SipRtpPacketLogger.kt     |   4 +
+ .../java/me/phh/sip/SipAmrRtpPayloadTest.kt   | 286 ++++++++++++++++++
+ 4 files changed, 477 insertions(+), 43 deletions(-)
+ create mode 100644 app/src/test/java/me/phh/sip/SipAmrRtpPayloadTest.kt
+
+diff --git a/app/src/main/java/me/phh/sip/SipAmrRtpPayload.kt b/app/src/main/java/me/phh/sip/SipAmrRtpPayload.kt
+index 18e82da..63e0da3 100644
+--- a/app/src/main/java/me/phh/sip/SipAmrRtpPayload.kt
++++ b/app/src/main/java/me/phh/sip/SipAmrRtpPayload.kt
+@@ -1,12 +1,26 @@
+ //SPDX-License-Identifier: GPL-2.0
+ package me.phh.sip
+ 
++import android.telephony.Rlog
++import java.util.concurrent.atomic.AtomicBoolean
++
+ internal data class SipAmrStorageFrame(
+     val ft: Int,
+     val q: Int,
+     val codecFrame: ByteArray,
+ )
+ 
++// One RFC 4867 AMR/AMR-WB RTP payload taken apart for the decoder.
++internal data class SipAmrRtpFrames(
++    // Payload format the packet parsed as (exact length, valid FT values).
++    val octetAligned: Boolean,
++    val cmr: Int,
++    // FT of every ToC entry, NO_DATA and SPEECH_LOST included.
++    val frameTypes: List<Int>,
++    // Speech and SID frames as AMR storage frames, in ToC order.
++    val storageFrames: List<SipAmrStorageFrame>,
++)
++
+ internal object SipAmrRtpPayload {
+     private val amrNbSpeechBitsByFt = intArrayOf(
+         95,  // 4.75
+@@ -40,6 +54,19 @@ internal object SipAmrRtpPayload {
+             else -> null
+         }
+ 
++    private const val FT_SPEECH_LOST = 14
++    private const val FT_NO_DATA = 15
++
++    // Speech bits carried for a ToC entry: 0 for NO_DATA and AMR-WB
++    // SPEECH_LOST, null for FT values the receiver must discard the packet
++    // for (RFC 4867 4.3.2: 9..14 for AMR, 10..13 for AMR-WB).
++    private fun tocSpeechBitsForFt(audioCodec: NegotiatedAudioCodec, ft: Int): Int? =
++        when {
++            ft == FT_NO_DATA -> 0
++            ft == FT_SPEECH_LOST && audioCodec.sdpCodecName == "AMR-WB" -> 0
++            else -> speechBitsForFt(audioCodec, ft)
++        }
++
+     private fun rtpPayloadOffset(packet: ByteArray, packetLength: Int): Int? {
+         if (packetLength < 12) return null
+ 
+@@ -60,6 +87,15 @@ internal object SipAmrRtpPayload {
+         return offset
+     }
+ 
++    // End of the RTP payload: drops RTP padding (P bit, count in the last octet).
++    private fun rtpPayloadEnd(packet: ByteArray, packetLength: Int, payloadOffset: Int): Int? {
++        val hasPadding = (packet[0].toInt() and 0x20) != 0
++        if (!hasPadding) return packetLength
++        val paddingLength = packet[packetLength - 1].toInt() and 0xff
++        if (paddingLength == 0 || packetLength - paddingLength < payloadOffset) return null
++        return packetLength - paddingLength
++    }
++
+     private class BitReader(
+         private val data: ByteArray,
+         private val startBit: Int,
+@@ -82,6 +118,13 @@ internal object SipAmrRtpPayload {
+             }
+             return value
+         }
++
++        fun skipToOctet(): Boolean {
++            val padding = (8 - ((bit - startBit) % 8)) % 8
++            return readBits(padding) != null
++        }
++
++        fun remainingBits(): Int = endBit - bit
+     }
+ 
+     fun storageFrameSizeBytes(audioCodec: NegotiatedAudioCodec, ft: Int): Int? {
+@@ -184,45 +227,135 @@ internal object SipAmrRtpPayload {
+         ) + payload
+     }
+ 
+-    fun storageFrameFromBandwidthEfficientRtp(
++    // RFC 4867 single-channel payload, no interleaving, CRC or robust sorting:
++    //   bandwidth-efficient: CMR(4), ToC entries F(1) FT(4) Q(1), speech bits
++    //     of all frames back to back, zero padded to the next octet;
++    //   octet-aligned: CMR(4) R(4), one octet per ToC entry F(1) FT(4) Q(1)
++    //     P(2), each frame's speech bits zero padded to the next octet.
++    // The payload must have exactly the length its ToC calls for.
++    private fun framesFromPayload(
+         audioCodec: NegotiatedAudioCodec,
+         packet: ByteArray,
+-        packetLength: Int,
+-    ): SipAmrStorageFrame? {
+-        val payloadOffset = rtpPayloadOffset(packet, packetLength) ?: return null
+-        val payloadBitsStart = payloadOffset * 8
+-        val payloadBitsEnd = packetLength * 8
+-        val reader = BitReader(packet, payloadBitsStart, payloadBitsEnd)
+-
+-        // RFC 4867 bandwidth-efficient, single-channel:
+-        //   CMR(4), TOC: F(1), FT(4), Q(1), speech bits...
+-        reader.readBits(4) ?: return null // CMR
+-        val follow = reader.readBit() ?: return null
+-        if (follow != 0) {
+-            // The current media path only supports one AMR frame per RTP packet.
+-            return null
+-        }
++        payloadStart: Int,
++        payloadEnd: Int,
++        octetAligned: Boolean,
++    ): SipAmrRtpFrames? {
++        val reader = BitReader(packet, payloadStart * 8, payloadEnd * 8)
++        val cmr = reader.readBits(4) ?: return null
++        if (octetAligned) reader.readBits(4) ?: return null
+ 
+-        val ft = reader.readBits(4) ?: return null
+-        val q = reader.readBit() ?: return null
+-        val speechBits = speechBitsForFt(audioCodec, ft) ?: return null
++        val toc = mutableListOf<Pair<Int, Int>>()
++        do {
++            val follow = reader.readBit() ?: return null
++            val ft = reader.readBits(4) ?: return null
++            val q = reader.readBit() ?: return null
++            if (octetAligned) reader.readBits(2) ?: return null
++            tocSpeechBitsForFt(audioCodec, ft) ?: return null
++            toc += ft to q
++        } while (follow != 0)
+ 
+-        val frameSize = 1 + ((speechBits + 7) / 8)
+-        val storage = ByteArray(frameSize)
+-        storage[0] = (((ft and 0x0f) shl 3) or ((q and 0x01) shl 2)).toByte()
++        val storageFrames = mutableListOf<SipAmrStorageFrame>()
++        for ((ft, q) in toc) {
++            val speechBits = tocSpeechBitsForFt(audioCodec, ft) ?: return null
++            if (speechBits == 0) continue
+ 
+-        for (i in 0 until speechBits) {
+-            val speechBit = reader.readBit() ?: return null
+-            if (speechBit == 0) continue
+-            val byteIndex = 1 + i / 8
+-            val bitIndex = 7 - (i % 8)
+-            storage[byteIndex] = (storage[byteIndex].toInt() or (1 shl bitIndex)).toByte()
++            val storage = ByteArray(1 + ((speechBits + 7) / 8))
++            storage[0] = (((ft and 0x0f) shl 3) or ((q and 0x01) shl 2)).toByte()
++            for (i in 0 until speechBits) {
++                val speechBit = reader.readBit() ?: return null
++                if (speechBit == 0) continue
++                val byteIndex = 1 + i / 8
++                val bitIndex = 7 - (i % 8)
++                storage[byteIndex] = (storage[byteIndex].toInt() or (1 shl bitIndex)).toByte()
++            }
++            if (octetAligned && !reader.skipToOctet()) return null
++
++            storageFrames += SipAmrStorageFrame(
++                ft = ft,
++                q = q,
++                codecFrame = storage,
++            )
+         }
++        // Bandwidth-efficient pads to the next octet only; octet-aligned
++        // is already on an octet boundary here.
++        if (reader.remainingBits() >= 8) return null
+ 
+-        return SipAmrStorageFrame(
+-            ft = ft,
+-            q = q,
+-            codecFrame = storage,
++        return SipAmrRtpFrames(
++            octetAligned = octetAligned,
++            cmr = cmr,
++            frameTypes = toc.map { it.first },
++            storageFrames = storageFrames,
+         )
+     }
++
++    // Parses with the expected payload format and, when the packet does not
++    // fit it, with the other one: some networks answer octet-align=0 and
++    // then send octet-aligned packets. SipAmrRtpFrames.octetAligned tells
++    // which one matched.
++    fun storageFramesFromRtp(
++        audioCodec: NegotiatedAudioCodec,
++        packet: ByteArray,
++        packetLength: Int,
++        octetAligned: Boolean,
++    ): SipAmrRtpFrames? {
++        val payloadStart = rtpPayloadOffset(packet, packetLength) ?: return null
++        val payloadEnd = rtpPayloadEnd(packet, packetLength, payloadStart) ?: return null
++        if (payloadEnd <= payloadStart) return null
++
++        return framesFromPayload(audioCodec, packet, payloadStart, payloadEnd, octetAligned)
++            ?: framesFromPayload(audioCodec, packet, payloadStart, payloadEnd, !octetAligned)
++    }
++}
++
++// AMR RTP payload format of one call, shared by the downlink receive loop
++// and the uplink sender. Starts from the negotiated octet-align value and
++// follows the format the remote really sends.
++class SipAmrRtpFraming(
++    val negotiatedOctetAligned: Boolean = false,
++) {
++    @Volatile
++    var octetAligned: Boolean = negotiatedOctetAligned
++        private set
++    private val mismatchLogged = AtomicBoolean(false)
++
++    internal fun storageFramesFromRtp(
++        logTag: String,
++        audioCodec: NegotiatedAudioCodec,
++        packet: ByteArray,
++        packetLength: Int,
++    ): SipAmrRtpFrames? {
++        val expectedOctetAligned = octetAligned
++        val frames = SipAmrRtpPayload.storageFramesFromRtp(
++            audioCodec = audioCodec,
++            packet = packet,
++            packetLength = packetLength,
++            octetAligned = expectedOctetAligned,
++        ) ?: return null
++        if (frames.octetAligned != expectedOctetAligned) {
++            octetAligned = frames.octetAligned
++            if (mismatchLogged.compareAndSet(false, true)) {
++                Rlog.w(
++                    logTag,
++                    "Remote AMR RTP is ${formatName(frames.octetAligned)}, " +
++                        "negotiated ${formatName(negotiatedOctetAligned)}: " +
++                        "codec=${audioCodec.name} length=$packetLength ft=${frames.frameTypes}; " +
++                        "following the remote",
++                )
++            }
++        }
++        return frames
++    }
++
++    // Same object while the negotiated format is unchanged, so a format
++    // seen from the remote survives SDP updates of the dialog.
++    fun renegotiated(octetAligned: Boolean): SipAmrRtpFraming =
++        if (octetAligned == negotiatedOctetAligned) this else SipAmrRtpFraming(octetAligned)
++
++    override fun toString(): String =
++        "SipAmrRtpFraming(negotiated=${formatName(negotiatedOctetAligned)} current=${formatName(octetAligned)})"
++
++    companion object {
++        fun formatName(octetAligned: Boolean): String =
++            if (octetAligned) "octet-aligned" else "bandwidth-efficient"
++    }
+ }
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index bbe4b95..62d23e4 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -4238,7 +4238,9 @@ fun onWfcDisabled(reason: String) {
+         val remoteContact: String,
+         val incomingResponseWriter: OutputStream? = null,
+         val localCseq: AtomicInteger = AtomicInteger(2),
+-        val localSdpVersion: AtomicInteger = AtomicInteger(2), val outgoingRtpReceived: AtomicBoolean = AtomicBoolean(false), val outgoingConnectedNotified: AtomicBoolean = AtomicBoolean(false), )
++        val localSdpVersion: AtomicInteger = AtomicInteger(2), val outgoingRtpReceived: AtomicBoolean = AtomicBoolean(false), val outgoingConnectedNotified: AtomicBoolean = AtomicBoolean(false),
++        val amrFraming: SipAmrRtpFraming = SipAmrRtpFraming(),
++    )
+ 
+     private data class PendingWaitingInvite(
+         val callId: String,
+@@ -6880,13 +6882,20 @@ fun onWfcDisabled(reason: String) {
+             }
+         }
+ 
+-        // Check RTP payload type and convert AMR-NB bandwidth-efficient RTP
+-        // payloads into generic AMR storage frames for MediaCodec.  The old code
+-        // only decoded FT=7, which made calls silent whenever the network switched
+-        // to a lower AMR mode such as FT=2.
++        // Check RTP payload type and convert RFC 4867 AMR/AMR-WB RTP payloads
++        // (bandwidth-efficient or octet-aligned, one or more frames) into
++        // generic AMR storage frames for MediaCodec.  The old code only decoded
++        // FT=7, which made calls silent whenever the network switched to a
++        // lower AMR mode such as FT=2.
+         val pt = SipRtpPacketParser.payloadType(dgramBuf)
+-        val amrFrame = SipAmrRtpPayload.storageFrameFromBandwidthEfficientRtp(audioCodec, dgramBuf, dgram.length)
+-        val ftForLog = amrFrame?.ft ?: 15
++        val amrFrames = receiveCall.amrFraming.storageFramesFromRtp(
++            logTag = TAG,
++            audioCodec = audioCodec,
++            packet = dgramBuf,
++            packetLength = dgram.length,
++        )
++        val storageFrames = amrFrames?.storageFrames.orEmpty()
++        val ftForLog = storageFrames.firstOrNull()?.ft ?: 15
+ 
+         SipRtpPacketLogger.logReceivedPacket(
+             logTag = TAG,
+@@ -6894,12 +6903,14 @@ fun onWfcDisabled(reason: String) {
+             packet = dgram,
+             payloadType = pt,
+             frameType = ftForLog,
+-            codecFrameSize = amrFrame?.codecFrame?.size ?: 0,
++            codecFrameSize = storageFrames.sumOf { it.codecFrame.size },
++            frameCount = storageFrames.size,
++            octetAligned = amrFrames?.octetAligned,
+         )
+ 
+-        if (amrFrame == null) return
+-
+-        decoderWorker.offer(amrFrame.codecFrame)
++        for (storageFrame in storageFrames) {
++            decoderWorker.offer(storageFrame.codecFrame)
++        }
+     }
+ 
+ 
+diff --git a/app/src/main/java/me/phh/sip/SipRtpPacketLogger.kt b/app/src/main/java/me/phh/sip/SipRtpPacketLogger.kt
+index 0bf7108..8c9d035 100644
+--- a/app/src/main/java/me/phh/sip/SipRtpPacketLogger.kt
++++ b/app/src/main/java/me/phh/sip/SipRtpPacketLogger.kt
+@@ -15,6 +15,8 @@ object SipRtpPacketLogger {
+         payloadType: Int,
+         frameType: Int,
+         codecFrameSize: Int,
++        frameCount: Int = 1,
++        octetAligned: Boolean? = null,
+     ) {
+         if (!shouldLogReceivedPacket(receivedCount)) return
+ 
+@@ -23,6 +25,8 @@ object SipRtpPacketLogger {
+             "Received RTP packet #$receivedCount: " +
+                 "from=${packet.address}:${packet.port} " +
+                 "length=${packet.length} pt=$payloadType ft=$frameType " +
++                "frames=$frameCount " +
++                "format=${octetAligned?.let { if (it) "oa" else "be" } ?: "none"} " +
+                 "codecBytes=$codecFrameSize"
+         )
+     }
+diff --git a/app/src/test/java/me/phh/sip/SipAmrRtpPayloadTest.kt b/app/src/test/java/me/phh/sip/SipAmrRtpPayloadTest.kt
+new file mode 100644
+index 0000000..663993a
+--- /dev/null
++++ b/app/src/test/java/me/phh/sip/SipAmrRtpPayloadTest.kt
+@@ -0,0 +1,286 @@
++// SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++import java.util.Random
++import org.junit.Assert.assertArrayEquals
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++// RFC 4867 payloads built bit by bit, independent of SipAmrRtpPayload.
++internal class AmrTestBits {
++    private val bits = mutableListOf<Int>()
++
++    fun put(value: Int, count: Int): AmrTestBits {
++        for (i in count - 1 downTo 0) bits += (value shr i) and 1
++        return this
++    }
++
++    fun put(values: List<Int>): AmrTestBits {
++        bits += values
++        return this
++    }
++
++    fun padToOctet(): AmrTestBits {
++        while (bits.size % 8 != 0) bits += 0
++        return this
++    }
++
++    fun toBytes(): ByteArray {
++        padToOctet()
++        return ByteArray(bits.size / 8) { i ->
++            var v = 0
++            for (b in 0 until 8) v = (v shl 1) or bits[i * 8 + b]
++            v.toByte()
++        }
++    }
++}
++
++internal object AmrTestFrames {
++    val wbBits = intArrayOf(132, 177, 253, 285, 317, 365, 397, 461, 477, 40)
++    val nbBits = intArrayOf(95, 103, 118, 134, 148, 159, 204, 244, 39)
++
++    fun speech(count: Int, seed: Long): List<Int> {
++        val random = Random(seed)
++        return List(count) { random.nextInt(2) }
++    }
++
++    // AMR storage frame: [0][FT(4)][Q][00] + speech bits MSB first, zero padded.
++    fun storageFrame(ft: Int, q: Int, speech: List<Int>): ByteArray =
++        AmrTestBits().put(0, 1).put(ft, 4).put(q, 1).put(0, 2).put(speech).toBytes()
++
++    fun rtp(payload: ByteArray, payloadType: Int = 98, padding: Int = 0): ByteArray {
++        val header = byteArrayOf(
++            (if (padding > 0) 0xa0 else 0x80).toByte(), payloadType.toByte(),
++            0x00, 0x01, 0x00, 0x00, 0x01, 0x40,
++            0x12, 0x34, 0x56, 0x78,
++        )
++        val pad = if (padding > 0) ByteArray(padding).also { it[padding - 1] = padding.toByte() } else ByteArray(0)
++        return header + payload + pad
++    }
++
++    data class Frame(val ft: Int, val q: Int, val speech: List<Int>)
++
++    fun bandwidthEfficient(cmr: Int, frames: List<Frame>): ByteArray {
++        val bits = AmrTestBits().put(cmr, 4)
++        frames.forEachIndexed { i, f ->
++            bits.put(if (i < frames.size - 1) 1 else 0, 1).put(f.ft, 4).put(f.q, 1)
++        }
++        frames.forEach { bits.put(it.speech) }
++        return bits.toBytes()
++    }
++
++    fun octetAligned(cmr: Int, frames: List<Frame>): ByteArray {
++        val bits = AmrTestBits().put(cmr, 4).put(0, 4)
++        frames.forEachIndexed { i, f ->
++            bits.put(if (i < frames.size - 1) 1 else 0, 1).put(f.ft, 4).put(f.q, 1).put(0, 2)
++        }
++        frames.forEach { bits.put(it.speech).padToOctet() }
++        return bits.toBytes()
++    }
++}
++
++class SipAmrRtpPayloadTest {
++    private val wb = SipAudioCodecs.AMR_WB
++    private val nb = SipAudioCodecs.AMR_NB
++
++    private fun wbFrame(ft: Int, seed: Long, q: Int = 1): AmrTestFrames.Frame =
++        AmrTestFrames.Frame(ft, q, AmrTestFrames.speech(AmrTestFrames.wbBits[ft], seed))
++
++    private fun parse(
++        packet: ByteArray,
++        octetAligned: Boolean,
++        codec: NegotiatedAudioCodec = wb,
++    ): SipAmrRtpFrames? =
++        SipAmrRtpPayload.storageFramesFromRtp(codec, packet, packet.size, octetAligned)
++
++    private fun assertFrames(expected: List<AmrTestFrames.Frame>, actual: SipAmrRtpFrames) {
++        assertEquals(expected.size, actual.storageFrames.size)
++        expected.zip(actual.storageFrames).forEach { (e, a) ->
++            assertEquals(e.ft, a.ft)
++            assertEquals(e.q, a.q)
++            assertArrayEquals(AmrTestFrames.storageFrame(e.ft, e.q, e.speech), a.codecFrame)
++        }
++    }
++
++    @Test
++    fun `octet-aligned AMR-WB single frames have the sizes seen from KT`() {
++        for ((ft, payloadBytes) in listOf(2 to 34, 8 to 62, 9 to 7)) {
++            val frame = wbFrame(ft, seed = ft.toLong())
++            val payload = AmrTestFrames.octetAligned(15, listOf(frame))
++            assertEquals(payloadBytes, payload.size)
++
++            val parsed = parse(AmrTestFrames.rtp(payload), octetAligned = true)!!
++            assertTrue(parsed.octetAligned)
++            assertEquals(15, parsed.cmr)
++            assertEquals(listOf(ft), parsed.frameTypes)
++            assertFrames(listOf(frame), parsed)
++        }
++    }
++
++    @Test
++    fun `octet-aligned packets are recognised when bandwidth-efficient was negotiated`() {
++        for (ft in listOf(2, 8, 9)) {
++            val frame = wbFrame(ft, seed = 100L + ft)
++            val packet = AmrTestFrames.rtp(AmrTestFrames.octetAligned(15, listOf(frame)))
++
++            val parsed = parse(packet, octetAligned = false)!!
++            assertTrue(parsed.octetAligned)
++            assertFrames(listOf(frame), parsed)
++        }
++    }
++
++    @Test
++    fun `bandwidth-efficient AMR-WB 23_85 single frame from the announcement gateway`() {
++        val frame = wbFrame(8, seed = 7)
++        val payload = AmrTestFrames.bandwidthEfficient(15, listOf(frame))
++        assertEquals(61, payload.size)
++
++        for (negotiatedOctetAligned in listOf(false, true)) {
++            val parsed = parse(AmrTestFrames.rtp(payload), negotiatedOctetAligned)!!
++            assertFalse(parsed.octetAligned)
++            assertEquals(15, parsed.cmr)
++            assertFrames(listOf(frame), parsed)
++        }
++    }
++
++    @Test
++    fun `bandwidth-efficient AMR-WB sizes for every speech mode and SID`() {
++        for (ft in 0..9) {
++            val frame = wbFrame(ft, seed = 200L + ft)
++            val payload = AmrTestFrames.bandwidthEfficient(15, listOf(frame))
++            assertEquals((10 + AmrTestFrames.wbBits[ft] + 7) / 8, payload.size)
++            val parsed = parse(AmrTestFrames.rtp(payload), octetAligned = false)!!
++            assertFalse(parsed.octetAligned)
++            assertFrames(listOf(frame), parsed)
++        }
++    }
++
++    @Test
++    fun `bandwidth-efficient multi-frame packet gives every frame in order`() {
++        val frames = listOf(wbFrame(2, seed = 1), wbFrame(2, seed = 2, q = 0), wbFrame(8, seed = 3))
++        val payload = AmrTestFrames.bandwidthEfficient(2, frames)
++
++        val parsed = parse(AmrTestFrames.rtp(payload), octetAligned = false)!!
++        assertFalse(parsed.octetAligned)
++        assertEquals(2, parsed.cmr)
++        assertEquals(listOf(2, 2, 8), parsed.frameTypes)
++        assertFrames(frames, parsed)
++    }
++
++    @Test
++    fun `octet-aligned multi-frame packet skips NO_DATA and keeps SID`() {
++        val noData = AmrTestFrames.Frame(15, 1, emptyList())
++        val frames = listOf(wbFrame(8, seed = 4), noData, wbFrame(9, seed = 5))
++        val payload = AmrTestFrames.octetAligned(15, frames)
++        assertEquals(1 + 3 + 60 + 5, payload.size)
++
++        val parsed = parse(AmrTestFrames.rtp(payload), octetAligned = true)!!
++        assertTrue(parsed.octetAligned)
++        assertEquals(listOf(8, 15, 9), parsed.frameTypes)
++        assertFrames(listOf(frames[0], frames[2]), parsed)
++    }
++
++    @Test
++    fun `NO_DATA only packets parse to no frame in both formats`() {
++        val noData = listOf(AmrTestFrames.Frame(15, 1, emptyList()))
++        val be = AmrTestFrames.bandwidthEfficient(15, noData)
++        assertArrayEquals(byteArrayOf(0xf7.toByte(), 0xc0.toByte()), be)
++        val oa = AmrTestFrames.octetAligned(15, noData)
++        assertArrayEquals(byteArrayOf(0xf0.toByte(), 0x7c), oa)
++
++        val parsedBe = parse(AmrTestFrames.rtp(be), octetAligned = false)!!
++        assertFalse(parsedBe.octetAligned)
++        assertEquals(listOf(15), parsedBe.frameTypes)
++        assertTrue(parsedBe.storageFrames.isEmpty())
++
++        val parsedOa = parse(AmrTestFrames.rtp(oa), octetAligned = false)!!
++        assertTrue(parsedOa.octetAligned)
++        assertTrue(parsedOa.storageFrames.isEmpty())
++    }
++
++    @Test
++    fun `AMR-WB SPEECH_LOST carries no frame, AMR-NB FT 14 is rejected`() {
++        val lost = listOf(AmrTestFrames.Frame(14, 0, emptyList()))
++        val parsed = parse(AmrTestFrames.rtp(AmrTestFrames.octetAligned(15, lost)), octetAligned = true)!!
++        assertEquals(listOf(14), parsed.frameTypes)
++        assertTrue(parsed.storageFrames.isEmpty())
++
++        assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.octetAligned(15, lost)), octetAligned = true, codec = nb))
++    }
++
++    @Test
++    fun `reserved frame types discard the packet`() {
++        // AMR-WB FT 10..13 and AMR FT 9..14 (RFC 4867 4.3.2).
++        val wbReserved = AmrTestFrames.Frame(11, 1, emptyList())
++        assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.octetAligned(15, listOf(wbReserved))), true))
++        assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.bandwidthEfficient(15, listOf(wbReserved))), false))
++
++        val nbReserved = AmrTestFrames.Frame(9, 1, emptyList())
++        assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.octetAligned(7, listOf(nbReserved))), true, nb))
++    }
++
++    @Test
++    fun `payloads matching neither format exactly are dropped`() {
++        val frame = wbFrame(2, seed = 9)
++        val be = AmrTestFrames.bandwidthEfficient(15, listOf(frame))
++        assertNull(parse(AmrTestFrames.rtp(be + 0), octetAligned = false))
++        assertNull(parse(AmrTestFrames.rtp(be.copyOf(be.size - 1)), octetAligned = false))
++        val oa = AmrTestFrames.octetAligned(15, listOf(frame))
++        assertNull(parse(AmrTestFrames.rtp(oa.copyOf(oa.size - 1)), octetAligned = true))
++        assertNull(parse(AmrTestFrames.rtp(byteArrayOf()), octetAligned = false))
++    }
++
++    @Test
++    fun `AMR-NB 12_2 in both formats`() {
++        val frame = AmrTestFrames.Frame(7, 1, AmrTestFrames.speech(244, 11))
++        val be = AmrTestFrames.bandwidthEfficient(7, listOf(frame))
++        assertEquals(32, be.size)
++        val oa = AmrTestFrames.octetAligned(7, listOf(frame))
++        assertEquals(33, oa.size)
++
++        val parsedBe = parse(AmrTestFrames.rtp(be, 97), octetAligned = false, codec = nb)!!
++        assertFalse(parsedBe.octetAligned)
++        assertEquals(7, parsedBe.cmr)
++        assertFrames(listOf(frame), parsedBe)
++
++        val parsedOa = parse(AmrTestFrames.rtp(oa, 97), octetAligned = false, codec = nb)!!
++        assertTrue(parsedOa.octetAligned)
++        assertFrames(listOf(frame), parsedOa)
++    }
++
++    @Test
++    fun `RTP padding is not part of the AMR payload`() {
++        val frame = wbFrame(2, seed = 12)
++        val packet = AmrTestFrames.rtp(AmrTestFrames.bandwidthEfficient(15, listOf(frame)), padding = 3)
++        val parsed = parse(packet, octetAligned = false)!!
++        assertFalse(parsed.octetAligned)
++        assertFrames(listOf(frame), parsed)
++    }
++
++    @Test
++    fun `framing follows an octet-aligned remote once and keeps it`() {
++        val framing = SipAmrRtpFraming(negotiatedOctetAligned = false)
++        assertFalse(framing.octetAligned)
++
++        val be = AmrTestFrames.rtp(AmrTestFrames.bandwidthEfficient(15, listOf(wbFrame(2, seed = 13))))
++        assertFalse(framing.storageFramesFromRtp("test", wb, be, be.size)!!.octetAligned)
++        assertFalse(framing.octetAligned)
++
++        val oa = AmrTestFrames.rtp(AmrTestFrames.octetAligned(15, listOf(wbFrame(2, seed = 14))))
++        val parsed = framing.storageFramesFromRtp("test", wb, oa, oa.size)
++        assertNotNull(parsed)
++        assertTrue(parsed!!.octetAligned)
++        assertTrue(framing.octetAligned)
++        assertFalse(framing.negotiatedOctetAligned)
++
++        // Same negotiated value keeps what was seen from the remote.
++        assertTrue(framing.renegotiated(false) === framing)
++        val renegotiated = framing.renegotiated(true)
++        assertTrue(renegotiated.negotiatedOctetAligned)
++        assertTrue(renegotiated.octetAligned)
++    }
++}

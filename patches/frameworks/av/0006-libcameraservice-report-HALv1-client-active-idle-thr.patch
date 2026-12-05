@@ -1,4 +1,4 @@
-From 7ba25a421d42ad40ea71519b38f5c49944d8b5a6 Mon Sep 17 00:00:00 2001
+From b3fe4707b121c6e4b7b22c12e2d558465b52e244 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 31 Oct 2026 14:17:24 +0900
 Subject: [PATCH] libcameraservice: report HALv1 client active/idle through one
@@ -101,7 +101,7 @@ index 71171ed..dc3eb9b 100644
      mLock.unlock();
  }
 diff --git a/services/camera/libcameraservice/api1/CameraClient.h b/services/camera/libcameraservice/api1/CameraClient.h
-index 1714923..5be68c8 100644
+index 3ee48fc..c45867c 100644
 --- a/services/camera/libcameraservice/api1/CameraClient.h
 +++ b/services/camera/libcameraservice/api1/CameraClient.h
 @@ -110,10 +110,11 @@ public:

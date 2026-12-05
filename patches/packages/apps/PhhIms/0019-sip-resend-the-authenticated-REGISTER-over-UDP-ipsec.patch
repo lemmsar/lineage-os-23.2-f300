@@ -1,0 +1,156 @@
+From 9566ca6640e669b6629a179078aef0763484c3ac Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 03:54:22 +0900
+Subject: [PATCH] sip: resend the authenticated REGISTER over UDP; ipsec switch
+
+The REGISTER carrying the AKA answer was sent once over UDP and the stack
+then waited 20 s for an answer, so a single lost datagram (or an answer
+the P-CSCF only sends to a retransmission) failed the registration.
+Resend it with RFC 3261 timer E (T1 = 500 ms doubling up to T2 = 4 s)
+until an answer arrives or the read times out.
+
+persist.sys.phhims.ipsec: 0 registers without sec-agree (no
+Security-Client, no IPsec SAs), 1 with it, instead of the carrier
+policy, to try both against a network without a rebuild.
+---
+ .../java/me/phh/sip/SipCarrierSettings.kt     |  3 ++-
+ app/src/main/java/me/phh/sip/SipConnection.kt |  5 ++--
+ app/src/main/java/me/phh/sip/SipHandler.kt    | 25 +++++++++++++++++--
+ .../java/me/phh/sip/SipRegisterSwitches.kt    | 14 ++++++++++-
+ 4 files changed, 41 insertions(+), 6 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+index 2ffe21f..747cf95 100644
+--- a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
++++ b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+@@ -532,7 +532,8 @@ data class SipCarrierSettings(
+     val transportPolicy: SipTransportPolicy get() = policy.transportPolicy
+     val ipVersionPolicy: SipIpVersionPolicy
+         get() = SipRegisterSwitches.ipVersionOverride() ?: policy.ipVersionPolicy
+-    val ipsecSupported: Boolean get() = policy.ipsecSupported
++    val ipsecSupported: Boolean
++        get() = SipRegisterSwitches.ipsecOverride() ?: policy.ipsecSupported
+     val registrationExpiresSeconds: Int get() = policy.registrationExpiresSeconds
+     val mssSize: Int get() = policy.mssSize
+     val requireNonsessAka: Boolean get() = policy.requireNonsessAka
+diff --git a/app/src/main/java/me/phh/sip/SipConnection.kt b/app/src/main/java/me/phh/sip/SipConnection.kt
+index 9856d63..21486e9 100644
+--- a/app/src/main/java/me/phh/sip/SipConnection.kt
++++ b/app/src/main/java/me/phh/sip/SipConnection.kt
+@@ -721,7 +721,8 @@ class SipConnectionUdpProtectedClient(
+     }
+ }
+ 
+-fun select(channels: List<SelectableChannel>): Int {
++// timeoutMs 0: wait without limit. Returns the index of a readable channel, -1 on timeout.
++fun select(channels: List<SelectableChannel>, timeoutMs: Long = 0L): Int {
+     var returnValue = -1
+     Selector.open().use { selector ->
+         for (channel in channels) {
+@@ -729,7 +730,7 @@ fun select(channels: List<SelectableChannel>): Int {
+             channel.register(selector, SelectionKey.OP_READ)
+         }
+ 
+-        val nSelectedKeys = selector.select()
++        val nSelectedKeys = selector.select(timeoutMs)
+         for (key in selector.selectedKeys()) {
+             if (key.isReadable) {
+                 val index = channels.indexOf(key.channel())
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 2ca2008..a3aad79 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -39,6 +39,9 @@ class SipHandler(
+         private const val INCOMING_ACCEPT_IMS_ACCESS_CHANGE_GUARD_MS = 1_200L
+         private const val REGISTER_REFRESH_RETRY_RESPONSE_TIMEOUT_MS = 15_000L
+         private const val REGISTER_REFRESH_RETRY_WAKE_LOCK_GRACE_MS = 1_000L
++        // RFC 3261 timers T1 and T2, for retransmitting the REGISTER over UDP.
++        private const val SIP_T1_MS = 500L
++        private const val SIP_T2_MS = 4_000L
+     }
+ 
+     val myHandler = Handler(HandlerThread("PhhMmTelFeature").apply { start() }.looper)
+@@ -242,6 +245,8 @@ class SipHandler(
+ 
+ 
+     private var registerCounter = 1
++    // Last REGISTER sent, for retransmission over UDP.
++    @Volatile private var lastRegisterBytes: ByteArray? = null
+     private val registerRefreshRetryAttempted = AtomicBoolean(false)
+     private val registerRefreshRetryGeneration = AtomicInteger(0)
+     private val registerRefreshRetryWakeLock by lazy {
+@@ -2310,8 +2315,23 @@ fun onWfcDisabled(reason: String) {
+             socket.gReader().parseMessage()
+         } else if (socket is SipConnectionUdp) {
+             // The P-CSCF answers to the Via port (port-s) or, with rport or as TS 33.203 has
+-            // it for UDP, to the source port (port-c): wait on both.
+-            if (select(listOf(serverSocketUdp.getChannel(), socket.getChannel())) == 0)
++            // it for UDP, to the source port (port-c): wait on both. Over UDP the request is
++            // sent again while no answer comes (RFC 3261 timer E: T1 doubling up to T2).
++            val channels = listOf(serverSocketUdp.getChannel(), socket.getChannel())
++            var interval = SIP_T1_MS
++            var ready = select(channels, interval)
++            while (ready == -1) {
++                // Interrupted by the read timeout: the transports are being closed.
++                if (Thread.currentThread().isInterrupted) return null
++                val bytes = lastRegisterBytes
++                if (bytes != null) {
++                    Rlog.d(TAG, "No answer to the authenticated REGISTER in ${interval}ms, sending it again")
++                    writeSipBytesWithFlush(socket.gWriter(), "REGISTER retransmission", bytes)
++                }
++                interval = minOf(interval * 2, SIP_T2_MS)
++                ready = select(channels, interval)
++            }
++            if (ready == 0)
+                 serverSocketUdp.gReader().parseMessage()
+             else
+                 socket.gReader().parseMessage()
+@@ -3383,6 +3403,7 @@ fun onWfcDisabled(reason: String) {
+         )
+         val registerBytesWithNetworkHeaders = addCarrierRegisterNetworkHeaders(msg.toByteArray())
+         Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
++        lastRegisterBytes = registerBytesWithNetworkHeaders
+         if (!writeSipBytesWithFlush(writer, "REGISTER", registerBytesWithNetworkHeaders)) {
+             reconnectIms("REGISTER write failed")
+             return
+diff --git a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+index ef0a54b..230dce2 100644
+--- a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
++++ b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+@@ -16,6 +16,9 @@ import android.os.SystemProperties
+  *                     instead of the protected server port
+  * ip_version          ipv4, ipv6 or any: preferred address family of the P-CSCF and local
+  *                     address, instead of the carrier policy
++ * ipsec               0: no sec-agree (no Security-Client, no IPsec SAs; the REGISTER with the
++ *                     AKA answer goes to port 5060 in clear), 1: sec-agree, instead of the
++ *                     carrier policy
+  */
+ internal object SipRegisterSwitches {
+     const val PROP_TRANSPORT = "persist.sys.phhims.transport"
+@@ -23,6 +26,7 @@ internal object SipRegisterSwitches {
+     const val PROP_VIA_RPORT = "persist.sys.phhims.via_rport"
+     const val PROP_VIA_PORT = "persist.sys.phhims.via_port"
+     const val PROP_IP_VERSION = "persist.sys.phhims.ip_version"
++    const val PROP_IPSEC = "persist.sys.phhims.ipsec"
+ 
+     // null: no override.
+     fun udpOverride(): Boolean? =
+@@ -47,9 +51,17 @@ internal object SipRegisterSwitches {
+             else -> null
+         }
+ 
++    fun ipsecOverride(): Boolean? =
++        when (SystemProperties.get(PROP_IPSEC, "").trim()) {
++            "0" -> false
++            "1" -> true
++            else -> null
++        }
++
+     fun summary(): String =
+         "transport=${SystemProperties.get(PROP_TRANSPORT, "")} " +
+             "initial_from_port_c=${initialFromPortC()} via_rport=${viaRport()} " +
+             "via_port=${if (viaClientPort()) "c" else "s"} " +
+-            "ip_version=${SystemProperties.get(PROP_IP_VERSION, "")}"
++            "ip_version=${SystemProperties.get(PROP_IP_VERSION, "")} " +
++            "ipsec=${SystemProperties.get(PROP_IPSEC, "")}"
+ }

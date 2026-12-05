@@ -1,0 +1,83 @@
+From baa246e46fc34c8821f2cef50926496435d347d3 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 03:42:15 +0900
+Subject: [PATCH] sip: refresh IPsec registrations on new security associations
+
+A periodic REGISTER on the current SAs repeated the Security-Client of
+the first registration. TS 33.203 wants new SPIs and a new protected
+client port at each re-registration; SKT (P-CSCF 172.28.109.141)
+answers the repeated one with 500 "ABSF-3/ARC:SPI DUPLICATED", and after
+the retry the handler reconnected and reported IMS deregistered.
+
+With sec-agree the periodic alarm now registers again from scratch on
+new SAs as a transient reconnect, so the framework registration stays
+up; with a call in progress it waits for the end of the call. Checked on
+the phone: new SAs, 200 OK, framework deregistration suppressed.
+---
+ .../me/phh/ims/PhhImsBroadcastReceiver.kt     |  2 +-
+ app/src/main/java/me/phh/sip/SipHandler.kt    | 25 ++++++++++++++++++-
+ 2 files changed, 25 insertions(+), 2 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/ims/PhhImsBroadcastReceiver.kt b/app/src/main/java/me/phh/ims/PhhImsBroadcastReceiver.kt
+index 4770524..daf760f 100644
+--- a/app/src/main/java/me/phh/ims/PhhImsBroadcastReceiver.kt
++++ b/app/src/main/java/me/phh/ims/PhhImsBroadcastReceiver.kt
+@@ -48,7 +48,7 @@ class PhhImsBroadcastReceiver : BroadcastReceiver() {
+ 
+             sipHandlers.forEach { sipHandler ->
+                 try {
+-                    sipHandler.register()
++                    sipHandler.periodicRegister()
+                 } catch (e: IOException) {
+                     Rlog.w(TAG, "Periodic REGISTER failed; requesting controlled reconnect", e)
+                     sipHandler.recoverAfterPeriodicRegisterFailure(e)
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index cd33a19..47914c1 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -1327,7 +1327,8 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
+         }
+         val transientSipReconnect =
+             lowerReason.contains("sip socket lost") ||
+-                lowerReason.contains("sip transport lost")
++                lowerReason.contains("sip transport lost") ||
++                lowerReason.contains(PERIODIC_IPSEC_REREGISTRATION.lowercase())
+         val imsAccessTechOnlyHandover =
+             lowerReason.contains("ims link changed") &&
+                 lowerReason.contains("techchanged=true") &&
+@@ -1379,6 +1380,8 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
+         closeIpsecResources(reason)
+     }
+ 
++    private val PERIODIC_IPSEC_REREGISTRATION = "periodic re-registration on new IPsec SAs"
++
+     fun shutdown(reason: String, notifyFramework: Boolean = true, deregister: Boolean = false) {
+         clearImsReconnectSingleFlight("shutdown: $reason")
+ 
+@@ -1908,6 +1911,26 @@ fun onWfcDisabled(reason: String) {
+     }
+ 
+ 
++    // Periodic refresh. With sec-agree a refresh on the current security associations needs new
++    // SPIs and a new protected client port (TS 33.203 re-registration), which this stack does
++    // not do: SKT answers a refresh that repeats the Security-Client with 500
++    // "ABSF-3/ARC:SPI DUPLICATED". Register again on new SAs instead, keeping the framework
++    // registration while the flow is replaced; during a call, after the call.
++    fun periodicRegister() {
++        if (imsReady && this::ipsecSettings.isInitialized && !ipsecResourcesClosed) {
++            val reason = PERIODIC_IPSEC_REREGISTRATION
++            if (hasActiveOrPendingCallForImsReconnectDeferral()) {
++                Rlog.w(TAG, "Deferring $reason: ${activeOrPendingCallSummaryForReconnectDeferral()}")
++                pendingImsReconnectAfterActiveCallReason = reason
++                return
++            }
++            Rlog.i(TAG, "Periodic REGISTER as $reason")
++            reconnectIms(reason, delayMs = 0L)
++            return
++        }
++        register()
++    }
++
+     fun recoverAfterPeriodicRegisterFailure(t: Throwable) {
+         val reason = "periodic REGISTER failed: ${t.javaClass.simpleName}"
+         Rlog.w(TAG, "$reason; scheduling controlled IMS reconnect", t)

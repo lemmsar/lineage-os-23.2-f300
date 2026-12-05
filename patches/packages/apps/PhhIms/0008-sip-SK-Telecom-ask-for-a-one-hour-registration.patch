@@ -1,0 +1,42 @@
+From 0e45369241d06cf02152dc3e10d0460d35657c48 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Mon, 2 Nov 2026 19:33:02 +0900
+Subject: [PATCH] sip: SK Telecom: ask for a one-hour registration
+
+The SKT_KR profile requests the 3GPP default of 600000 s, and the stack
+never sends a de-REGISTER. If the stack dies or is switched off while
+registered, the IMS core could keep routing incoming calls to it for as
+long as it granted, so calls would be missed.
+
+Request 3600 s for 45005. The periodic REGISTER (every 50 minutes)
+refreshes it in time, and a registration that is no longer refreshed ends
+within an hour. If the network answers 423 Interval Too Brief, drop the
+key.
+---
+ app/src/main/res/xml/sip_carrier_policies.xml | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/app/src/main/res/xml/sip_carrier_policies.xml b/app/src/main/res/xml/sip_carrier_policies.xml
+index 03fe0a5..5908862 100644
+--- a/app/src/main/res/xml/sip_carrier_policies.xml
++++ b/app/src/main/res/xml/sip_carrier_policies.xml
+@@ -80,12 +80,18 @@
+          ipsec_supported and require_nonsess_aka stay at the database profile
+          (IPsec hmac-sha-1-96/aes-cbc, AKAv1-MD5 with qop when the challenge
+          offers it). If REGISTER fails they are the first knobs to try:
+-         require_nonsess_aka=true (as for LG U+), then ipsec_supported=false. -->
++         require_nonsess_aka=true (as for LG U+), then ipsec_supported=false.
++         registration_expires_seconds: ask for one hour instead of the profile's 600000 s,
++         so that a registration the stack can no longer refresh (crash, switched off without
++         de-REGISTER) lapses within an hour instead of keeping incoming calls on IMS for days.
++         The periodic REGISTER every 50 minutes refreshes it in time. Drop it if the network
++         answers 423 Interval Too Brief. -->
+     <carrier mccmnc="450005" name="SK Telecom Korea">
+         <boolean name="control_socket_udp" value="true" />
+         <boolean name="subscribe_reg_event" value="false" />
+         <string name="outgoing_pani_policy" value="LTE_CELL_IDENTITY" />
+         <long name="sdp_maxptime_ms" value="120" />
++        <long name="registration_expires_seconds" value="3600" />
+     </carrier>
+ 
+     <!-- AOSP canonical carrierId 31. -->

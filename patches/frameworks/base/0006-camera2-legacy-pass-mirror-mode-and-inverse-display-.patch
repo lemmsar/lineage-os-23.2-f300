@@ -1,4 +1,4 @@
-From ec69810d1c6c6d96ae66dbf7f9cca81a5f84f9f7 Mon Sep 17 00:00:00 2001
+From ab9c533eafc0a8f4b988751ae5338ef8573c95eb Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 14:56:25 -0700
 Subject: [PATCH] camera2 legacy: pass mirror mode and inverse-display to
@@ -16,11 +16,11 @@ check-legacy-camera-jni.sh passes 10/10 against the build 095 class jar.
 
 (cherry picked from commit 00cb01ae1b7351f676b0e1a7d068c4cde5e64da0)
 ---
- ...ndroid_hardware_camera2_legacy_LegacyCameraDevice.cpp | 9 ++++++++-
- 1 file changed, 8 insertions(+), 1 deletion(-)
+ ...android_hardware_camera2_legacy_LegacyCameraDevice.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
 
 diff --git a/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp b/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp
-index 7f3d9053c..960a5fcff 100644
+index 7f3d9053c..b45d0f41e 100644
 --- a/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp
 +++ b/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp
 @@ -20,6 +20,7 @@
@@ -31,15 +31,14 @@ index 7f3d9053c..960a5fcff 100644
  
  #include "jni.h"
  #include <nativehelper/JNIHelp.h>
-@@ -602,7 +603,13 @@ static jint LegacyCameraDevice_nativeSetSurfaceOrientation(JNIEnv* env, jobject
+@@ -602,7 +603,12 @@ static jint LegacyCameraDevice_nativeSetSurfaceOrientation(JNIEnv* env, jobject
  
      int32_t transform = 0;
  
 -    if ((err = CameraUtils::getRotationTransform(staticMetadata, /*out*/&transform)) != NO_ERROR) {
-+    // MIRROR_MODE_AUTO flips front-facing buffers horizontally and the
-+    // inverse-display flag keeps the buffer aligned with the physical sensor
-+    // under UI rotation, the transform the HAL1 Camera2Client applies to its
-+    // preview stream.
++    // MIRROR_MODE_AUTO mirrors front-facing buffers horizontally and the inverse-display flag
++    // keeps them aligned with the sensor under UI rotation, as Camera2Client does for API1
++    // preview.
 +    if ((err = CameraUtils::getRotationTransform(staticMetadata,
 +            OutputConfiguration::MIRROR_MODE_AUTO, /*enableTransformInverseDisplay*/true,
 +            /*out*/&transform)) != NO_ERROR) {

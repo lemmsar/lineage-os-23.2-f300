@@ -1,4 +1,4 @@
-From 244f8dd48bf0b1c903d2ee6a35515fe697ad6d07 Mon Sep 17 00:00:00 2001
+From bef54e4f1b817fd5ce041f33b28240e223fe79e5 Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 22:59:32 -0700
 Subject: [PATCH] camera2 legacy: feed video encoder outputs from the HAL1
@@ -20,19 +20,19 @@ libraries, and the Java compiles against framework.jar.
 
 (cherry picked from commit ef0850b8ed9bbe630cd7ffc009470790c5d9a6c2)
 ---
- .../camera2/legacy/LegacyCameraDevice.java    |  30 +++
+ .../camera2/legacy/LegacyCameraDevice.java    |  28 +++
  .../camera2/legacy/RequestThreadManager.java  | 116 ++++++++++
  core/jni/android_hardware_Camera.cpp          |  56 +++++
  core/jni/android_hardware_Camera.h            |  40 ++++
  ...ware_camera2_legacy_LegacyCameraDevice.cpp | 211 ++++++++++++++++++
- 5 files changed, 453 insertions(+)
+ 5 files changed, 451 insertions(+)
  create mode 100644 core/jni/android_hardware_Camera.h
 
 diff --git a/core/java/android/hardware/camera2/legacy/LegacyCameraDevice.java b/core/java/android/hardware/camera2/legacy/LegacyCameraDevice.java
-index 153fc4d35..f72ac7a4b 100644
+index 153fc4d35..f631e7d76 100644
 --- a/core/java/android/hardware/camera2/legacy/LegacyCameraDevice.java
 +++ b/core/java/android/hardware/camera2/legacy/LegacyCameraDevice.java
-@@ -740,6 +740,31 @@ public class LegacyCameraDevice implements AutoCloseable {
+@@ -740,6 +740,29 @@ public class LegacyCameraDevice implements AutoCloseable {
          LegacyExceptionUtils.throwOnError(nativeDisconnectSurface(surface));
      }
  
@@ -40,8 +40,6 @@ index 153fc4d35..f72ac7a4b 100644
 +     * Start the HAL1 recording stream of {@code camera} with its frames delivered as YUV
 +     * data callbacks, and copy each frame into {@code surface}, a video encoder input
 +     * surface of {@code width} by {@code height} that no other producer is connected to.
-+     * The recording stream carries the rates the HAL gives only to recording, such as the
-+     * 60 fps of the HTC {@code video-mode} 2.
 +     */
 +    static void startRecordingStream(Camera camera, Surface surface, int width, int height)
 +            throws BufferQueueAbandonedException {
@@ -64,7 +62,7 @@ index 153fc4d35..f72ac7a4b 100644
      static void produceFrame(Surface surface, byte[] pixelBuffer, int width,
                               int height, int pixelFormat)
              throws BufferQueueAbandonedException {
-@@ -879,5 +904,10 @@ public class LegacyCameraDevice implements AutoCloseable {
+@@ -879,5 +902,10 @@ public class LegacyCameraDevice implements AutoCloseable {
  
      private static native int nativeDisconnectSurface(Surface surface);
  
@@ -76,7 +74,7 @@ index 153fc4d35..f72ac7a4b 100644
      static native int nativeGetJpegFooterSize();
  }
 diff --git a/core/java/android/hardware/camera2/legacy/RequestThreadManager.java b/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
-index f9a5029bf..533e793c5 100644
+index f9a5029bf..4aae0add9 100644
 --- a/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
 +++ b/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
 @@ -28,6 +28,7 @@ import android.os.ConditionVariable;
@@ -92,9 +90,9 @@ index f9a5029bf..533e793c5 100644
      private static final boolean USE_BLOB_FORMAT_OVERRIDE = true;
  
 +    /*
-+     * A back camera video encoder output is fed from the HAL1 recording stream, which runs at
-+     * the recording fps range and video-mode, rather than from preview; false keeps it on the
-+     * preview GL path.
++     * When true (the default), a back camera video encoder output is fed from the HAL1
++     * recording stream instead of preview, so it gets the frame rates that the HAL applies only
++     * to recording; false keeps it on the preview GL path.
 +     */
 +    private static final String RECORD_STREAM_PROPERTY = "debug.camera.legacy_record_stream";
 +
@@ -407,7 +405,7 @@ index 000000000..99060586a
 +
 +#endif // _ANDROID_HARDWARE_CAMERA_H
 diff --git a/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp b/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp
-index 960a5fcff..49a827733 100644
+index b45d0f41e..5a5d42ec6 100644
 --- a/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp
 +++ b/core/jni/android_hardware_camera2_legacy_LegacyCameraDevice.cpp
 @@ -24,6 +24,7 @@
@@ -567,7 +565,7 @@ index 960a5fcff..49a827733 100644
  extern "C" {
  
  static jint LegacyCameraDevice_nativeDisconnectSurface(JNIEnv* env, jobject thiz,
-@@ -663,6 +799,75 @@ static jint LegacyCameraDevice_nativeSetScalingMode(JNIEnv* env, jobject thiz, j
+@@ -662,6 +798,75 @@ static jint LegacyCameraDevice_nativeSetScalingMode(JNIEnv* env, jobject thiz, j
      return NO_ERROR;
  }
  
@@ -643,7 +641,7 @@ index 960a5fcff..49a827733 100644
  static jint LegacyCameraDevice_nativeGetJpegFooterSize(JNIEnv* env, jobject thiz) {
      ALOGV("nativeGetJpegFooterSize");
      return static_cast<jint>(sizeof(struct camera3_jpeg_blob));
-@@ -701,6 +906,12 @@ static const JNINativeMethod gCameraDeviceMethods[] = {
+@@ -700,6 +905,12 @@ static const JNINativeMethod gCameraDeviceMethods[] = {
      { "nativeDisconnectSurface",
      "(Landroid/view/Surface;)I",
      (void *)LegacyCameraDevice_nativeDisconnectSurface },

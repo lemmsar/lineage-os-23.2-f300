@@ -1,4 +1,4 @@
-From a9929bd947746e21d3bb51717d232b60f5f3e7bc Mon Sep 17 00:00:00 2001
+From 1c14c337b60152c7a60c123ec09a9e6c29e7b9f0 Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 11:25:44 -0700
 Subject: [PATCH] camera2 legacy: restore LegacyCameraDevice and the request
@@ -15,8 +15,8 @@ Subject: [PATCH] camera2 legacy: restore LegacyCameraDevice and the request
  .../camera2/legacy/RequestHolder.java         |  284 +++++
  .../hardware/camera2/legacy/RequestQueue.java |  174 +++
  .../camera2/legacy/RequestThreadManager.java  | 1126 +++++++++++++++++
- .../legacy/SurfaceTextureRenderer.java        |  785 ++++++++++++
- 10 files changed, 4761 insertions(+)
+ .../legacy/SurfaceTextureRenderer.java        |  781 ++++++++++++
+ 10 files changed, 4757 insertions(+)
  create mode 100644 core/java/android/hardware/camera2/legacy/BurstHolder.java
  create mode 100644 core/java/android/hardware/camera2/legacy/CameraDeviceState.java
  create mode 100644 core/java/android/hardware/camera2/legacy/CaptureCollector.java
@@ -4060,10 +4060,10 @@ index 000000000..f9a5029bf
 +}
 diff --git a/core/java/android/hardware/camera2/legacy/SurfaceTextureRenderer.java b/core/java/android/hardware/camera2/legacy/SurfaceTextureRenderer.java
 new file mode 100644
-index 000000000..297eccbc9
+index 000000000..d698f16b8
 --- /dev/null
 +++ b/core/java/android/hardware/camera2/legacy/SurfaceTextureRenderer.java
-@@ -0,0 +1,785 @@
+@@ -0,0 +1,781 @@
 +/*
 + * Copyright (C) 2014 The Android Open Source Project
 + *
@@ -4124,7 +4124,6 @@ index 000000000..297eccbc9
 +    private static final int FLIP_TYPE_HORIZONTAL = 1;
 +    private static final int FLIP_TYPE_VERTICAL = 2;
 +    private static final int FLIP_TYPE_BOTH = FLIP_TYPE_HORIZONTAL | FLIP_TYPE_VERTICAL;
-+
 +
 +    private EGLDisplay mEGLDisplay = EGL14.EGL_NO_DISPLAY;
 +    private EGLContext mEGLContext = EGL14.EGL_NO_CONTEXT;
@@ -4233,7 +4232,6 @@ index 000000000..297eccbc9
 +    private int muSTMatrixHandle;
 +    private int maPositionHandle;
 +    private int maTextureHandle;
-+
 +
 +    public SurfaceTextureRenderer(int facing) {
 +        mFacing = facing;
@@ -4732,7 +4730,6 @@ index 000000000..297eccbc9
 +
 +        initializeGLState();
 +        mSurfaceTexture = new SurfaceTexture(getTextureId());
-+
 +    }
 +
 +    /**
@@ -4831,7 +4828,6 @@ index 000000000..297eccbc9
 +            }
 +        }
 +        targetCollector.previewProduced();
-+
 +    }
 +
 +    /**

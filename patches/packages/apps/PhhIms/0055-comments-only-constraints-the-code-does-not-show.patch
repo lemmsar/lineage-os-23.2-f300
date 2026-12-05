@@ -1,0 +1,1213 @@
+From 3c3dbbe568e88a6088906fee020f77dcfdfe695a Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Fri, 6 Nov 2026 21:40:18 +0900
+Subject: [PATCH] comments: only constraints the code does not show
+
+---
+ .../java/me/phh/ims/PhhImsMasterSwitch.kt     |  5 --
+ app/src/main/java/me/phh/ims/PhhImsService.kt |  3 --
+ .../main/java/me/phh/ims/PhhMmTelFeature.kt   | 14 +-----
+ .../me/phh/sip/ImsNetworkRequestRestarter.kt  |  1 -
+ .../main/java/me/phh/sip/ImsNetworkState.kt   | 11 +---
+ .../java/me/phh/sip/ImsReconnectController.kt | 10 +---
+ .../main/java/me/phh/sip/SipAmrRtpPayload.kt  | 36 ++-----------
+ app/src/main/java/me/phh/sip/SipAudioCodec.kt |  3 --
+ .../me/phh/sip/SipAudioCodecNegotiator.kt     |  5 --
+ .../java/me/phh/sip/SipCarrierSettings.kt     |  3 --
+ app/src/main/java/me/phh/sip/SipChallenge.kt  |  4 --
+ app/src/main/java/me/phh/sip/SipConnection.kt |  6 +--
+ app/src/main/java/me/phh/sip/SipDispatcher.kt |  2 -
+ app/src/main/java/me/phh/sip/SipHandler.kt    | 50 +++----------------
+ .../main/java/me/phh/sip/SipImsIdentity.kt    | 46 ++---------------
+ .../phh/sip/SipIncomingInviteOfferParser.kt   |  2 -
+ app/src/main/java/me/phh/sip/SipIpsecDebug.kt |  6 +--
+ .../me/phh/sip/SipIpsecTransformBuilder.kt    |  5 +-
+ .../main/java/me/phh/sip/SipIsimCardReader.kt | 12 -----
+ app/src/main/java/me/phh/sip/SipMessage.kt    |  1 -
+ .../java/me/phh/sip/SipOutgoingDialogSdp.kt   |  3 --
+ .../me/phh/sip/SipOutgoingInviteFinalAck.kt   | 12 +----
+ .../java/me/phh/sip/SipOutgoingInviteSdp.kt   |  2 -
+ .../java/me/phh/sip/SipPcscfPreference.kt     |  5 --
+ .../java/me/phh/sip/SipPeriodicRefresh.kt     |  7 +--
+ app/src/main/java/me/phh/sip/SipReader.kt     |  9 ----
+ .../java/me/phh/sip/SipRegisterSwitches.kt    |  5 --
+ .../java/me/phh/sip/SipUdpResponseRouting.kt  |  6 ---
+ app/src/main/java/me/phh/sip/SipUpdateSdp.kt  |  3 +-
+ app/src/main/java/me/phh/sip/SipUserAgent.kt  | 16 ------
+ .../java/me/phh/sip/VolteCallStateProperty.kt | 12 +----
+ app/src/main/res/xml/sip_carrier_policies.xml | 13 ++---
+ .../java/me/phh/sip/SipAmrRtpPayloadTest.kt   |  4 --
+ .../test/java/me/phh/sip/SipMessageTest.kt    |  2 -
+ 34 files changed, 30 insertions(+), 294 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/ims/PhhImsMasterSwitch.kt b/app/src/main/java/me/phh/ims/PhhImsMasterSwitch.kt
+index bcb232e..6a6075b 100644
+--- a/app/src/main/java/me/phh/ims/PhhImsMasterSwitch.kt
++++ b/app/src/main/java/me/phh/ims/PhhImsMasterSwitch.kt
+@@ -3,11 +3,6 @@ package me.phh.ims
+ 
+ import android.os.SystemProperties
+ 
+-/**
+- * persist.sys.phhims.enabled (default true) turns the whole IMS stack on or off; when on, the
+- * SIM's VoLTE switch decides whether it registers. Off, the MMTEL feature stays unavailable and
+- * telephony keeps everything on CS. Read at service start: a change takes effect after a reboot.
+- */
+ object PhhImsMasterSwitch {
+     const val PROP_ENABLED = "persist.sys.phhims.enabled"
+ 
+diff --git a/app/src/main/java/me/phh/ims/PhhImsService.kt b/app/src/main/java/me/phh/ims/PhhImsService.kt
+index 748bb61..6a1c65c 100644
+--- a/app/src/main/java/me/phh/ims/PhhImsService.kt
++++ b/app/src/main/java/me/phh/ims/PhhImsService.kt
+@@ -29,9 +29,6 @@ class PhhImsService : ImsService() {
+     private val stateLock = Any()
+ 
+     private val mmTelFeaturesBySlot = mutableMapOf<Int, PhhMmTelFeature>()
+-    // Last enableIms/disableIms decision of the framework per slot. Telephony
+-    // sends it after the carrier config of the subscription is loaded, and
+-    // again whenever the user toggles VoLTE.
+     private val frameworkImsEnabledBySlot = mutableMapOf<Int, Boolean>()
+     private val configsBySlot = mutableMapOf<Int, PhhImsConfig>()
+     private val imsRegistrationsBySlot = mutableMapOf<Int, ImsRegistrationImplBase>()
+diff --git a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+index 86060d3..0be69c7 100644
+--- a/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
++++ b/app/src/main/java/me/phh/ims/PhhMmTelFeature.kt
+@@ -153,12 +153,9 @@ class PhhMmTelFeature(
+             }
+         }
+         val finalCapabilities = if (!frameworkImsEnabled) {
+-            // disableIms: the ImsService reports every capability as unavailable.
+             0
+         } else {
+             configuredCapabilities or
+-                // No SMS capability when the carrier policy turns SMS over IP off: telephony
+-                // then sends over CS at once instead of failing over IMS first.
+                 if (sipRegistrationReadyForCapabilities &&
+                     (!this::sipHandler.isInitialized || sipHandler.smsOverIpEnabled())
+                 ) {
+@@ -243,9 +240,7 @@ class PhhMmTelFeature(
+     private var invalidSubscriptionGraceGeneration = 0
+     private var featureInitialized = false
+ 
+-    // SIP only runs while telephony has the MMTEL listener (onFeatureReady)
+-    // and has enabled IMS for the subscription (enableImsForSubscription).
+-    // Telephony disables IMS when the user turns VoLTE off.
++    // SIP runs only after both onFeatureReady and enableImsForSubscription.
+     private val sipHandlerLifecycleLock = Any()
+     @Volatile private var frameworkListenerReady = false
+     @Volatile private var frameworkImsEnabled = false
+@@ -362,11 +357,7 @@ class PhhMmTelFeature(
+         }
+     }
+ 
+-    /*
+-     * This app plays and records the call audio, so Telecom must use MODE_IN_COMMUNICATION:
+-     * MODE_IN_CALL routes to the modem voice path. Telephony applies this to the foreground
+-     * call, else the background, else the ringing call.
+-     */
++    // The app plays the call audio itself: MODE_IN_CALL would route it to the modem voice path.
+     private fun useAndroidCallAudioHandler(reason: String) {
+         try {
+             setCallAudioHandler(AUDIO_HANDLER_ANDROID)
+@@ -673,7 +664,6 @@ class PhhMmTelFeature(
+             SubscriptionManager.isValidSubscriptionId(sipHandlerSubId)
+         ) {
+             Rlog.w(TAG, "$slotId deregistering: framework disabled IMS for subId=$sipHandlerSubId")
+-            // notifyFramework: report the deregistration to telephony.
+             sipHandler.shutdown("framework disabled IMS", notifyFramework = true, deregister = true)
+         }
+         sipHandlerSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
+diff --git a/app/src/main/java/me/phh/sip/ImsNetworkRequestRestarter.kt b/app/src/main/java/me/phh/sip/ImsNetworkRequestRestarter.kt
+index df07856..d0b72af 100644
+--- a/app/src/main/java/me/phh/sip/ImsNetworkRequestRestarter.kt
++++ b/app/src/main/java/me/phh/sip/ImsNetworkRequestRestarter.kt
+@@ -16,7 +16,6 @@ internal class ImsNetworkRequestRestarter(
+     private val generation = AtomicInteger(0)
+     @Volatile private var stopped = false
+ 
+-    /** The owner is gone: drop pending restarts and refuse new ones. */
+     fun stop(reason: String) {
+         stopped = true
+         invalidate(reason)
+diff --git a/app/src/main/java/me/phh/sip/ImsNetworkState.kt b/app/src/main/java/me/phh/sip/ImsNetworkState.kt
+index 7697dc7..657c9d0 100644
+--- a/app/src/main/java/me/phh/sip/ImsNetworkState.kt
++++ b/app/src/main/java/me/phh/sip/ImsNetworkState.kt
+@@ -82,10 +82,7 @@ internal object ImsNetworkState {
+         }
+     }
+ 
+-    /*
+-     * Resolve on the IMS network when it is known: P-CSCF and IMS core names
+-     * are often only in the DNS of the IMS APN, not of the default network.
+-     */
++    // P-CSCF and IMS core names are often only in the IMS APN DNS, not the default network one.
+     private fun lookup(network: Network?, host: String): Array<InetAddress> =
+         network?.getAllByName(host) ?: InetAddress.getAllByName(host)
+ 
+@@ -105,17 +102,11 @@ internal object ImsNetworkState {
+             }
+     }
+ 
+-    // P-CSCF addresses the network gave in PCO (the LinkProperties of the IMS bearer).
+     fun hasNetworkPcscfs(lp: LinkProperties): Boolean =
+         (lp.javaClass.getMethod("getPcscfServers").invoke(lp) as List<*>)
+             .filterIsInstance<InetAddress>()
+             .isNotEmpty()
+ 
+-    /*
+-     * P-CSCF candidates, in order: the network (PCO, link properties), the
+-     * ISIM EF_PCSCF entries already resolved by the caller, the manual
+-     * persist.ims.pcscf_fallback.
+-     */
+     fun getPcscfServers(
+         lp: LinkProperties,
+         ipVersionPolicy: SipIpVersionPolicy = SipIpVersionPolicy.ANY,
+diff --git a/app/src/main/java/me/phh/sip/ImsReconnectController.kt b/app/src/main/java/me/phh/sip/ImsReconnectController.kt
+index 5142fb1..a1ac56a 100644
+--- a/app/src/main/java/me/phh/sip/ImsReconnectController.kt
++++ b/app/src/main/java/me/phh/sip/ImsReconnectController.kt
+@@ -25,7 +25,6 @@ internal class ImsReconnectController(
+ 
+     private val reconnecting = AtomicBoolean(false)
+     private val reconnectRetryScheduled = AtomicBoolean(false)
+-    // The latest scheduled retry; a successful registration moves it on.
+     private val retryToken = AtomicInteger(0)
+     private val failureCount = AtomicInteger(0)
+     private val generation = AtomicInteger(0)
+@@ -37,8 +36,7 @@ internal class ImsReconnectController(
+ 
+     fun markConnected() {
+         failureCount.set(0)
+-        // A retry scheduled by an earlier failed attempt must not tear this
+-        // registration down when its timer fires; a later failure schedules anew.
++        // A pending retry from an earlier failure must not tear this registration down.
+         retryToken.incrementAndGet()
+         reconnectRetryScheduled.set(false)
+     }
+@@ -48,11 +46,6 @@ internal class ImsReconnectController(
+         Rlog.d(tag, "Invalidated pending IMS reconnects: $reason generation=$newGeneration")
+     }
+ 
+-    /**
+-     * The owner is gone for good (IMS disabled, subscription retired). Drop the
+-     * pending reconnects and retries and refuse new ones: a failure still in
+-     * flight must not bring this registration back next to its successor's.
+-     */
+     fun shutdown(reason: String) {
+         stopped = true
+         invalidatePendingReconnects(reason)
+@@ -107,7 +100,6 @@ internal class ImsReconnectController(
+             } catch (t: Throwable) {
+                 Rlog.e(tag, "IMS reconnect retry failed to start: $reason", t)
+             } finally {
+-                // Leave the flag of a newer retry alone.
+                 if (retryToken.get() == token) {
+                     reconnectRetryScheduled.set(false)
+                 }
+diff --git a/app/src/main/java/me/phh/sip/SipAmrRtpPayload.kt b/app/src/main/java/me/phh/sip/SipAmrRtpPayload.kt
+index 680d36b..eae2724 100644
+--- a/app/src/main/java/me/phh/sip/SipAmrRtpPayload.kt
++++ b/app/src/main/java/me/phh/sip/SipAmrRtpPayload.kt
+@@ -10,14 +10,10 @@ internal data class SipAmrStorageFrame(
+     val codecFrame: ByteArray,
+ )
+ 
+-// One RFC 4867 AMR/AMR-WB RTP payload taken apart for the decoder.
+ internal data class SipAmrRtpFrames(
+-    // Payload format the packet parsed as (exact length, valid FT values).
+     val octetAligned: Boolean,
+     val cmr: Int,
+-    // FT of every ToC entry, NO_DATA and SPEECH_LOST included.
+     val frameTypes: List<Int>,
+-    // Speech and SID frames as AMR storage frames, in ToC order.
+     val storageFrames: List<SipAmrStorageFrame>,
+ )
+ 
+@@ -57,9 +53,7 @@ internal object SipAmrRtpPayload {
+     private const val FT_SPEECH_LOST = 14
+     private const val FT_NO_DATA = 15
+ 
+-    // Speech bits carried for a ToC entry: 0 for NO_DATA and AMR-WB
+-    // SPEECH_LOST, null for FT values the receiver must discard the packet
+-    // for (RFC 4867 4.3.2: 9..14 for AMR, 10..13 for AMR-WB).
++    // RFC 4867 4.3.2: null (discard the packet) for AMR FT 9..14 and AMR-WB FT 10..13.
+     private fun tocSpeechBitsForFt(audioCodec: NegotiatedAudioCodec, ft: Int): Int? =
+         when {
+             ft == FT_NO_DATA -> 0
+@@ -87,7 +81,6 @@ internal object SipAmrRtpPayload {
+         return offset
+     }
+ 
+-    // End of the RTP payload: drops RTP padding (P bit, count in the last octet).
+     private fun rtpPayloadEnd(packet: ByteArray, packetLength: Int, payloadOffset: Int): Int? {
+         val hasPadding = (packet[0].toInt() and 0x20) != 0
+         if (!hasPadding) return packetLength
+@@ -235,9 +228,7 @@ internal object SipAmrRtpPayload {
+         //   bytes 1..N = speech bits, MSB-first, octet padded.
+         //
+         // Build RFC 4867 bandwidth-efficient single-frame payload:
+-        //   CMR(4), F(1), FT(4), Q(1), speech bits, zero padded to the next
+-        //   octet. 10 header bits plus e.g. 40 SID bits need 7 octets, one
+-        //   more than the storage frame.
++        //   CMR(4), F(1), FT(4), Q(1), speech bits...
+         val ft = (storageFrame[0].toUByte().toInt() shr 3) and 0x0f
+         val q = (storageFrame[0].toUByte().toInt() shr 2) and 0x01
+         val speechBits = speechBitsForFt(audioCodec, ft) ?: return null
+@@ -283,10 +274,6 @@ internal object SipAmrRtpPayload {
+     ): ByteArray? {
+         if (storageFrame.isEmpty()) return null
+ 
+-        // RFC 4867 octet-aligned single-frame payload:
+-        //   CMR(4) R(4), ToC F(1) FT(4) Q(1) P(2), speech bits zero padded
+-        //   to the next octet. The ToC octet is the storage frame header
+-        //   with F=0, the speech octets are the storage frame's.
+         val ft = (storageFrame[0].toUByte().toInt() shr 3) and 0x0f
+         val q = (storageFrame[0].toUByte().toInt() shr 2) and 0x01
+         val speechBits = speechBitsForFt(audioCodec, ft) ?: return null
+@@ -312,12 +299,6 @@ internal object SipAmrRtpPayload {
+         ) + payload
+     }
+ 
+-    // RFC 4867 single-channel payload, no interleaving, CRC or robust sorting:
+-    //   bandwidth-efficient: CMR(4), ToC entries F(1) FT(4) Q(1), speech bits
+-    //     of all frames back to back, zero padded to the next octet;
+-    //   octet-aligned: CMR(4) R(4), one octet per ToC entry F(1) FT(4) Q(1)
+-    //     P(2), each frame's speech bits zero padded to the next octet.
+-    // The payload must have exactly the length its ToC calls for.
+     private fun framesFromPayload(
+         audioCodec: NegotiatedAudioCodec,
+         packet: ByteArray,
+@@ -361,8 +342,6 @@ internal object SipAmrRtpPayload {
+                 codecFrame = storage,
+             )
+         }
+-        // Bandwidth-efficient pads to the next octet only; octet-aligned
+-        // is already on an octet boundary here.
+         if (reader.remainingBits() >= 8) return null
+ 
+         return SipAmrRtpFrames(
+@@ -373,10 +352,7 @@ internal object SipAmrRtpPayload {
+         )
+     }
+ 
+-    // Parses with the expected payload format and, when the packet does not
+-    // fit it, with the other one: some networks answer octet-align=0 and
+-    // then send octet-aligned packets. SipAmrRtpFrames.octetAligned tells
+-    // which one matched.
++    // Some networks answer octet-align=0 and then send octet-aligned packets: try both formats.
+     fun storageFramesFromRtp(
+         audioCodec: NegotiatedAudioCodec,
+         packet: ByteArray,
+@@ -392,9 +368,6 @@ internal object SipAmrRtpPayload {
+     }
+ }
+ 
+-// AMR RTP payload format of one call, shared by the downlink receive loop
+-// and the uplink sender. Starts from the negotiated octet-align value and
+-// follows the format the remote really sends.
+ class SipAmrRtpFraming(
+     val negotiatedOctetAligned: Boolean = false,
+ ) {
+@@ -431,8 +404,7 @@ class SipAmrRtpFraming(
+         return frames
+     }
+ 
+-    // Same object while the negotiated format is unchanged, so a format
+-    // seen from the remote survives SDP updates of the dialog.
++    // Same object while unchanged, so the format learned from the remote survives SDP updates.
+     fun renegotiated(octetAligned: Boolean): SipAmrRtpFraming =
+         if (octetAligned == negotiatedOctetAligned) this else SipAmrRtpFraming(octetAligned)
+ 
+diff --git a/app/src/main/java/me/phh/sip/SipAudioCodec.kt b/app/src/main/java/me/phh/sip/SipAudioCodec.kt
+index d27e0d8..9fda386 100644
+--- a/app/src/main/java/me/phh/sip/SipAudioCodec.kt
++++ b/app/src/main/java/me/phh/sip/SipAudioCodec.kt
+@@ -50,8 +50,6 @@ internal object SipAudioCodecs {
+ internal object SipAmrFmtp {
+     private val octetAlignOn = Regex("(^|[\\s;])octet-align\\s*=\\s*1\\s*(;|$)", RegexOption.IGNORE_CASE)
+ 
+-    // RFC 4867 8.1: octet-align=1 selects the octet-aligned payload format;
+-    // absent or 0 means bandwidth-efficient.
+     fun octetAligned(fmtp: String?): Boolean =
+         fmtp != null && octetAlignOn.containsMatchIn(fmtp)
+ }
+@@ -178,7 +176,6 @@ internal object SipAudioCodecSdpLogger {
+             }
+             .minByOrNull { it.offeredOrder }
+ 
+-    // Bandwidth-efficient first when both payload formats are offered.
+     fun bestCurrentlyImplementedCandidate(sdp: List<String>): RemoteAudioCodecCandidate? =
+         parseRemoteAudioCodecCandidates(sdp)
+             .filter {
+diff --git a/app/src/main/java/me/phh/sip/SipAudioCodecNegotiator.kt b/app/src/main/java/me/phh/sip/SipAudioCodecNegotiator.kt
+index 400cd64..034a485 100644
+--- a/app/src/main/java/me/phh/sip/SipAudioCodecNegotiator.kt
++++ b/app/src/main/java/me/phh/sip/SipAudioCodecNegotiator.kt
+@@ -44,7 +44,6 @@ object SipAudioCodecNegotiator {
+         }
+     }
+ 
+-    // From the carrier policy (sdp_bandwidth_as_amr_wb_kbps); SipHandler sets it at start.
+     @Volatile
+     var amrWbBandwidthAsKbps: Int = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS
+ 
+@@ -70,8 +69,6 @@ object SipAudioCodecNegotiator {
+             it.codec == "TELEPHONE-EVENT" && it.rate == SipAudioCodecs.AMR_WB.rtpClockRate
+         }
+ 
+-        // Both RFC 4867 payload formats are implemented; the track matching
+-        // prefers bandwidth-efficient when both are offered.
+         val amrWbUsable =
+             amrWbCandidate != null &&
+             hasAmrWbTelephoneEvent
+@@ -111,8 +108,6 @@ object SipAudioCodecNegotiator {
+             it.codec == "TELEPHONE-EVENT" && it.rate == SipAudioCodecs.AMR_WB.rtpClockRate
+         }
+ 
+-        // Both RFC 4867 payload formats are implemented; the track matching
+-        // prefers bandwidth-efficient when both are offered.
+         val amrWbUsable =
+             amrWbCandidate != null &&
+             hasAmrWbTelephoneEvent
+diff --git a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+index ceddb3e..a5341f6 100644
+--- a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
++++ b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+@@ -272,7 +272,6 @@ data class SipCarrierPolicy(
+     val sessionExpiresSeconds: Int = 1800,
+     val registrationExpiresSeconds: Int = 7200,
+     val mssSize: Int = 1500,
+-    // Numeric P-CSCF address used when the network gives none in PCO (before the ISIM list).
+     val pcscfAddress: String = "",
+     val pcscfPreference: Int = 0,
+     val sosUrnRequired: Boolean = false,
+@@ -499,9 +498,7 @@ data class SipCarrierPolicy(
+         val DEFAULT_SECURITY_CLIENT_ALGS = listOf("hmac-sha-1-96", "hmac-md5-96")
+         val DEFAULT_SECURITY_CLIENT_EALGS = listOf("null", "aes-cbc")
+ 
+-        // a=maxptime of the audio offers this stack sends.
+         const val DEFAULT_SDP_MAXPTIME_MS = 240
+-        // b=AS of AMR-WB audio offers and answers.
+         const val DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS = 88
+ 
+         private const val SINGTEL_HOME_REALM = "ims.mnc001.mcc525.3gppnetwork.org"
+diff --git a/app/src/main/java/me/phh/sip/SipChallenge.kt b/app/src/main/java/me/phh/sip/SipChallenge.kt
+index 39213b4..a6c40c5 100644
+--- a/app/src/main/java/me/phh/sip/SipChallenge.kt
++++ b/app/src/main/java/me/phh/sip/SipChallenge.kt
+@@ -20,10 +20,6 @@ private fun quoteDigestOpaque(opaque: String?): String {
+     return ",opaque=\"$escaped\""
+ }
+ 
+-/*
+- * Tag and length bytes of an AUTHENTICATE response, without the values (TS 31.102 7.1.2.1:
+- * 'DB' L RES L CK L IK [L Kc] on success, 'DC' L AUTS on a synchronisation failure).
+- */
+ private fun akaResponseLayout(response: ByteArray): String {
+     val parts = mutableListOf("total=${response.size}", "tag=0x%02x".format(response[0].toInt() and 0xff))
+     val names = if ((response[0].toInt() and 0xff) == 0xdc) listOf("AUTS") else listOf("RES", "CK", "IK", "Kc")
+diff --git a/app/src/main/java/me/phh/sip/SipConnection.kt b/app/src/main/java/me/phh/sip/SipConnection.kt
+index 200b4d0..9ffe55a 100644
+--- a/app/src/main/java/me/phh/sip/SipConnection.kt
++++ b/app/src/main/java/me/phh/sip/SipConnection.kt
+@@ -75,9 +75,7 @@ private fun udpReceivePacket() =
+ private fun receiveSipDatagram(socket: DatagramSocket, packet: DatagramPacket): ByteArray =
+     synchronized(packet) {
+         select(listOf(socket.channel))
+-        // The channel's socket adaptor receives at most the packet's current length
+-        // and then shrinks that length to the datagram it got: without this reset every
+-        // datagram is cut to the smallest one received before it.
++        // The socket adaptor shrinks packet.length to each datagram: reset it or later ones get cut.
+         packet.length = packet.data.size
+         socket.receive(packet)
+         packet.data.copyOf(packet.length)
+@@ -483,7 +481,6 @@ class SipConnectionUdp(
+         return writer
+     }
+ 
+-    // One reader per message: it receives the next datagram on its first read.
+     override fun gReader(): SipReader {
+         return sipDatagramReader { receiveSipDatagram(socket, receivePacket) }
+     }
+@@ -677,7 +674,6 @@ class SipConnectionUdpProtectedClient(
+     }
+ }
+ 
+-// timeoutMs 0: wait without limit. Returns the index of a readable channel, -1 on timeout.
+ fun select(channels: List<SelectableChannel>, timeoutMs: Long = 0L): Int {
+     var returnValue = -1
+     Selector.open().use { selector ->
+diff --git a/app/src/main/java/me/phh/sip/SipDispatcher.kt b/app/src/main/java/me/phh/sip/SipDispatcher.kt
+index bfc8b30..20c09ba 100644
+--- a/app/src/main/java/me/phh/sip/SipDispatcher.kt
++++ b/app/src/main/java/me/phh/sip/SipDispatcher.kt
+@@ -18,8 +18,6 @@ import kotlin.concurrent.withLock
+  */
+ internal class SipDispatcher(
+     private val tag: String,
+-    // Sees every response before its callback, if any: the transaction layer
+-    // (ACK of non-2xx INVITE final responses) does not depend on call state.
+     private val onResponse: (SipResponse) -> Unit = {},
+ ) {
+     private val lock = ReentrantLock()
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 57218ad..990b5ed 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -39,7 +39,6 @@ class SipHandler(
+         private const val INCOMING_ACCEPT_IMS_ACCESS_CHANGE_GUARD_MS = 1_200L
+         private const val REGISTER_REFRESH_RETRY_RESPONSE_TIMEOUT_MS = 15_000L
+         private const val REGISTER_REFRESH_RETRY_WAKE_LOCK_GRACE_MS = 1_000L
+-        // RFC 3261 timers T1 and T2, for retransmitting the REGISTER over UDP.
+         private const val SIP_T1_MS = 500L
+         private const val SIP_T2_MS = 4_000L
+     }
+@@ -152,16 +151,12 @@ class SipHandler(
+     val isControlSocketUdp = carrierSettings.useUdpControlSocket()
+     val requireNonsessAka = carrierSettings.requireNonsessAka
+ 
+-    // Home domain, private and public identity: from the ISIM, else derived from the IMSI.
+-    // Resolved again before every connect, as the ISIM records can load after the USIM ones;
+-    // the direct card read happens only there, on the connect thread.
+     @Volatile private var imsIdentity = SipImsIdentity.resolve(
+         TAG, ctxt, subTelephonyManager, imsi, mcc, mnc, readCard = false,
+     )
+     @Volatile private var realm = imsIdentity.homeDomain
+     @Volatile private var user = imsIdentity.privateIdentity
+     @Volatile private var registerPublicIdentity = imsIdentity.publicIdentity
+-    // ISIM P-CSCF entries resolved on the current IMS network.
+     @Volatile private var simPcscfAddrs: List<InetAddress> = emptyList()
+     private var registerTargetRealm = realm
+     private var akaDigest = ""
+@@ -189,9 +184,7 @@ class SipHandler(
+      * failures can be correlated with the exact request/response sent.
+      */
+     private fun addCarrierRegisterNetworkHeaders(bytes: ByteArray): ByteArray {
+-        // The serving LTE cell goes into the REGISTER too (TS 24.229 5.1.1.2.1): the network
+-        // uses the access of the last registration to decide whether incoming calls can be
+-        // delivered over IMS.
++        // The network decides IMS delivery of incoming calls from the access in the REGISTER (TS 24.229).
+         val accessNetworkHeaders = SipAccessNetworkHeaders.forOutgoingInvite(
+             logTag = TAG,
+             telephonyManager = subTelephonyManager,
+@@ -259,7 +252,6 @@ class SipHandler(
+ 
+ 
+     private var registerCounter = 1
+-    // Last REGISTER sent, for retransmission over UDP.
+     @Volatile private var lastRegisterBytes: ByteArray? = null
+     private val registerRefreshRetryAttempted = AtomicBoolean(false)
+     private val registerRefreshRetryGeneration = AtomicInteger(0)
+@@ -499,7 +491,6 @@ class SipHandler(
+     ) 
+     private var imsReady = false
+ 
+-    // Set by shutdown(): a connect still running must not register or request the IMS network.
+     @Volatile private var shutDown = false
+     @Volatile
+     private var mmtelVoiceEnabled = true
+@@ -520,7 +511,6 @@ class SipHandler(
+         carrierSettings.smsIpEnabled(imsRegistrationTech) &&
+             carrierAllowsCurrentRoaming()
+ 
+-    // Whether SMS goes over IMS at all (MMTEL SMS capability).
+     fun smsOverIpEnabled(): Boolean = effectiveSmsIpEnabled()
+     var imsReadyCallback: (() -> Unit)? = null
+     var imsFailureCallback: (() -> Unit)? = null
+@@ -1048,8 +1038,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
+     }
+ 
+     private fun refreshImsIdentity() {
+-        // Waking the ISIM and reading the card block the connect: only for carriers that
+-        // require the ISIM identity.
++        // The card read blocks the connect: only for carriers that require the ISIM identity.
+         val identity = SipImsIdentity.resolve(
+             TAG, ctxt, subTelephonyManager, imsi, mcc, mnc,
+             readCard = carrierSettings.policy.requireIsimIdentity,
+@@ -1216,9 +1205,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
+         currentCall = null
+         pendingSwapHeldActiveCall = null
+         val droppedHeldCall = clearHeldForegroundCall(reason = "IMS reconnect")
+-        // The SIP state of these calls is gone: end them in telephony too, or a ringing or active
+-        // call stays there and blocks the next one. Outgoing calls still being set up fall back
+-        // to CS on their own.
++        // Outgoing calls still being set up fall back to CS on their own; end the rest in telephony.
+         val endedCallIds = listOfNotNull(droppedCall, droppedHeldCall)
+             .filter { !it.outgoing || it.outgoingConnectedNotified.get() }
+             .mapNotNull { call -> call.callIdOrNull()?.let { it to call } }
+@@ -1939,8 +1926,6 @@ fun onWfcDisabled(reason: String) {
+         imsReconnectSingleFlightReason.set(null)
+     }
+ 
+-
+-    // Re-registration on new SAs keeps the framework registration while the flow is replaced.
+     fun periodicRegister() {
+         val secAgree = imsReady && ipsecServerFlowActive()
+         val reason = PERIODIC_IPSEC_REREGISTRATION
+@@ -2273,7 +2258,6 @@ fun onWfcDisabled(reason: String) {
+             simPcscfs = simPcscfAddrs,
+         )
+         if (carrierSettings.policy.requireIsimIdentity && !imsIdentity.fromIsim) {
+-            // The carrier rejects the IMSI-derived identity: wait for the ISIM.
+             failConnectAndRetry(
+                 "No ISIM identity (telephony, card read and cache all failed) and the carrier " +
+                     "does not accept the IMSI-derived one",
+@@ -2409,14 +2393,11 @@ fun onWfcDisabled(reason: String) {
+         return if (socket is SipConnectionTcp) {
+             socket.gReader().parseMessage()
+         } else if (socket is SipConnectionUdp) {
+-            // The P-CSCF answers to the Via port (port-s) or, with rport or as TS 33.203 has
+-            // it for UDP, to the source port (port-c): wait on both. Over UDP the request is
+-            // sent again while no answer comes (RFC 3261 timer E: T1 doubling up to T2).
++            // The P-CSCF answers on port-s (Via) or port-c (rport; TS 33.203 over UDP): wait on both.
+             val channels = listOf(serverSocketUdp.getChannel(), socket.getChannel())
+             var interval = SIP_T1_MS
+             var ready = select(channels, interval)
+             while (ready == -1) {
+-                // Interrupted by the read timeout: the transports are being closed.
+                 if (Thread.currentThread().isInterrupted) return null
+                 val bytes = lastRegisterBytes
+                 if (bytes != null) {
+@@ -2757,7 +2738,6 @@ fun onWfcDisabled(reason: String) {
+                     "with a new IMS bearer or the periodic REGISTER alarm",
+             )
+             dropImsConnection(reason)
+-            // Undo the registering state reported when the connect started.
+             imsFailureCallback?.invoke()
+             return
+         }
+@@ -2970,8 +2950,7 @@ fun onWfcDisabled(reason: String) {
+             try {
+                 while (true) {
+                     val keepReading = parseMessage(mainConnection.gReader(), mainConnection.gWriter())
+-                    // Over UDP a datagram that is no valid message is just dropped
+-                    // (RFC 3261 18.3); only a socket error ends that flow.
++                    // UDP: an invalid datagram is dropped (RFC 3261 18.3), not the end of the flow.
+                     if (!keepReading && mainConnection !is SipConnectionUdp) break
+                 }
+                 cleanStreamEnd = true
+@@ -3046,7 +3025,6 @@ fun onWfcDisabled(reason: String) {
+                     val baIs = ByteArrayInputStream(dgramPacketIn.data, dgramPacketIn.offset, dgramPacketIn.length)
+                     val reader = baIs.sipDatagramReader()
+                     val writer = UdpSipDialogWriter(dgramPacketIn.address, dgramPacketIn.port)
+-                    // RFC 3261 18.3: a datagram carries exactly one message.
+                     parseMessage(reader, writer)
+ 
+                     writer.flush()
+@@ -3485,8 +3463,7 @@ fun onWfcDisabled(reason: String) {
+         registerCounter += 1
+     }
+ 
+-    // Best effort de-REGISTER when IMS is switched off: otherwise the registrar routes incoming
+-    // calls to the binding until it expires instead of to CS. The answer is not awaited.
++    // Without it the registrar routes incoming calls to this binding instead of CS until it expires.
+     private fun sendDeregister(reason: String) {
+         if (!imsReady || !this::socket.isInitialized || contact.isEmpty()) return
+         try {
+@@ -3522,8 +3499,6 @@ fun onWfcDisabled(reason: String) {
+         }
+     }
+ 
+-    // ipsec_debug >= 1: headers of REGISTER requests and of their non-2xx answers, with the
+-    // digest response left out.
+     private fun logRegisterHeaders(label: String, headers: SipHeadersMap) {
+         headers.forEach { (name, values) ->
+             values.forEach { value ->
+@@ -4520,11 +4495,6 @@ fun onWfcDisabled(reason: String) {
+         return true
+     }
+ 
+-    // AMR-NB speech payload sizes in bits for FT 0..8.
+-    // Codec input for Android's audio/3gpp decoder is one AMR storage frame:
+-    //   [frame header: 0 | FT(4) | Q | 00] + speech bits octet padded.
+-    // The RTP payloads are RFC 4867 single-frame packets in the call's format (SipAmrRtpFraming).
+-
+     private fun sendUplinkSilencePacketForCall(
+         fallbackCall: Call,
+         callId: String,
+@@ -4772,8 +4742,6 @@ fun onWfcDisabled(reason: String) {
+         }
+     }
+ 
+-    // VoLTE call state for the modem (VolteCallStateProperty): set when a call is
+-    // reported connected, cleared once no call is left.
+     @Volatile private var volteCallConnected = false
+ 
+     var currentCall: Call? = null
+@@ -5208,8 +5176,6 @@ fun onWfcDisabled(reason: String) {
+         return true
+     }
+ 
+-    // RFC 3261 17.1.1.3: ACK a 300-699 final response to one of our INVITEs, also
+-    // after CANCEL cleared the pending INVITE, and again for each retransmission.
+     private fun ackInviteNonSuccessResponse(response: SipResponse) {
+         val ack = inviteNonSuccessAcks.ackFor(response) ?: return
+         Rlog.d(TAG, "Sending ${ack.safeLogSummary()} for INVITE final response ${response.statusCode}")
+@@ -6385,8 +6351,6 @@ fun onWfcDisabled(reason: String) {
+             audioCodec = answer.dialogAudioCodec,
+             amrTrack = answer.dialogAmrTrack,
+             amrTrackDesc = answer.dialogAmrTrackDesc,
+-            // Keep the payload format seen on this dialog's RTP across
+-            // 183/200/UPDATE answers that negotiate the same one.
+             amrFraming = currentCall
+                 ?.takeIf { it.outgoing && it.callIdOrEmpty() == response.callIdOrEmpty() }
+                 ?.amrFraming
+@@ -7052,8 +7016,6 @@ fun onWfcDisabled(reason: String) {
+             }
+         }
+ 
+-        // Check the RTP payload type and convert RFC 4867 AMR/AMR-WB payloads (either format,
+-        // one or more frames) into AMR storage frames for MediaCodec.
+         val pt = SipRtpPacketParser.payloadType(dgramBuf)
+         val amrFrames = receiveCall.amrFraming.storageFramesFromRtp(
+             logTag = TAG,
+diff --git a/app/src/main/java/me/phh/sip/SipImsIdentity.kt b/app/src/main/java/me/phh/sip/SipImsIdentity.kt
+index 869a543..57c3698 100644
+--- a/app/src/main/java/me/phh/sip/SipImsIdentity.kt
++++ b/app/src/main/java/me/phh/sip/SipImsIdentity.kt
+@@ -11,27 +11,12 @@ import java.net.InetAddress
+ import java.security.MessageDigest
+ 
+ internal enum class SipImsIdentitySource {
+-    // ISIM records loaded by telephony.
+     ISIM,
+-    // ISIM files read by this app through a logical channel.
+     ISIM_CARD,
+-    // Last ISIM identity read for this subscriber.
+     ISIM_CACHE,
+-    // Derived from the IMSI.
+     IMSI,
+ }
+ 
+-/**
+- * IMS identities used to register.
+- *
+- * With a readable ISIM (TS 31.103) the private identity, home domain and public identities come
+- * from EF_IMPI, EF_DOMAIN and EF_IMPU, and EF_PCSCF may list P-CSCFs. Otherwise they are derived
+- * from the IMSI (TS 23.003 13.3/13.4B).
+- *
+- * Sources, in order: telephony's ISIM records (after waking the ISIM, see wakeIsim); the ISIM
+- * files read directly (SipIsimCardReader); the last ISIM identity cached for this subscriber;
+- * the IMSI.
+- */
+ internal data class SipImsIdentity(
+     val privateIdentity: String,
+     val publicIdentity: String,
+@@ -65,11 +50,7 @@ internal data class SipImsIdentity(
+             )
+         }
+ 
+-        /*
+-         * readCard: allow the blocking steps (waking the ISIM and waiting up to 15 s for
+-         * its records, the logical channel read); only from a worker thread (connect), not
+-         * from the main thread.
+-         */
++        // readCard = true blocks (ISIM wake-up, up to 15 s for its records): worker thread only.
+         fun resolve(
+             tag: String,
+             context: Context,
+@@ -121,12 +102,7 @@ internal data class SipImsIdentity(
+             return derived.copy(pcscfs = telephonyPcscfs)
+         }
+ 
+-        /*
+-         * Telephony loads the ISIM records only once the ISIM application is READY. Some RILs
+-         * leave it DETECTED until a session opens on it, which an ISIM AUTHENTICATE does. Send
+-         * one with an all-zero RAND/AUTN, which the card rejects without advancing its sequence
+-         * number, at most every five minutes. Returns whether one was sent now.
+-         */
++        // Some RILs leave the ISIM DETECTED until an AUTHENTICATE; all-zero RAND/AUTN keeps the SQN.
+         private fun wakeIsim(tag: String, telephonyManager: TelephonyManager): Boolean {
+             val hasIsim = try {
+                 telephonyManager.isApplicationOnUicc(TelephonyManager.APPTYPE_ISIM)
+@@ -166,11 +142,7 @@ internal data class SipImsIdentity(
+             return true
+         }
+ 
+-        /*
+-         * Telephony reads EF_PCSCF after IMPI/DOMAIN/IMPU, so right after the wake-up the
+-         * identity can be there without the P-CSCFs: keep polling for them until the deadline,
+-         * then go on with the identity alone (the caller fills the P-CSCFs from the cache).
+-         */
++        // Telephony loads EF_PCSCF after IMPI/DOMAIN/IMPU: keep polling for it until the deadline.
+         private fun waitForIsimRecords(tag: String, telephonyManager: TelephonyManager): SipImsIdentity? {
+             val deadline = SystemClock.elapsedRealtime() + ISIM_RECORDS_WAIT_MS
+             var withoutPcscfs: SipImsIdentity? = null
+@@ -244,10 +216,6 @@ internal data class SipImsIdentity(
+                 .joinToString("") { "%02x".format(it) }
+         }
+ 
+-        /*
+-         * An identity read before telephony loaded EF_PCSCF has no P-CSCFs: take the ones cached
+-         * for the same IMPI, so that neither this connect nor the cache loses them.
+-         */
+         private fun withCachedPcscfs(
+             tag: String,
+             context: Context,
+@@ -309,17 +277,11 @@ internal data class SipImsIdentity(
+             }
+         }
+ 
+-        /*
+-         * An EF_PCSCF value (TS 31.103 4.2.8) starts with the address type: 0x00 FQDN, 0x01 IPv4,
+-         * 0x02 IPv6. Telephony passes it as a UTF-8 string with that octet in front;
+-         * SipIsimCardReader keeps one character per octet. A binary address that the UTF-8
+-         * decoding damaged is dropped.
+-         */
++        // Telephony keeps the EF_PCSCF address type octet (TS 31.103 4.2.8) in front of the value.
+         internal fun decodeIsimPcscf(raw: String): String? {
+             if (raw.isEmpty()) return null
+             val type = raw[0].code
+             if (type > 0x02) {
+-                // No address type octet: take the value as it is.
+                 return raw.trim().trimEnd('\u0000').ifEmpty { null }
+             }
+ 
+diff --git a/app/src/main/java/me/phh/sip/SipIncomingInviteOfferParser.kt b/app/src/main/java/me/phh/sip/SipIncomingInviteOfferParser.kt
+index cb229d8..de329e2 100644
+--- a/app/src/main/java/me/phh/sip/SipIncomingInviteOfferParser.kt
++++ b/app/src/main/java/me/phh/sip/SipIncomingInviteOfferParser.kt
+@@ -149,8 +149,6 @@ internal object SipIncomingInviteMediaSelector {
+                         // For AMR, do not prefer an rtpmap-only payload when valid fmtp payloads exist.
+                         codec.startsWith("AMR") && fmtp.isEmpty() -> 100
+ 
+-                        // Prefer bandwidth-efficient AMR when both payload formats are
+-                        // offered; octet-align=1 is used when it is the only one.
+                         notAdditional.isNotEmpty() && fmtp.contains(notAdditional) -> 90
+ 
+                         // Optional positive preference for codecs/callers where we have one.
+diff --git a/app/src/main/java/me/phh/sip/SipIpsecDebug.kt b/app/src/main/java/me/phh/sip/SipIpsecDebug.kt
+index 8306a30..aa409ca 100644
+--- a/app/src/main/java/me/phh/sip/SipIpsecDebug.kt
++++ b/app/src/main/java/me/phh/sip/SipIpsecDebug.kt
+@@ -3,11 +3,6 @@ package me.phh.sip
+ 
+ import android.os.SystemProperties
+ 
+-/**
+- * persist.sys.phhims.ipsec_debug: 1 logs the security associations, the AKA response layout,
+- * key lengths and REGISTER headers; 2 also logs RES, CK and IK in full. The keys are secrets of
+- * the registration: use 2 on test SIMs only.
+- */
+ internal object SipIpsecDebug {
+     const val PROP_DEBUG = "persist.sys.phhims.ipsec_debug"
+ 
+@@ -15,6 +10,7 @@ internal object SipIpsecDebug {
+ 
+     fun enabled(): Boolean = level() >= 1
+ 
++    // Level 2 logs RES, CK and IK in full: registration secrets, for test SIMs only.
+     fun fullKeys(): Boolean = level() >= 2
+ 
+     fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+diff --git a/app/src/main/java/me/phh/sip/SipIpsecTransformBuilder.kt b/app/src/main/java/me/phh/sip/SipIpsecTransformBuilder.kt
+index c9e1442..b7a708f 100644
+--- a/app/src/main/java/me/phh/sip/SipIpsecTransformBuilder.kt
++++ b/app/src/main/java/me/phh/sip/SipIpsecTransformBuilder.kt
+@@ -15,10 +15,7 @@ data class SipIpsecTransforms(
+ )
+ 
+ object SipIpsecTransformBuilder {
+-    /*
+-     * Keys as in TS 33.203 Annex I: HMAC-SHA-1-96 uses IK || 32 zero bits, HMAC-MD5-96 uses
+-     * IK, AES-CBC uses CK (128 bits).
+-     */
++    // TS 33.203 Annex I: HMAC-SHA-1-96 keys are IK || 32 zero bits; AES-CBC uses CK.
+     fun build(
+         tag: String,
+         ctxt: Context,
+diff --git a/app/src/main/java/me/phh/sip/SipIsimCardReader.kt b/app/src/main/java/me/phh/sip/SipIsimCardReader.kt
+index 0db20d4..0a9f45a 100644
+--- a/app/src/main/java/me/phh/sip/SipIsimCardReader.kt
++++ b/app/src/main/java/me/phh/sip/SipIsimCardReader.kt
+@@ -5,11 +5,6 @@ import android.telephony.IccOpenLogicalChannelResponse
+ import android.telephony.Rlog
+ import android.telephony.TelephonyManager
+ 
+-/**
+- * Reads the ISIM identity files from the card when telephony has not loaded the ISIM records
+- * (some RILs leave the ISIM application DETECTED). Opens a logical channel on the partial AID
+- * A0000000871004 (the ISIM), SELECTs and READs each EF (TS 31.103 4.2), then closes the channel.
+- */
+ internal object SipIsimCardReader {
+     private const val PARTIAL_ISIM_AID = "A0000000871004"
+ 
+@@ -86,7 +81,6 @@ internal object SipIsimCardReader {
+         }
+     }
+ 
+-    // ISO 7816-4 interindustry class byte with the logical channel number.
+     private fun classByte(channel: Int): Int =
+         if (channel in 1..3) channel else 0x40 or ((channel - 4) and 0x0f)
+ 
+@@ -104,7 +98,6 @@ internal object SipIsimCardReader {
+             telephonyManager.iccTransmitApduLogicalChannel(channel, cla, ins, p1, p2, p3, data),
+         )
+         if (response.sw1 == 0x6C) {
+-            // Wrong Le: repeat with the length the card asks for.
+             response = parse(
+                 telephonyManager.iccTransmitApduLogicalChannel(
+                     channel, cla, ins, p1, p2, response.sw2, data,
+@@ -157,10 +150,6 @@ internal object SipIsimCardReader {
+         }
+     }
+ 
+-    /*
+-     * FCP template (TS 102 221 11.1.1.3): 0x82 file descriptor (byte 0 structure,
+-     * bytes 2-3 record length, byte 4 number of records), 0x80 file size.
+-     */
+     private fun parseFcp(fcp: ByteArray): FileInfo? {
+         if (fcp.size < 2 || (fcp[0].toInt() and 0xff) != 0x62) return null
+         var size = -1
+@@ -234,7 +223,6 @@ internal object SipIsimCardReader {
+         }
+     }
+ 
+-    // Value of the first 0x80 TLV of a record (TS 31.103 4.2.2/4.2.3/4.2.4/4.2.8).
+     private fun tlvValue(record: ByteArray): ByteArray? {
+         if (record.size < 2 || (record[0].toInt() and 0xff) != 0x80) return null
+         var length = record[1].toInt() and 0xff
+diff --git a/app/src/main/java/me/phh/sip/SipMessage.kt b/app/src/main/java/me/phh/sip/SipMessage.kt
+index 316d6d2..8f3ae64 100644
+--- a/app/src/main/java/me/phh/sip/SipMessage.kt
++++ b/app/src/main/java/me/phh/sip/SipMessage.kt
+@@ -370,7 +370,6 @@ fun SipReader.parseMessage(): SipMessage? {
+     if (contentLengths.distinct().size > 1) {
+         throw SipParseException("Conflicting Content-Length headers: $contentLengths")
+     }
+-    // RFC 3261 18.3: over UDP a message without Content-Length ends with its datagram.
+     val body = if (contentLengths.isEmpty() && this.datagram) {
+         this.readRemaining()
+     } else {
+diff --git a/app/src/main/java/me/phh/sip/SipOutgoingDialogSdp.kt b/app/src/main/java/me/phh/sip/SipOutgoingDialogSdp.kt
+index 7633ef5..c781cc4 100644
+--- a/app/src/main/java/me/phh/sip/SipOutgoingDialogSdp.kt
++++ b/app/src/main/java/me/phh/sip/SipOutgoingDialogSdp.kt
+@@ -370,9 +370,6 @@ internal object SipOutgoingDialogSdp {
+                 val track = m.split("[: ]+".toRegex()).getOrNull(1)?.toIntOrNull()
+                 if (track != null && offeredPayloads.contains(track)) Pair(track, m) else null
+             }
+-            // Bandwidth-efficient first when the answer keeps both payload
+-            // formats; an octet-aligned payload type is used when it is the
+-            // only one.
+             val sorted = matches.sortedBy { m ->
+                 val fmtp = responseTrackRequirements(m.first).orEmpty()
+                 when {
+diff --git a/app/src/main/java/me/phh/sip/SipOutgoingInviteFinalAck.kt b/app/src/main/java/me/phh/sip/SipOutgoingInviteFinalAck.kt
+index 4990aa5..f275548 100644
+--- a/app/src/main/java/me/phh/sip/SipOutgoingInviteFinalAck.kt
++++ b/app/src/main/java/me/phh/sip/SipOutgoingInviteFinalAck.kt
+@@ -49,14 +49,7 @@ internal object SipOutgoingInviteFinalAck {
+     }
+ }
+ 
+-/**
+- * ACK for a 300-699 final response to an INVITE we sent (RFC 3261 17.1.1.3).
+- *
+- * The INVITE client transaction sends this ACK itself, whatever the call state:
+- * a 487 arrives after the local CANCEL already cleared the pending INVITE, and
+- * the server retransmits its final response until it is ACKed. Keep the last
+- * INVITEs sent so that every copy of such a response gets the ACK again.
+- */
++// Sent whatever the call state: a 487 arrives after CANCEL cleared the call and repeats until ACKed.
+ internal class SipOutgoingInviteNonSuccessAcks(private val capacity: Int = 8) {
+     private data class SentInvite(val requestUri: String, val headers: SipHeadersMap)
+ 
+@@ -77,12 +70,9 @@ internal class SipOutgoingInviteNonSuccessAcks(private val capacity: Int = 8) {
+         if (!cseq.getOrNull(1).equals("INVITE", ignoreCase = true)) return null
+         val invite = transactionKey(response.headers)?.let { sent[it] } ?: return null
+         val topVia = invite.headers["via"]?.firstOrNull() ?: return null
+-        // The response belongs to the INVITE transaction of its top Via branch (17.1.3).
+         if (viaBranch(response.headers["via"]?.firstOrNull()) != viaBranch(topVia)) return null
+         val to = response.headers["to"] ?: return null
+ 
+-        // Request-URI, Call-ID, From and Route of the INVITE, its top Via only, the To
+-        // of the response (with the remote tag) and the CSeq number of the INVITE.
+         val headers = mapOf(
+             "via" to listOf(topVia),
+             "from" to invite.headers["from"].orEmpty(),
+diff --git a/app/src/main/java/me/phh/sip/SipOutgoingInviteSdp.kt b/app/src/main/java/me/phh/sip/SipOutgoingInviteSdp.kt
+index 4a63a59..862c96b 100644
+--- a/app/src/main/java/me/phh/sip/SipOutgoingInviteSdp.kt
++++ b/app/src/main/java/me/phh/sip/SipOutgoingInviteSdp.kt
+@@ -70,8 +70,6 @@ internal object SipOutgoingInviteSdp {
+         logTag: String,
+         amrWbMediaCodecAvailable: Boolean,
+     ): OutgoingInviteSdpMediaOffer {
+-        // Each AMR codec in both RFC 4867 payload formats, bandwidth-efficient
+-        // first, as separate payload types (as Samsung phones on SKT do).
+         val amrNbTrack = 97
+         val amrNbOctetAlignedTrack = 96
+         val amrWbTrack = 98
+diff --git a/app/src/main/java/me/phh/sip/SipPcscfPreference.kt b/app/src/main/java/me/phh/sip/SipPcscfPreference.kt
+index c3827e1..50ea015 100644
+--- a/app/src/main/java/me/phh/sip/SipPcscfPreference.kt
++++ b/app/src/main/java/me/phh/sip/SipPcscfPreference.kt
+@@ -3,14 +3,9 @@ package me.phh.sip
+ 
+ import java.net.InetAddress
+ 
+-/**
+- * A configured P-CSCF that takes precedence over the advertised ones: the test override always,
+- * the carrier policy address only when the network gave no P-CSCF in PCO.
+- */
+ internal object SipPcscfPreference {
+     enum class Source { OVERRIDE, CARRIER_POLICY }
+ 
+-    /** [address] is null when [wanted] is not a numeric address. */
+     data class Choice(val wanted: String, val source: Source, val address: InetAddress?)
+ 
+     fun choose(override: String?, policyAddress: String, networkGavePcscfs: Boolean): Choice? {
+diff --git a/app/src/main/java/me/phh/sip/SipPeriodicRefresh.kt b/app/src/main/java/me/phh/sip/SipPeriodicRefresh.kt
+index df077a2..c9433a6 100644
+--- a/app/src/main/java/me/phh/sip/SipPeriodicRefresh.kt
++++ b/app/src/main/java/me/phh/sip/SipPeriodicRefresh.kt
+@@ -1,12 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0
+ package me.phh.sip
+ 
+-/**
+- * What the periodic REGISTER alarm does. Without a registration it connects again. With
+- * sec-agree a refresh on the current security associations would need new SPIs and a new
+- * protected client port (TS 33.203), and repeated SPIs are rejected: register again on new SAs
+- * instead, and not during a call.
+- */
++// With sec-agree a refresh reusing the SPIs is rejected (TS 33.203): register again on new SAs.
+ internal enum class SipPeriodicRefresh {
+     RECONNECT,
+     REFRESH,
+diff --git a/app/src/main/java/me/phh/sip/SipReader.kt b/app/src/main/java/me/phh/sip/SipReader.kt
+index db35395..332d90b 100644
+--- a/app/src/main/java/me/phh/sip/SipReader.kt
++++ b/app/src/main/java/me/phh/sip/SipReader.kt
+@@ -13,14 +13,8 @@ internal class SipParseException(message: String) : IOException(message)
+ 
+ fun InputStream.sipReader(): SipReader = SipReader(this)
+ 
+-/** Reader over one UDP datagram already received, see [SipReader.datagram]. */
+ fun InputStream.sipDatagramReader(): SipReader = SipReader(this, datagram = true)
+ 
+-/**
+- * Reader over the next UDP datagram, which [receive] fetches on the first read.
+- * RFC 3261 18.3: a datagram carries exactly one SIP message, so the reader ends
+- * with it: a message can neither wait for nor consume the following datagram.
+- */
+ fun sipDatagramReader(receive: () -> ByteArray): SipReader =
+     object : InputStream() {
+         private var datagram: InputStream? = null
+@@ -40,9 +34,6 @@ fun sipDatagramReader(receive: () -> ByteArray): SipReader =
+  * SIP bodies may contain arbitrary binary data, so character readers cannot
+  * safely frame a message. A one-byte pushback buffer is enough to inspect the
+  * first byte of the next physical line while unfolding legacy header lines.
+- *
+- * [datagram]: the input is a single UDP datagram holding one message, whose
+- * body runs to the end of the datagram when Content-Length is missing.
+  */
+ class SipReader(input: InputStream, val datagram: Boolean = false) : InputStream() {
+     private val input = PushbackInputStream(BufferedInputStream(input), 1)
+diff --git a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+index 3b1bbc1..4879858 100644
+--- a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
++++ b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+@@ -3,11 +3,6 @@ package me.phh.sip
+ 
+ import android.os.SystemProperties
+ 
+-/**
+- * Registration overrides for tests, read at every connect:
+- * persist.sys.phhims.ipsec 0 or 1 replaces the carrier policy's sec-agree setting;
+- * persist.sys.phhims.pcscf (a numeric address) replaces the P-CSCF selection.
+- */
+ internal object SipRegisterSwitches {
+     const val PROP_IPSEC = "persist.sys.phhims.ipsec"
+     const val PROP_PCSCF = "persist.sys.phhims.pcscf"
+diff --git a/app/src/main/java/me/phh/sip/SipUdpResponseRouting.kt b/app/src/main/java/me/phh/sip/SipUdpResponseRouting.kt
+index 731ad3a..ef546b4 100644
+--- a/app/src/main/java/me/phh/sip/SipUdpResponseRouting.kt
++++ b/app/src/main/java/me/phh/sip/SipUdpResponseRouting.kt
+@@ -16,15 +16,9 @@ enum class SipUdpResponseFlowPolicy {
+     PROTECTED_CLIENT,
+ }
+ 
+-/** The flow that carries a UDP answer to a request from the P-CSCF. */
+ internal enum class SipUdpAnswerFlow {
+-    /** The server socket, to the target of the request's Via. */
+     VIA,
+-
+-    /** The protected client socket, our port-c to the P-CSCF port-s. */
+     PROTECTED_CLIENT,
+-
+-    /** With UDP control the protected control flow is the client flow. */
+     PROTECTED_CONTROL,
+     ;
+ 
+diff --git a/app/src/main/java/me/phh/sip/SipUpdateSdp.kt b/app/src/main/java/me/phh/sip/SipUpdateSdp.kt
+index 590e086..f1181cc 100644
+--- a/app/src/main/java/me/phh/sip/SipUpdateSdp.kt
++++ b/app/src/main/java/me/phh/sip/SipUpdateSdp.kt
+@@ -204,8 +204,7 @@ internal object SipUpdateSdpAnswerNegotiator {
+             val fmtp = trackRequirements(attributes, m.first).orEmpty()
+             when {
+                 // SDP without octet-align defaults to octet-align=0, so prefer that
+-                // over octet-align=1 when carriers offer both forms in UPDATE; an
+-                // octet-aligned payload type alone is still used.
++                // over octet-align=1 when carriers offer both forms in UPDATE.
+                 codec.startsWith("AMR") && fmtp.contains("octet-align=1", ignoreCase = true) -> 100
+                 codec.startsWith("AMR") && fmtp.isEmpty() -> 0
+                 notAdditional.isNotEmpty() && fmtp.contains(notAdditional, ignoreCase = true) -> 90
+diff --git a/app/src/main/java/me/phh/sip/SipUserAgent.kt b/app/src/main/java/me/phh/sip/SipUserAgent.kt
+index 3a0b84a..803d89a 100644
+--- a/app/src/main/java/me/phh/sip/SipUserAgent.kt
++++ b/app/src/main/java/me/phh/sip/SipUserAgent.kt
+@@ -7,22 +7,6 @@ import android.telephony.CarrierConfigManager
+ import android.telephony.Rlog
+ import android.telephony.TelephonyManager
+ 
+-/**
+- * User-Agent header of the SIP messages this stack sends.
+- *
+- * The carrier sets it through CarrierConfig ims.ims_user_agent_string, a template with #TOKEN#
+- * placeholders (CarrierConfigManager.Ims); without one (empty or the platform default) the stack
+- * keeps its own string.
+- *
+- * Tokens, whitespace stripped from every value:
+- *   #MANUFACTURER#  ro.product.manufacturer
+- *   #MODEL#         ro.product.model
+- *   #AV#            ro.build.version.release
+- *   #BUILD#         ro.build.id
+- *   #TYPE#          Android_Phone, or Android_Tablet on a device without voice
+- *   #OPERATOR#      SIM service provider name, else the SIM MCC/MNC
+- * Unknown tokens are left as they are.
+- */
+ object SipUserAgent {
+     const val FALLBACK = "SM-A546B-YY Samsung IMS 7.0"
+ 
+diff --git a/app/src/main/java/me/phh/sip/VolteCallStateProperty.kt b/app/src/main/java/me/phh/sip/VolteCallStateProperty.kt
+index ea6908e..a42b5c7 100644
+--- a/app/src/main/java/me/phh/sip/VolteCallStateProperty.kt
++++ b/app/src/main/java/me/phh/sip/VolteCallStateProperty.kt
+@@ -6,23 +6,18 @@ import android.os.Looper
+ import android.os.SystemProperties
+ import android.telephony.Rlog
+ 
+-/**
+- * Publishes whether a VoLTE call exists in sys.phhims.volte_call ("1" or "0"), for a device
+- * helper that passes it to the modem; without one the property has no effect.
+- */
++// sys.phhims.volte_call is read by a device helper that passes it to the modem.
+ internal object VolteCallStateProperty {
+     private const val TAG = "PHH VolteCallState"
+     const val PROP_VOLTE_CALL = "sys.phhims.volte_call"
+ 
+     // Hold/resume and call-waiting swaps leave the call slots empty for a moment.
+-    // The end of the last call is published once the slots stayed empty this long.
+     private const val END_DELAY_MS = 1_000L
+ 
+     private val handler = Handler(Looper.getMainLooper())
+     private var published: Boolean? = null
+     private var pendingEnd: Runnable? = null
+ 
+-    /** IMS started: no call. Published even when the value does not change. */
+     @Synchronized
+     fun reset(reason: String) {
+         cancelPendingEnd()
+@@ -30,11 +25,6 @@ internal object VolteCallStateProperty {
+         publish(false, reason)
+     }
+ 
+-    /**
+-     * [active]: a call was connected and a call is still there. When it turns
+-     * false, "0" is published after [END_DELAY_MS] if [stillIdle] confirms that no
+-     * call is left.
+-     */
+     @Synchronized
+     fun update(active: Boolean, reason: String, stillIdle: () -> Boolean) {
+         if (active) {
+diff --git a/app/src/main/res/xml/sip_carrier_policies.xml b/app/src/main/res/xml/sip_carrier_policies.xml
+index 67c21d2..cb1fbdd 100644
+--- a/app/src/main/res/xml/sip_carrier_policies.xml
++++ b/app/src/main/res/xml/sip_carrier_policies.xml
+@@ -70,26 +70,23 @@
+         <boolean name="require_nonsess_aka" value="true" />
+     </carrier>
+ 
+-    <!-- AOSP canonical carrierId 1891.
+-         - The network gives no P-CSCF in PCO. Of the ISIM P-CSCFs one does not answer and the
+-           other delivers incoming calls only on a recently used flow; the IPsec P-CSCF works
+-           without keep-alives and takes answers only on the protected client flow.
+-         - SIP MESSAGE is rejected: SMS over SGs.
+-         - Only the ISIM identity is accepted; a 403 stops retries, as the stock profile.
+-         - Expires 3600 outlasts the 50 minute periodic REGISTER alarm.
+-         - maxptime and b=AS as the Korean TTA VoLTE profile and the stock client. -->
++    <!-- AOSP canonical carrierId 1891; no P-CSCF in PCO and the ISIM ones are unreliable. -->
+     <carrier mccmnc="450005" name="SK Telecom Korea">
+         <boolean name="control_socket_udp" value="true" />
+         <boolean name="subscribe_reg_event" value="false" />
++        <!-- The P-CSCF takes answers only on the protected client flow. -->
+         <string name="udp_response_flow_policy" value="PROTECTED_CLIENT" />
+         <string name="outgoing_pani_policy" value="LTE_CELL_IDENTITY" />
+         <long name="sdp_maxptime_ms" value="120" />
+         <long name="sdp_bandwidth_as_amr_wb_kbps" value="49" />
++        <!-- Must outlast the 50 minute periodic REGISTER alarm (600 s lapsed: 403 on calls). -->
+         <long name="registration_expires_seconds" value="3600" />
+         <string name="pcscf_address" value="172.28.109.141" />
+         <boolean name="ipsec_supported" value="true" />
++        <!-- SIP MESSAGE is rejected: SMS goes over SGs. -->
+         <boolean name="enable_service_smsip" value="false" />
+         <boolean name="require_isim_identity" value="true" />
++        <!-- A 403 stops retries, as the stock profile does. -->
+         <string name="registration_403_pcscf_policy" value="PERMANENT_STOP" />
+     </carrier>
+ 
+diff --git a/app/src/test/java/me/phh/sip/SipAmrRtpPayloadTest.kt b/app/src/test/java/me/phh/sip/SipAmrRtpPayloadTest.kt
+index 9e599d2..b84bf71 100644
+--- a/app/src/test/java/me/phh/sip/SipAmrRtpPayloadTest.kt
++++ b/app/src/test/java/me/phh/sip/SipAmrRtpPayloadTest.kt
+@@ -48,7 +48,6 @@ internal object AmrTestFrames {
+         return List(count) { random.nextInt(2) }
+     }
+ 
+-    // AMR storage frame: [0][FT(4)][Q][00] + speech bits MSB first, zero padded.
+     fun storageFrame(ft: Int, q: Int, speech: List<Int>): ByteArray =
+         AmrTestBits().put(0, 1).put(ft, 4).put(q, 1).put(0, 2).put(speech).toBytes()
+ 
+@@ -214,7 +213,6 @@ class SipAmrRtpPayloadTest {
+ 
+     @Test
+     fun `reserved frame types discard the packet`() {
+-        // AMR-WB FT 10..13 and AMR FT 9..14 (RFC 4867 4.3.2).
+         val wbReserved = AmrTestFrames.Frame(11, 1, emptyList())
+         assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.octetAligned(15, listOf(wbReserved))), true))
+         assertNull(parse(AmrTestFrames.rtp(AmrTestFrames.bandwidthEfficient(15, listOf(wbReserved))), false))
+@@ -277,7 +275,6 @@ class SipAmrRtpPayloadTest {
+         assertTrue(framing.octetAligned)
+         assertFalse(framing.negotiatedOctetAligned)
+ 
+-        // Same negotiated value keeps what was seen from the remote.
+         assertTrue(framing.renegotiated(false) === framing)
+         val renegotiated = framing.renegotiated(true)
+         assertTrue(renegotiated.negotiatedOctetAligned)
+@@ -338,7 +335,6 @@ class SipAmrRtpPayloadTest {
+ 
+     @Test
+     fun `packetizer keeps the RTP header and zeroes octet-aligned padding bits`() {
+-        // AMR-WB 12.65: 253 speech bits, 3 padding bits in the last octet.
+         val storage = AmrTestFrames.storageFrame(2, 1, AmrTestFrames.speech(253, 500))
+         storage[storage.size - 1] = (storage[storage.size - 1].toInt() or 0x07).toByte()
+ 
+diff --git a/app/src/test/java/me/phh/sip/SipMessageTest.kt b/app/src/test/java/me/phh/sip/SipMessageTest.kt
+index ec51f97..19291ac 100644
+--- a/app/src/test/java/me/phh/sip/SipMessageTest.kt
++++ b/app/src/test/java/me/phh/sip/SipMessageTest.kt
+@@ -292,8 +292,6 @@ class SipMessageTests {
+     private fun datagram(raw: String, body: String = ""): ByteArray =
+         (raw.trimIndent().trimEnd().replace("\n", "\r\n") + "\r\n\r\n" + body).toByteArray()
+ 
+-    // A reliable 183 with SDP, then a CANCEL answer without Content-Length, as an
+-    // IMS core sends them over UDP.
+     private val sessionProgress = datagram(
+         """
+         SIP/2.0 183 Session Progress

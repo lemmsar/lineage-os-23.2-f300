@@ -1,0 +1,128 @@
+From ee261ab6018f4c56e21ab30efd173fd1345315b5 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 1 Nov 2026 16:08:08 +0900
+Subject: [PATCH] camera: restore ICameraService.supportsCameraApi for the
+ camera2 legacy shim
+
+Android 16 dropped supportsCameraApi() from ICameraService. CameraManager's
+camera2 legacy shim (ro.camera.legacy_camera2_shim) asks it whether a camera
+can serve camera2 directly or must be opened through camera1. Restore the
+method and its API_VERSION constants as Android 15 had them: a HIDL
+device@1.0 (or 3.0/3.1) camera supports API1 only, every other camera both.
+The method goes last in the interface, so that the other methods keep their
+transaction codes.
+---
+ .../aidl/android/hardware/ICameraService.aidl | 10 +++
+ .../camera/libcameraservice/CameraService.cpp | 63 +++++++++++++++++++
+ .../camera/libcameraservice/CameraService.h   |  5 ++
+ 3 files changed, 78 insertions(+)
+
+diff --git a/camera/aidl/android/hardware/ICameraService.aidl b/camera/aidl/android/hardware/ICameraService.aidl
+index b785d94..bd4b270 100644
+--- a/camera/aidl/android/hardware/ICameraService.aidl
++++ b/camera/aidl/android/hardware/ICameraService.aidl
+@@ -406,4 +406,14 @@ interface ICameraService
+             in SessionConfiguration sessionConfiguration,
+             in AttributionSourceState clientAttribution,
+             int devicePolicy);
++
++    /**
++     * apiVersion constants for supportsCameraApi
++     */
++    const int API_VERSION_1 = 1;
++    const int API_VERSION_2 = 2;
++
++    // Determines if a particular API version is supported directly for a cameraId. Last, so
++    // that the methods above keep their upstream transaction codes.
++    boolean supportsCameraApi(@utf8InCpp String cameraId, int apiVersion);
+ }
+diff --git a/services/camera/libcameraservice/CameraService.cpp b/services/camera/libcameraservice/CameraService.cpp
+index 3877007..16e4c00 100644
+--- a/services/camera/libcameraservice/CameraService.cpp
++++ b/services/camera/libcameraservice/CameraService.cpp
+@@ -3732,6 +3732,69 @@ Status CameraService::getLegacyParameters(int cameraId, /*out*/std::string* para
+     return ret;
+ }
+ 
++Status CameraService::supportsCameraApi(const std::string& cameraId, int apiVersion,
++        /*out*/ bool *isSupported) {
++    ATRACE_CALL();
++
++    ALOGV("%s: for camera ID = %s", __FUNCTION__, cameraId.c_str());
++
++    switch (apiVersion) {
++        case API_VERSION_1:
++        case API_VERSION_2:
++            break;
++        default:
++            std::string msg = fmt::sprintf("Unknown API version %d", apiVersion);
++            ALOGE("%s: %s", __FUNCTION__, msg.c_str());
++            return STATUS_ERROR(ERROR_ILLEGAL_ARGUMENT, msg.c_str());
++    }
++
++    int portraitRotation;
++    auto deviceVersionAndTransport =
++            getDeviceVersion(cameraId, CameraCompatibilityInfo(), &portraitRotation);
++    if (deviceVersionAndTransport.first == -1) {
++        std::string msg = fmt::sprintf("Unknown camera ID %s", cameraId.c_str());
++        ALOGE("%s: %s", __FUNCTION__, msg.c_str());
++        return STATUS_ERROR(ERROR_ILLEGAL_ARGUMENT, msg.c_str());
++    }
++    if (deviceVersionAndTransport.second == IPCTransport::HIDL) {
++        int deviceVersion = deviceVersionAndTransport.first;
++        switch (deviceVersion) {
++            case CAMERA_DEVICE_API_VERSION_1_0:
++            case CAMERA_DEVICE_API_VERSION_3_0:
++            case CAMERA_DEVICE_API_VERSION_3_1:
++                if (apiVersion == API_VERSION_2) {
++                    ALOGV("%s: Camera id %s uses HAL version %d <3.2, doesn't support api2 without "
++                            "shim", __FUNCTION__, cameraId.c_str(), deviceVersion);
++                    *isSupported = false;
++                } else {
++                    ALOGV("%s: Camera id %s uses older HAL before 3.2, but api1 is always "
++                            "supported", __FUNCTION__, cameraId.c_str());
++                    *isSupported = true;
++                }
++                break;
++            case CAMERA_DEVICE_API_VERSION_3_2:
++            case CAMERA_DEVICE_API_VERSION_3_3:
++            case CAMERA_DEVICE_API_VERSION_3_4:
++            case CAMERA_DEVICE_API_VERSION_3_5:
++            case CAMERA_DEVICE_API_VERSION_3_6:
++            case CAMERA_DEVICE_API_VERSION_3_7:
++                ALOGV("%s: Camera id %s uses HAL3.2 or newer, supports api1/api2 directly",
++                        __FUNCTION__, cameraId.c_str());
++                *isSupported = true;
++                break;
++            default: {
++                std::string msg = fmt::sprintf("Unknown device version %x for device %s",
++                        deviceVersion, cameraId.c_str());
++                ALOGE("%s: %s", __FUNCTION__, msg.c_str());
++                return STATUS_ERROR(ERROR_INVALID_OPERATION, msg.c_str());
++            }
++        }
++    } else {
++        *isSupported = true;
++    }
++    return Status::ok();
++}
++
+ Status CameraService::isHiddenPhysicalCamera(const std::string& cameraId,
+         /*out*/ bool *isSupported) {
+     ATRACE_CALL();
+diff --git a/services/camera/libcameraservice/CameraService.h b/services/camera/libcameraservice/CameraService.h
+index e85b2ec..9e0e028 100644
+--- a/services/camera/libcameraservice/CameraService.h
++++ b/services/camera/libcameraservice/CameraService.h
+@@ -208,6 +208,11 @@ public:
+             /*out*/
+             std::string* parameters);
+ 
++    virtual binder::Status    supportsCameraApi(
++            const std::string& cameraId, int32_t apiVersion,
++            /*out*/
++            bool *isSupported);
++
+     virtual binder::Status    setTorchMode(const std::string& cameraId, bool enabled,
+             const sp<IBinder>& clientBinder, const AttributionSourceState& clientAttribution,
+             int32_t devicePolicy);

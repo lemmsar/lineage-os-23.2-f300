@@ -1,4 +1,4 @@
-From 9446005d126849dcefca0660794e7add69af5d2c Mon Sep 17 00:00:00 2001
+From 82cf3b6385f4ac4b98da1a1874074c311ffb138c Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 23:02:56 -0700
 Subject: [PATCH] camera2 legacy: report zoom ratios in camera2 units and keep

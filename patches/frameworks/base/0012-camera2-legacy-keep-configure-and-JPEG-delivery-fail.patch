@@ -1,0 +1,63 @@
+From 99956e66a18ea36ac118af8f8d1bda0b5f580938 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 1 Nov 2026 01:53:22 +0900
+Subject: [PATCH] camera2 legacy: keep configure and JPEG delivery failures
+ from hanging or crashing
+
+- A failed GL configuration left the configuring thread waiting forever
+  under the camera device lock, so the camera could not be closed.
+- An error while producing the JPEG buffer was uncaught on the camera
+  looper thread and crashed the app.
+- setAudioRestriction() threw even after it succeeded.
+---
+ .../hardware/camera2/legacy/GLThreadManager.java  | 15 ++++++++++-----
+ .../camera2/legacy/RequestThreadManager.java      |  3 +++
+ 2 files changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/core/java/android/hardware/camera2/legacy/GLThreadManager.java b/core/java/android/hardware/camera2/legacy/GLThreadManager.java
+index 23f665539..50e0a61b6 100644
+--- a/core/java/android/hardware/camera2/legacy/GLThreadManager.java
++++ b/core/java/android/hardware/camera2/legacy/GLThreadManager.java
+@@ -86,11 +86,16 @@ public class GLThreadManager {
+                 switch (msg.what) {
+                     case MSG_NEW_CONFIGURATION:
+                         ConfigureHolder configure = (ConfigureHolder) msg.obj;
+-                        mTextureRenderer.cleanupEGLContext();
+-                        mTextureRenderer.configureSurfaces(configure.surfaces);
+-                        mCaptureCollector = checkNotNull(configure.collector);
+-                        configure.condition.open();
+-                        mConfigured = true;
++                        try {
++                            mTextureRenderer.cleanupEGLContext();
++                            mTextureRenderer.configureSurfaces(configure.surfaces);
++                            mCaptureCollector = checkNotNull(configure.collector);
++                            mConfigured = true;
++                        } finally {
++                            // A failure is reported through setError() below; the caller
++                            // must not keep waiting for it.
++                            configure.condition.open();
++                        }
+                         break;
+                     case MSG_NEW_FRAME:
+                         if (mDroppingFrames) {
+diff --git a/core/java/android/hardware/camera2/legacy/RequestThreadManager.java b/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
+index 4aae0add9..b8c313b03 100644
+--- a/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
++++ b/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
+@@ -260,6 +260,8 @@ public class RequestThreadManager {
+                     }
+                 } catch (LegacyExceptionUtils.BufferQueueAbandonedException e) {
+                     Log.w(TAG, "Surface abandoned, dropping frame. ", e);
++                } catch (RuntimeException e) {
++                    Log.e(TAG, "Failed to produce the jpeg buffer, dropping frame. ", e);
+                 }
+             }
+ 
+@@ -1229,6 +1231,7 @@ public class RequestThreadManager {
+     public void setAudioRestriction(int mode) {
+         if (mCamera != null) {
+             mCamera.setAudioRestriction(mode);
++            return;
+         }
+         throw new IllegalStateException("Camera has been released!");
+     }

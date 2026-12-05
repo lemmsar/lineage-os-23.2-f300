@@ -1,4 +1,4 @@
-From de7bd2821140b1d66349bd61c7a1c614c17ab272 Mon Sep 17 00:00:00 2001
+From 10d4ffbccdab2d416f006554e79b128f7de113c3 Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 11:19:16 -0700
 Subject: [PATCH] camera2 legacy: restore the request/result mappers and fix
@@ -9,12 +9,12 @@ Subject: [PATCH] camera2 legacy: restore the request/result mappers and fix
  .../camera2/legacy/LegacyExceptionUtils.java  |    4 +-
  .../legacy/LegacyFaceDetectMapper.java        |  264 ++++
  .../legacy/LegacyFocusStateMapper.java        |  320 +++++
- .../camera2/legacy/LegacyMetadataMapper.java  |  283 ++++-
+ .../camera2/legacy/LegacyMetadataMapper.java  |  282 ++++-
  .../camera2/legacy/LegacyRequest.java         |   68 ++
  .../camera2/legacy/LegacyRequestMapper.java   |  688 +++++++++++
  .../camera2/legacy/LegacyResultMapper.java    |  528 ++++++++
  .../camera2/legacy/ParameterUtils.java        | 1073 ++++++++++++++++-
- 8 files changed, 3204 insertions(+), 24 deletions(-)
+ 8 files changed, 3203 insertions(+), 24 deletions(-)
  create mode 100644 core/java/android/hardware/camera2/legacy/LegacyFaceDetectMapper.java
  create mode 100644 core/java/android/hardware/camera2/legacy/LegacyFocusStateMapper.java
  create mode 100644 core/java/android/hardware/camera2/legacy/LegacyRequest.java
@@ -633,7 +633,7 @@ index 000000000..5a907ae53
 +    }
 +}
 diff --git a/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java b/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java
-index a2213c216..c8d4b3ca2 100644
+index 5890bd54e..4b40cd609 100644
 --- a/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java
 +++ b/core/java/android/hardware/camera2/legacy/LegacyMetadataMapper.java
 @@ -21,10 +21,12 @@ import android.graphics.PixelFormat;
@@ -649,7 +649,7 @@ index a2213c216..c8d4b3ca2 100644
  import android.hardware.camera2.params.StreamConfiguration;
  import android.hardware.camera2.params.StreamConfigurationDuration;
  import android.hardware.camera2.utils.ArrayUtils;
-@@ -490,7 +492,6 @@ public class LegacyMetadataMapper {
+@@ -489,7 +491,6 @@ public class LegacyMetadataMapper {
          }
      }
  
@@ -657,11 +657,10 @@ index a2213c216..c8d4b3ca2 100644
      @SuppressWarnings({"unchecked"})
      private static void mapControlAf(CameraMetadataNative m, Camera.Parameters p) {
          /*
-@@ -1219,6 +1220,235 @@ public class LegacyMetadataMapper {
+@@ -1218,6 +1219,234 @@ public class LegacyMetadataMapper {
          return baseDuration + area * stallPerArea;
      }
  
-+
 +    /**
 +     * Set the legacy parameters using the {@link LegacyRequest legacy request}.
 +     *
@@ -893,7 +892,7 @@ index a2213c216..c8d4b3ca2 100644
      private static int[] getTagsForKeys(Key<?>[] keys) {
          int[] tags = new int[keys.length];
  
-@@ -1248,4 +1478,55 @@ public class LegacyMetadataMapper {
+@@ -1247,4 +1476,55 @@ public class LegacyMetadataMapper {
  
          return tags;
      }

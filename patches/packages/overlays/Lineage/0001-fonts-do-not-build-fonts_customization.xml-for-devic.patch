@@ -1,4 +1,4 @@
-From f386ea04c39e395dc497cad20c9c7afa67f94733 Mon Sep 17 00:00:00 2001
+From 1b3d0e12db097896d14e257aedcff2b5fbd9eeab Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Tue, 3 Nov 2026 01:31:23 +0900
 Subject: [PATCH] fonts: do not build fonts_customization.xml for devices with

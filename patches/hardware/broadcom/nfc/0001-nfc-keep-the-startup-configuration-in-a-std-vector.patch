@@ -1,4 +1,4 @@
-From 6d0cfa3189d7c285293580a08b95f54f04c546c4 Mon Sep 17 00:00:00 2001
+From c2efc413bf372120e1c442d8eb48ab7f2b9bc9fd Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 18:47:46 +0900
 Subject: [PATCH] nfc: keep the startup configuration in a std::vector

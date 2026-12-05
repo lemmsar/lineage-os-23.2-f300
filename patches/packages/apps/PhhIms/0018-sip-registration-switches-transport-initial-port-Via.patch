@@ -1,0 +1,197 @@
+From ed06d76c7cd47baceae3741c1f74b0629029f21b Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 02:33:56 +0900
+Subject: [PATCH] sip: registration switches: transport, initial port, Via, IP
+ version
+
+The SK Telecom P-CSCF drops the protected REGISTER without any answer.
+Switches to try the variants of the sec-agree flow without a rebuild,
+read at every connect (persist.sys.phhims.*):
+
+- transport=tcp|udp: control transport for both REGISTERs (the protected
+  one over TCP from port-c to port-s), instead of the carrier policy;
+- initial_from_port_c=1 (UDP): send the initial unprotected REGISTER from
+  the protected client port itself, then bind the protected socket to that
+  port, for cores that tie the security association to the source port of
+  the initial REGISTER;
+- via_rport=0: no rport in Via;
+- via_port=c: source port (port-c) instead of the protected server port in
+  the Via sent-by;
+- ip_version=ipv4|ipv6|any: preferred address family, instead of the
+  carrier policy.
+
+The values are logged with every connect ("Registration switches").
+---
+ .../java/me/phh/sip/SipCarrierSettings.kt     |  3 +-
+ .../java/me/phh/sip/SipCommonHeaderBuilder.kt |  9 ++-
+ .../main/java/me/phh/sip/SipContactHeaders.kt |  3 +-
+ app/src/main/java/me/phh/sip/SipHandler.kt    | 23 +++++++-
+ .../java/me/phh/sip/SipRegisterSwitches.kt    | 55 +++++++++++++++++++
+ 5 files changed, 88 insertions(+), 5 deletions(-)
+ create mode 100644 app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+
+diff --git a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+index ba17644..2ffe21f 100644
+--- a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
++++ b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+@@ -530,7 +530,8 @@ data class SipCarrierSettings(
+     val mccMnc: String get() = policy.mccMnc
+     val isControlSocketUdp: Boolean get() = policy.isControlSocketUdp
+     val transportPolicy: SipTransportPolicy get() = policy.transportPolicy
+-    val ipVersionPolicy: SipIpVersionPolicy get() = policy.ipVersionPolicy
++    val ipVersionPolicy: SipIpVersionPolicy
++        get() = SipRegisterSwitches.ipVersionOverride() ?: policy.ipVersionPolicy
+     val ipsecSupported: Boolean get() = policy.ipsecSupported
+     val registrationExpiresSeconds: Int get() = policy.registrationExpiresSeconds
+     val mssSize: Int get() = policy.mssSize
+diff --git a/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt b/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt
+index 5d8e808..7c303f5 100644
+--- a/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt
++++ b/app/src/main/java/me/phh/sip/SipCommonHeaderBuilder.kt
+@@ -28,9 +28,16 @@ object SipCommonHeaderBuilder {
+             smsIpEnabled = smsIpEnabled,
+             expiresSeconds = expiresSeconds,
+         )
++        // Via sent-by: the protected server port (TS 24.229), or the source port when
++        // persist.sys.phhims.via_port=c.
++        val viaLocal = if (SipRegisterSwitches.viaClientPort()) {
++            SipContactHeaders.localEndpoint(socket, socket.gLocalPort())
++        } else {
++            local
++        }
+         return SipCommonHeaderUpdate(
+             contact = contact,
+-            headers = SipContactHeaders.viaHeaders(socket, local),
++            headers = SipContactHeaders.viaHeaders(socket, viaLocal),
+         )
+     }
+ }
+diff --git a/app/src/main/java/me/phh/sip/SipContactHeaders.kt b/app/src/main/java/me/phh/sip/SipContactHeaders.kt
+index c02f726..d7de2ee 100644
+--- a/app/src/main/java/me/phh/sip/SipContactHeaders.kt
++++ b/app/src/main/java/me/phh/sip/SipContactHeaders.kt
+@@ -60,8 +60,9 @@ object SipContactHeaders {
+ 
+     fun viaHeaders(socket: SipConnection, localEndpoint: String): SipHeadersMap {
+         val transport = if (socket is SipConnectionTcp) "TCP" else "UDP"
++        val rport = if (SipRegisterSwitches.viaRport()) ";rport" else ""
+         return """
+-            Via: SIP/2.0/$transport $localEndpoint;rport
++            Via: SIP/2.0/$transport $localEndpoint$rport
+             """.toSipHeadersMap()
+     }
+ }
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 7f10ba5..2ca2008 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -142,7 +142,10 @@ class SipHandler(
+     }
+ 
+ 
+-    val isControlSocketUdp = carrierSettings.useUdpControlSocket()
++    val isControlSocketUdp: Boolean
++        get() = SipRegisterSwitches.udpOverride() ?: carrierSettings.useUdpControlSocket()
++    // persist.sys.phhims.initial_from_port_c: the initial REGISTER socket is the port-c socket.
++    private var initialRegisterFromPortC = false
+     val requireNonsessAka = carrierSettings.requireNonsessAka
+ 
+     // Home domain, private and public identity: from the ISIM when its records
+@@ -2220,12 +2223,19 @@ fun onWfcDisabled(reason: String) {
+                 "database=${carrierSettings.transportPolicy} " +
+                 "ipsec=${carrierSettings.ipsecSupported} mss=${carrierSettings.mssSize}",
+         )
++        Rlog.i(TAG, "Registration switches: ${SipRegisterSwitches.summary()}")
+         plainSocket = if (isControlSocketUdp)
+             SipConnectionUdp(network, pcscfAddr, localAddr)
+         else
+             SipConnectionTcp(network, pcscfAddr, localAddr)
+         connectSipSocketWithWatchdog(plainSocket, 5060, "plain initial")
+-        socket = if (plainSocket is SipConnectionTcp)
++        initialRegisterFromPortC =
++            plainSocket is SipConnectionUdp && SipRegisterSwitches.initialFromPortC()
++        socket = if (initialRegisterFromPortC) {
++            // The initial REGISTER goes out from port-c itself; the protected socket is bound
++            // to the same port once this one is closed (after the 401).
++            plainSocket
++        } else if (plainSocket is SipConnectionTcp)
+                 SipConnectionTcp(network, pcscfAddr, plainSocket.gLocalAddr())
+             else
+                 SipConnectionUdp(network, pcscfAddr, plainSocket.gLocalAddr())
+@@ -2744,6 +2754,15 @@ fun onWfcDisabled(reason: String) {
+         val akaResult = akaChallengeResult.akaResult
+ 
+         plainSocket.close()
++        if (initialRegisterFromPortC) {
++            socket = SipConnectionUdp(
++                network,
++                pcscfAddr,
++                plainSocket.gLocalAddr(),
++                plainSocket.gLocalPort(),
++            )
++            Rlog.i(TAG, "Protected UDP socket bound to port-c ${socket.gLocalPort()} of the initial REGISTER")
++        }
+ 
+         val registerRealmDecision = applyRegisterRealmDecision(registerChallenge.realm)
+         val registerDigestUriRealm = registerRealmDecision.targetRealm
+diff --git a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+new file mode 100644
+index 0000000..ef0a54b
+--- /dev/null
++++ b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+@@ -0,0 +1,55 @@
++// SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++import android.os.SystemProperties
++
++/**
++ * Registration bring-up switches, persist.sys.phhims.*, read at every connect (and the Via
++ * ones at every REGISTER), for trying variants of the sec-agree flow without a rebuild:
++ *
++ * transport           tcp or udp: SIP control transport, for the initial and the protected
++ *                     REGISTER (port-c to port-s), instead of the carrier policy
++ * initial_from_port_c 1: send the initial unprotected REGISTER from the protected client port
++ *                     (port-c of the Security-Client) instead of a separate port (UDP only)
++ * via_rport           0: no "rport" parameter in Via
++ * via_port            c: put the protected client port (the source port) in the Via sent-by
++ *                     instead of the protected server port
++ * ip_version          ipv4, ipv6 or any: preferred address family of the P-CSCF and local
++ *                     address, instead of the carrier policy
++ */
++internal object SipRegisterSwitches {
++    const val PROP_TRANSPORT = "persist.sys.phhims.transport"
++    const val PROP_INITIAL_FROM_PORT_C = "persist.sys.phhims.initial_from_port_c"
++    const val PROP_VIA_RPORT = "persist.sys.phhims.via_rport"
++    const val PROP_VIA_PORT = "persist.sys.phhims.via_port"
++    const val PROP_IP_VERSION = "persist.sys.phhims.ip_version"
++
++    // null: no override.
++    fun udpOverride(): Boolean? =
++        when (SystemProperties.get(PROP_TRANSPORT, "").trim().lowercase()) {
++            "udp" -> true
++            "tcp" -> false
++            else -> null
++        }
++
++    fun initialFromPortC(): Boolean = SystemProperties.getBoolean(PROP_INITIAL_FROM_PORT_C, false)
++
++    fun viaRport(): Boolean = SystemProperties.getBoolean(PROP_VIA_RPORT, true)
++
++    fun viaClientPort(): Boolean =
++        SystemProperties.get(PROP_VIA_PORT, "").trim().equals("c", ignoreCase = true)
++
++    fun ipVersionOverride(): SipIpVersionPolicy? =
++        when (SystemProperties.get(PROP_IP_VERSION, "").trim().lowercase()) {
++            "ipv4" -> SipIpVersionPolicy.IPV4
++            "ipv6" -> SipIpVersionPolicy.IPV6
++            "any" -> SipIpVersionPolicy.ANY
++            else -> null
++        }
++
++    fun summary(): String =
++        "transport=${SystemProperties.get(PROP_TRANSPORT, "")} " +
++            "initial_from_port_c=${initialFromPortC()} via_rport=${viaRport()} " +
++            "via_port=${if (viaClientPort()) "c" else "s"} " +
++            "ip_version=${SystemProperties.get(PROP_IP_VERSION, "")}"
++}

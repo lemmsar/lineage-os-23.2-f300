@@ -1,4 +1,4 @@
-From 2f9502b6d00ae11dc2d9442c47a13a6498bad53b Mon Sep 17 00:00:00 2001
+From 25d913933cdd04925284e503521f5d6ae27b460a Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sat, 26 Sep 2026 15:06:50 -0700
 Subject: [PATCH] camera: restore HALv1 recording proxy and CameraSource
@@ -39,11 +39,11 @@ playable file; no cameraserver or mediaserver crash in `logcat -b crash`.
  camera/ICameraRecordingProxy.cpp              |  93 +++-
  camera/ICameraRecordingProxyListener.cpp      | 179 +++++++
  camera/include/camera/Camera.h                |  10 +-
- camera/include/camera/ICameraRecordingProxy.h |   9 +-
+ camera/include/camera/ICameraRecordingProxy.h |  11 +-
  .../camera/ICameraRecordingProxyListener.h    |  61 +++
  media/libstagefright/CameraSource.cpp         | 443 ++++++++++++++++--
  .../include/media/stagefright/CameraSource.h  |  39 ++
- 9 files changed, 853 insertions(+), 45 deletions(-)
+ 9 files changed, 855 insertions(+), 45 deletions(-)
  create mode 100644 camera/ICameraRecordingProxyListener.cpp
  create mode 100644 camera/include/camera/ICameraRecordingProxyListener.h
 
@@ -549,10 +549,10 @@ index e0b2735..08d0d11 100644
  };
  
 diff --git a/camera/include/camera/ICameraRecordingProxy.h b/camera/include/camera/ICameraRecordingProxy.h
-index 4306dc1..2ed0214 100644
+index 4306dc1..19074db 100644
 --- a/camera/include/camera/ICameraRecordingProxy.h
 +++ b/camera/include/camera/ICameraRecordingProxy.h
-@@ -69,13 +69,20 @@ class Parcel;
+@@ -69,13 +69,22 @@ class Parcel;
   *    (3) The app: ICamera.stopRecording().
   */
  
@@ -565,6 +565,8 @@ index 4306dc1..2ed0214 100644
      DECLARE_META_INTERFACE(CameraRecordingProxy);
  
 -    virtual status_t        startRecording() = 0;
++    // A camera that cannot feed a buffer queue (HALv1) delivers the recording frames to
++    // listener, and the recorder returns each one with a releaseRecordingFrame*() call.
 +    virtual status_t        startRecording(const sp<ICameraRecordingProxyListener>& listener) = 0;
      virtual void            stopRecording() = 0;
 +    virtual void            releaseRecordingFrame(const sp<IMemory>& mem) = 0;

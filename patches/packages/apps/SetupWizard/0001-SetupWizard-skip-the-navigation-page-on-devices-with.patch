@@ -1,4 +1,4 @@
-From 3bf4763fa36685e892610ec2180156a96421ca48 Mon Sep 17 00:00:00 2001
+From 3ca3c7b403fdcac0de0e40de4a4ff8c25304065b Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Mon, 2 Nov 2026 20:07:46 +0900
 Subject: [PATCH] SetupWizard: skip the navigation page on devices without a

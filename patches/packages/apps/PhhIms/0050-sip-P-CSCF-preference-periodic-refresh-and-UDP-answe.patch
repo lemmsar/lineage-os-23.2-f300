@@ -1,0 +1,451 @@
+From 06d918a5a453df78b32985f82e0e29c8b33416f8 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 11:55:33 +0900
+Subject: [PATCH] sip: P-CSCF preference, periodic refresh and UDP answer flow
+ as components
+
+---
+ .../main/java/me/phh/sip/ImsNetworkState.kt   | 10 +-
+ .../me/phh/sip/SipCarrierPolicyOverlay.kt     |  2 +-
+ app/src/main/java/me/phh/sip/SipHandler.kt    | 96 +++++++++----------
+ .../java/me/phh/sip/SipPcscfPreference.kt     | 35 +++++++
+ .../java/me/phh/sip/SipPeriodicRefresh.kt     | 22 +++++
+ .../java/me/phh/sip/SipRegisterSwitches.kt    |  5 -
+ .../java/me/phh/sip/SipUdpResponseRouting.kt  | 26 +++++
+ .../java/me/phh/sip/SipPcscfPreferenceTest.kt | 59 ++++++++++++
+ .../java/me/phh/sip/SipPeriodicRefreshTest.kt | 19 ++++
+ .../java/me/phh/sip/SipUdpAnswerFlowTest.kt   | 24 +++++
+ 10 files changed, 239 insertions(+), 59 deletions(-)
+ create mode 100644 app/src/main/java/me/phh/sip/SipPcscfPreference.kt
+ create mode 100644 app/src/main/java/me/phh/sip/SipPeriodicRefresh.kt
+ create mode 100644 app/src/test/java/me/phh/sip/SipPcscfPreferenceTest.kt
+ create mode 100644 app/src/test/java/me/phh/sip/SipPeriodicRefreshTest.kt
+ create mode 100644 app/src/test/java/me/phh/sip/SipUdpAnswerFlowTest.kt
+
+diff --git a/app/src/main/java/me/phh/sip/ImsNetworkState.kt b/app/src/main/java/me/phh/sip/ImsNetworkState.kt
+index a615453..7697dc7 100644
+--- a/app/src/main/java/me/phh/sip/ImsNetworkState.kt
++++ b/app/src/main/java/me/phh/sip/ImsNetworkState.kt
+@@ -105,17 +105,17 @@ internal object ImsNetworkState {
+             }
+     }
+ 
+-    /*
+-     * P-CSCF candidates, in order: the network (PCO, link properties), the
+-     * ISIM EF_PCSCF entries already resolved by the caller, the manual
+-     * persist.ims.pcscf_fallback.
+-     */
+     // P-CSCF addresses the network gave in PCO (the LinkProperties of the IMS bearer).
+     fun hasNetworkPcscfs(lp: LinkProperties): Boolean =
+         (lp.javaClass.getMethod("getPcscfServers").invoke(lp) as List<*>)
+             .filterIsInstance<InetAddress>()
+             .isNotEmpty()
+ 
++    /*
++     * P-CSCF candidates, in order: the network (PCO, link properties), the
++     * ISIM EF_PCSCF entries already resolved by the caller, the manual
++     * persist.ims.pcscf_fallback.
++     */
+     fun getPcscfServers(
+         lp: LinkProperties,
+         ipVersionPolicy: SipIpVersionPolicy = SipIpVersionPolicy.ANY,
+diff --git a/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt b/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
+index be13011..268efe7 100644
+--- a/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
++++ b/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
+@@ -193,7 +193,7 @@ internal data class SipCarrierPolicyOverlay(
+             mssSize = longs["mss_size"]?.toInt() ?: base.mssSize,
+             pcscfAddress = strings["pcscf_address"]
+                 ?.trim()
+-                ?.takeIf { SipRegisterSwitches.isNumericAddress(it) }
++                ?.takeIf { SipPcscfPreference.isNumericAddress(it) }
+                 ?: base.pcscfAddress,
+             pcscfPreference = longs["pcscf_preference"]?.toInt()
+                 ?: base.pcscfPreference,
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index dc7457b..04ecff9 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -418,32 +418,37 @@ class SipHandler(
+                 .orEmpty()
+ 
+             val protectedClient = protectedUdpClient
+-            // UDP control: the protected control flow itself is the client flow.
+-            val protectedControl = if (protectedClient == null) protectedUdpControlFlow() else null
+-            val useProtectedClientFlow =
+-                carrierSettings.policy.udpResponseFlowPolicy ==
+-                    SipUdpResponseFlowPolicy.PROTECTED_CLIENT &&
+-                    (protectedClient != null || protectedControl != null)
++            val protectedControl = protectedUdpControlFlow()
++            val flow = SipUdpAnswerFlow.of(
++                carrierSettings.policy.udpResponseFlowPolicy,
++                hasProtectedClient = protectedClient != null,
++                hasProtectedControl = protectedControl != null,
++            )
+             val actualDestinationAddress: InetAddress
+             val actualDestinationPort: Int
+-            val sent = if (useProtectedClientFlow && protectedClient != null) {
+-                actualDestinationAddress = protectedClient.remoteAddr
+-                actualDestinationPort = protectedClient.remotePort()
+-                protectedClient.send(routedBytes)
+-            } else if (useProtectedClientFlow) {
+-                val control = checkNotNull(protectedControl)
+-                actualDestinationAddress = control.remoteAddr
+-                actualDestinationPort = control.remotePort
+-                control.gWriter().write(routedBytes)
+-                routedBytes.size
+-            } else {
+-                actualDestinationAddress = destinationAddress
+-                actualDestinationPort = destinationPort
+-                serverSocketUdp.send(
+-                    routedBytes,
+-                    destinationAddress,
+-                    destinationPort,
+-                )
++            val sent = when (flow) {
++                SipUdpAnswerFlow.PROTECTED_CLIENT -> {
++                    val client = checkNotNull(protectedClient)
++                    actualDestinationAddress = client.remoteAddr
++                    actualDestinationPort = client.remotePort()
++                    client.send(routedBytes)
++                }
++                SipUdpAnswerFlow.PROTECTED_CONTROL -> {
++                    val control = checkNotNull(protectedControl)
++                    actualDestinationAddress = control.remoteAddr
++                    actualDestinationPort = control.remotePort
++                    control.gWriter().write(routedBytes)
++                    routedBytes.size
++                }
++                SipUdpAnswerFlow.VIA -> {
++                    actualDestinationAddress = destinationAddress
++                    actualDestinationPort = destinationPort
++                    serverSocketUdp.send(
++                        routedBytes,
++                        destinationAddress,
++                        destinationPort,
++                    )
++                }
+             }
+             if (sent != routedBytes.size) {
+                 Rlog.w(
+@@ -460,7 +465,7 @@ class SipHandler(
+                     "target=$actualDestinationAddress:$actualDestinationPort " +
+                     "packetSource=$remoteAddress:$remotePort " +
+                     "route=${route?.diagnostic ?: "request-passthrough"} " +
+-                    "flow=${if (useProtectedClientFlow) "3gpp-client" else "server"} " +
++                    "flow=$flow " +
+                     "firstLine=$firstLine",
+             )
+         }
+@@ -1084,20 +1089,17 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
+         val pcscfs = getPcscfServers(lp)
+         if (pcscfs.isEmpty()) return null
+ 
+-        // persist.sys.phhims.pcscf always wins; the carrier policy address only when the
+-        // network gave no P-CSCF in PCO (it then comes before the ISIM list).
+-        val policyPcscf = carrierSettings.policy.pcscfAddress
+-            .takeIf { it.isNotEmpty() && !ImsNetworkState.hasNetworkPcscfs(lp) }
+-        (SipRegisterSwitches.pcscfOverride() ?: policyPcscf)?.let { wanted ->
+-            val chosen = pcscfs.firstOrNull { it.hostAddress == wanted }
+-                ?: wanted.takeIf { SipRegisterSwitches.isNumericAddress(it) }
+-                    ?.let { InetAddress.getByName(it) }
++        SipPcscfPreference.choose(
++            override = SipRegisterSwitches.pcscfOverride(),
++            policyAddress = carrierSettings.policy.pcscfAddress,
++            networkGavePcscfs = ImsNetworkState.hasNetworkPcscfs(lp),
++        )?.let { choice ->
+             Rlog.w(
+                 TAG,
+-                "P-CSCF ${if (wanted == policyPcscf) "carrier policy pcscf_address" else "override ${SipRegisterSwitches.PROP_PCSCF}"}=$wanted for $reason: " +
+-                    "selected=${chosen?.hostAddress} advertised=${pcscfs.map { it.hostAddress }}",
++                "P-CSCF ${choice.source} ${choice.wanted} for $reason: " +
++                    "selected=${choice.address?.hostAddress} advertised=${pcscfs.map { it.hostAddress }}",
+             )
+-            if (chosen != null) return chosen
++            choice.address?.let { return it }
+         }
+ 
+         val recoveryPolicy = carrierSettings.registrationRecoveryPolicy
+@@ -1292,7 +1294,6 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
+         this::ipsecSettings.isInitialized && !ipsecResourcesClosed &&
+             ipsecSettings.serverInTransform != null
+ 
+-    // UDP control with sec-agree: the protected client flow, our port-c to the P-CSCF port-s.
+     private fun protectedUdpControlFlow(): SipConnectionUdp? =
+         if (ipsecServerFlowActive() && this::socket.isInitialized) socket as? SipConnectionUdp else null
+ 
+@@ -1916,22 +1917,21 @@ fun onWfcDisabled(reason: String) {
+     }
+ 
+ 
+-    // With sec-agree a refresh on the current security associations would need new SPIs and a
+-    // new protected client port (TS 33.203), and repeated SPIs are rejected. Register again on
+-    // new SAs instead, keeping the framework registration; during a call, after the call.
++    // Re-registration on new SAs keeps the framework registration while the flow is replaced.
+     fun periodicRegister() {
+-        if (imsReady && this::ipsecSettings.isInitialized && !ipsecResourcesClosed) {
+-            val reason = PERIODIC_IPSEC_REREGISTRATION
+-            if (hasActiveOrPendingCallForImsReconnectDeferral()) {
++        val ipsecActive = imsReady && this::ipsecSettings.isInitialized && !ipsecResourcesClosed
++        val reason = PERIODIC_IPSEC_REREGISTRATION
++        when (SipPeriodicRefresh.of(ipsecActive, ipsecActive && hasActiveOrPendingCallForImsReconnectDeferral())) {
++            SipPeriodicRefresh.REFRESH -> register()
++            SipPeriodicRefresh.REREGISTER_AFTER_CALL -> {
+                 Rlog.w(TAG, "Deferring $reason: ${activeOrPendingCallSummaryForReconnectDeferral()}")
+                 pendingImsReconnectAfterActiveCallReason = reason
+-                return
+             }
+-            Rlog.i(TAG, "Periodic REGISTER as $reason")
+-            reconnectIms(reason, delayMs = 0L)
+-            return
++            SipPeriodicRefresh.REREGISTER_ON_NEW_SAS -> {
++                Rlog.i(TAG, "Periodic REGISTER as $reason")
++                reconnectIms(reason, delayMs = 0L)
++            }
+         }
+-        register()
+     }
+ 
+     fun recoverAfterPeriodicRegisterFailure(t: Throwable) {
+diff --git a/app/src/main/java/me/phh/sip/SipPcscfPreference.kt b/app/src/main/java/me/phh/sip/SipPcscfPreference.kt
+new file mode 100644
+index 0000000..c3827e1
+--- /dev/null
++++ b/app/src/main/java/me/phh/sip/SipPcscfPreference.kt
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++import java.net.InetAddress
++
++/**
++ * A configured P-CSCF that takes precedence over the advertised ones: the test override always,
++ * the carrier policy address only when the network gave no P-CSCF in PCO.
++ */
++internal object SipPcscfPreference {
++    enum class Source { OVERRIDE, CARRIER_POLICY }
++
++    /** [address] is null when [wanted] is not a numeric address. */
++    data class Choice(val wanted: String, val source: Source, val address: InetAddress?)
++
++    fun choose(override: String?, policyAddress: String, networkGavePcscfs: Boolean): Choice? {
++        val (wanted, source) = when {
++            !override.isNullOrEmpty() -> override to Source.OVERRIDE
++            policyAddress.isNotEmpty() && !networkGavePcscfs -> policyAddress to Source.CARRIER_POLICY
++            else -> return null
++        }
++        return Choice(wanted, source, numericAddress(wanted))
++    }
++
++    // Literal addresses only, so that InetAddress.getByName() does no DNS lookup.
++    fun isNumericAddress(value: String): Boolean =
++        IPV4.matchEntire(value)?.groupValues?.drop(1)?.all { it.toInt() <= 255 } == true ||
++            (':' in value && IPV6.matches(value))
++
++    private fun numericAddress(value: String): InetAddress? =
++        value.takeIf(::isNumericAddress)?.let { runCatching { InetAddress.getByName(it) }.getOrNull() }
++
++    private val IPV4 = Regex("([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})")
++    private val IPV6 = Regex("[0-9a-fA-F:.]+")
++}
+diff --git a/app/src/main/java/me/phh/sip/SipPeriodicRefresh.kt b/app/src/main/java/me/phh/sip/SipPeriodicRefresh.kt
+new file mode 100644
+index 0000000..bb190af
+--- /dev/null
++++ b/app/src/main/java/me/phh/sip/SipPeriodicRefresh.kt
+@@ -0,0 +1,22 @@
++// SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++/**
++ * What the periodic REGISTER alarm does. With sec-agree a refresh on the current security
++ * associations would need new SPIs and a new protected client port (TS 33.203), and repeated
++ * SPIs are rejected: register again on new SAs instead, and not during a call.
++ */
++internal enum class SipPeriodicRefresh {
++    REFRESH,
++    REREGISTER_ON_NEW_SAS,
++    REREGISTER_AFTER_CALL,
++    ;
++
++    companion object {
++        fun of(ipsecActive: Boolean, callInProgress: Boolean): SipPeriodicRefresh = when {
++            !ipsecActive -> REFRESH
++            callInProgress -> REREGISTER_AFTER_CALL
++            else -> REREGISTER_ON_NEW_SAS
++        }
++    }
++}
+diff --git a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+index 50295e3..3b1bbc1 100644
+--- a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
++++ b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+@@ -15,11 +15,6 @@ internal object SipRegisterSwitches {
+     fun pcscfOverride(): String? =
+         SystemProperties.get(PROP_PCSCF, "").trim().takeIf { it.isNotEmpty() }
+ 
+-    // A literal address, so that InetAddress.getByName() does no DNS lookup.
+-    fun isNumericAddress(value: String): Boolean =
+-        Regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$").matches(value) ||
+-            (value.contains(':') && Regex("^[0-9a-fA-F:.]+$").matches(value))
+-
+     fun ipsecOverride(): Boolean? =
+         when (SystemProperties.get(PROP_IPSEC, "").trim()) {
+             "0" -> false
+diff --git a/app/src/main/java/me/phh/sip/SipUdpResponseRouting.kt b/app/src/main/java/me/phh/sip/SipUdpResponseRouting.kt
+index fc0bc7e..731ad3a 100644
+--- a/app/src/main/java/me/phh/sip/SipUdpResponseRouting.kt
++++ b/app/src/main/java/me/phh/sip/SipUdpResponseRouting.kt
+@@ -16,6 +16,32 @@ enum class SipUdpResponseFlowPolicy {
+     PROTECTED_CLIENT,
+ }
+ 
++/** The flow that carries a UDP answer to a request from the P-CSCF. */
++internal enum class SipUdpAnswerFlow {
++    /** The server socket, to the target of the request's Via. */
++    VIA,
++
++    /** The protected client socket, our port-c to the P-CSCF port-s. */
++    PROTECTED_CLIENT,
++
++    /** With UDP control the protected control flow is the client flow. */
++    PROTECTED_CONTROL,
++    ;
++
++    companion object {
++        fun of(
++            policy: SipUdpResponseFlowPolicy,
++            hasProtectedClient: Boolean,
++            hasProtectedControl: Boolean,
++        ): SipUdpAnswerFlow = when {
++            policy != SipUdpResponseFlowPolicy.PROTECTED_CLIENT -> VIA
++            hasProtectedClient -> PROTECTED_CLIENT
++            hasProtectedControl -> PROTECTED_CONTROL
++            else -> VIA
++        }
++    }
++}
++
+ internal object SipUdpResponseRouting {
+     private const val DEFAULT_SIP_PORT = 5060
+ 
+diff --git a/app/src/test/java/me/phh/sip/SipPcscfPreferenceTest.kt b/app/src/test/java/me/phh/sip/SipPcscfPreferenceTest.kt
+new file mode 100644
+index 0000000..da04b95
+--- /dev/null
++++ b/app/src/test/java/me/phh/sip/SipPcscfPreferenceTest.kt
+@@ -0,0 +1,59 @@
++// SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++import java.net.InetAddress
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertNull
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class SipPcscfPreferenceTest {
++    @Test
++    fun `override wins over the carrier policy and the network`() {
++        val choice = SipPcscfPreference.choose("10.0.0.1", "192.0.2.1", networkGavePcscfs = true)!!
++
++        assertEquals(SipPcscfPreference.Source.OVERRIDE, choice.source)
++        assertEquals(InetAddress.getByName("10.0.0.1"), choice.address)
++    }
++
++    @Test
++    fun `carrier policy address applies only without network P-CSCFs`() {
++        val choice = SipPcscfPreference.choose(null, "192.0.2.1", networkGavePcscfs = false)!!
++
++        assertEquals(SipPcscfPreference.Source.CARRIER_POLICY, choice.source)
++        assertEquals(InetAddress.getByName("192.0.2.1"), choice.address)
++        assertNull(SipPcscfPreference.choose(null, "192.0.2.1", networkGavePcscfs = true))
++    }
++
++    @Test
++    fun `nothing configured`() {
++        assertNull(SipPcscfPreference.choose(null, "", networkGavePcscfs = false))
++        assertNull(SipPcscfPreference.choose("", "", networkGavePcscfs = false))
++    }
++
++    @Test
++    fun `IPv6 override`() {
++        val choice = SipPcscfPreference.choose("2001:db8::1", "", networkGavePcscfs = true)!!
++
++        assertEquals(InetAddress.getByName("2001:db8::1"), choice.address)
++    }
++
++    @Test
++    fun `a name is reported but not resolved`() {
++        val choice = SipPcscfPreference.choose("pcscf.example.com", "", networkGavePcscfs = false)!!
++
++        assertEquals("pcscf.example.com", choice.wanted)
++        assertNull(choice.address)
++    }
++
++    @Test
++    fun `numeric addresses`() {
++        assertTrue(SipPcscfPreference.isNumericAddress("192.0.2.1"))
++        assertTrue(SipPcscfPreference.isNumericAddress("2001:db8::1"))
++        assertFalse(SipPcscfPreference.isNumericAddress("256.0.2.1"))
++        assertFalse(SipPcscfPreference.isNumericAddress("192.0.2"))
++        assertFalse(SipPcscfPreference.isNumericAddress("pcscf.example.com"))
++        assertFalse(SipPcscfPreference.isNumericAddress(""))
++    }
++}
+diff --git a/app/src/test/java/me/phh/sip/SipPeriodicRefreshTest.kt b/app/src/test/java/me/phh/sip/SipPeriodicRefreshTest.kt
+new file mode 100644
+index 0000000..616f30d
+--- /dev/null
++++ b/app/src/test/java/me/phh/sip/SipPeriodicRefreshTest.kt
+@@ -0,0 +1,19 @@
++// SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class SipPeriodicRefreshTest {
++    @Test
++    fun `without sec-agree the registration is refreshed in place`() {
++        assertEquals(SipPeriodicRefresh.REFRESH, SipPeriodicRefresh.of(false, false))
++        assertEquals(SipPeriodicRefresh.REFRESH, SipPeriodicRefresh.of(false, true))
++    }
++
++    @Test
++    fun `with sec-agree it registers again on new SAs, after any call`() {
++        assertEquals(SipPeriodicRefresh.REREGISTER_ON_NEW_SAS, SipPeriodicRefresh.of(true, false))
++        assertEquals(SipPeriodicRefresh.REREGISTER_AFTER_CALL, SipPeriodicRefresh.of(true, true))
++    }
++}
+diff --git a/app/src/test/java/me/phh/sip/SipUdpAnswerFlowTest.kt b/app/src/test/java/me/phh/sip/SipUdpAnswerFlowTest.kt
+new file mode 100644
+index 0000000..8e78770
+--- /dev/null
++++ b/app/src/test/java/me/phh/sip/SipUdpAnswerFlowTest.kt
+@@ -0,0 +1,24 @@
++// SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class SipUdpAnswerFlowTest {
++    @Test
++    fun `server policy answers to the Via`() {
++        assertEquals(
++            SipUdpAnswerFlow.VIA,
++            SipUdpAnswerFlow.of(SipUdpResponseFlowPolicy.SERVER, true, true),
++        )
++    }
++
++    @Test
++    fun `protected client policy prefers the client socket, then the control flow`() {
++        val policy = SipUdpResponseFlowPolicy.PROTECTED_CLIENT
++
++        assertEquals(SipUdpAnswerFlow.PROTECTED_CLIENT, SipUdpAnswerFlow.of(policy, true, true))
++        assertEquals(SipUdpAnswerFlow.PROTECTED_CONTROL, SipUdpAnswerFlow.of(policy, false, true))
++        assertEquals(SipUdpAnswerFlow.VIA, SipUdpAnswerFlow.of(policy, false, false))
++    }
++}

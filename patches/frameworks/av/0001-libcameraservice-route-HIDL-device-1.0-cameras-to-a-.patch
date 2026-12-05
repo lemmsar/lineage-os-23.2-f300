@@ -1,4 +1,4 @@
-From fb8fa103b731e574e5b6c4562239a6f0c78c9d9c Mon Sep 17 00:00:00 2001
+From b60f3d14e04a3b29024e414e6ded5eba80012ffe Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Wed, 23 Sep 2026 19:22:50 -0700
 Subject: [PATCH] libcameraservice: route HIDL device@1.0 cameras to a HALv1
@@ -1421,7 +1421,7 @@ index 0000000..71171ed
 +}; // namespace android
 diff --git a/services/camera/libcameraservice/api1/CameraClient.h b/services/camera/libcameraservice/api1/CameraClient.h
 new file mode 100644
-index 0000000..1714923
+index 0000000..3ee48fc
 --- /dev/null
 +++ b/services/camera/libcameraservice/api1/CameraClient.h
 @@ -0,0 +1,222 @@
@@ -1492,7 +1492,7 @@ index 0000000..1714923
 +    virtual status_t        setRotateAndCropOverride(uint8_t override,
 +                                    bool fromHal = false) override;
 +
-+    // Client features added after AOSP dropped HALv1; a Camera1 HAL cannot honor them.
++    // Client features that a HALv1 device cannot honor.
 +    virtual void            notifyClientSharedAccessPriorityChanged(bool primaryClient) override;
 +    virtual status_t        setAutoframingOverride(uint8_t autoframingValue) override;
 +    virtual bool            supportsCameraMute() override;

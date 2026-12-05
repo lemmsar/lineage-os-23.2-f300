@@ -1,4 +1,4 @@
-From a5e543bb69fed01711105fce69a7bcf7db82c0cc Mon Sep 17 00:00:00 2001
+From 53ee5773459a3053678fe7812006beda73ff944e Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 11:34:56 -0700
 Subject: [PATCH] camera2 legacy: CameraDeviceUserShim and the property-gated

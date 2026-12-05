@@ -1,0 +1,53 @@
+From 1a04802961006111c2b6fd2f1539f9fc8f171fd0 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 03:42:15 +0900
+Subject: [PATCH] sip: log REGISTER headers with ipsec_debug
+
+With persist.sys.phhims.ipsec_debug >= 1, log the headers of each
+REGISTER (the digest response left out) and of every non-2xx answer to
+one. This is how the SKT 500 "ABSF-3/ARC:SPI DUPLICATED" on refreshes
+over IPsec showed up.
+---
+ app/src/main/java/me/phh/sip/SipHandler.kt | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index b686b9f..cd33a19 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -3542,6 +3542,9 @@ fun onWfcDisabled(reason: String) {
+         )
+         val registerBytesWithNetworkHeaders = addCarrierRegisterNetworkHeaders(msg.toByteArray())
+         Rlog.d(TAG, "Sending ${msg.safeLogSummary()}")
++        if (SipIpsecDebug.enabled()) {
++            logRegisterHeaders("REGISTER out cseq=$registerCounter", msg.headers)
++        }
+         lastRegisterBytes = registerBytesWithNetworkHeaders
+         if (!writeSipBytesWithFlush(writer, "REGISTER", registerBytesWithNetworkHeaders)) {
+             reconnectIms("REGISTER write failed")
+@@ -3590,7 +3593,25 @@ fun onWfcDisabled(reason: String) {
+         }
+     }
+ 
++    // ipsec_debug >= 1: headers of REGISTER requests and of their non-2xx answers, with the
++    // digest response left out.
++    private fun logRegisterHeaders(label: String, headers: SipHeadersMap) {
++        headers.forEach { (name, values) ->
++            values.forEach { value ->
++                val shown = if (name == "authorization") {
++                    value.toString().replace(Regex("response=\"[^\"]*\""), "response=\"...\"")
++                } else {
++                    value.toString()
++                }
++                Rlog.d(TAG, "$label $name: $shown")
++            }
++        }
++    }
++
+     fun registerCallback(response: SipResponse): Boolean {
++        if (SipIpsecDebug.enabled() && response.statusCode >= 300) {
++            logRegisterHeaders("REGISTER answer ${response.statusCode}", response.headers)
++        }
+         when (
+             SipRegisterRefreshResponsePolicy.action(
+                 statusCode = response.statusCode,

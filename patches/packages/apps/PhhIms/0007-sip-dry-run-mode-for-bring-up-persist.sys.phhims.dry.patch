@@ -1,0 +1,160 @@
+From 79c924f6f676943dae6e3004974d8fe4328d267a Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Mon, 2 Nov 2026 19:30:35 +0900
+Subject: [PATCH] sip: dry-run mode for bring-up, persist.sys.phhims.dry_run
+
+Bringing the stack up on a new device and network should start without
+touching the IMS core: once registered, the network may route incoming
+calls to IMS.
+
+With persist.sys.phhims.dry_run=1 the stack requests the IMS bearer as
+usual, then logs the bearer (interface, addresses, DNS), the identities,
+the P-CSCF candidates and the endpoint it would use, the DNS answers of
+the IMS network for the home domain and the 3GPP P-CSCF names, and an AKA
+probe of the USIM and the ISIM with an all-zero challenge (rejected by the
+card, it only shows whether the RIL passes the authentication). It then
+reports itself deregistered and stops before any SIP socket is opened.
+---
+ app/src/main/java/me/phh/sip/SipDryRun.kt  | 93 ++++++++++++++++++++++
+ app/src/main/java/me/phh/sip/SipHandler.kt | 21 ++++-
+ 2 files changed, 112 insertions(+), 2 deletions(-)
+ create mode 100644 app/src/main/java/me/phh/sip/SipDryRun.kt
+
+diff --git a/app/src/main/java/me/phh/sip/SipDryRun.kt b/app/src/main/java/me/phh/sip/SipDryRun.kt
+new file mode 100644
+index 0000000..ee79331
+--- /dev/null
++++ b/app/src/main/java/me/phh/sip/SipDryRun.kt
+@@ -0,0 +1,93 @@
++// SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++import android.net.LinkProperties
++import android.net.Network
++import android.os.SystemProperties
++import android.telephony.Rlog
++import android.telephony.TelephonyManager
++import android.util.Base64
++import java.net.InetAddress
++
++/**
++ * Bring-up diagnostics without registering.
++ *
++ * With persist.sys.phhims.dry_run=1 the stack requests the IMS bearer as usual,
++ * then logs what it would register with (bearer, identities, P-CSCF candidates,
++ * DNS answers of the IMS network, an AKA probe of the USIM and ISIM) and stops
++ * before opening any SIP socket. The bearer stays up for inspection.
++ */
++internal object SipDryRun {
++    const val PROP_DRY_RUN = "persist.sys.phhims.dry_run"
++
++    fun enabled(): Boolean = SystemProperties.getBoolean(PROP_DRY_RUN, false)
++
++    fun report(
++        tag: String,
++        telephonyManager: TelephonyManager,
++        network: Network,
++        lp: LinkProperties,
++        identity: SipImsIdentity,
++        pcscfCandidates: List<InetAddress>,
++        endpoint: ImsNetworkEndpointResolution,
++        mcc: String,
++        mnc: String,
++    ) {
++        Rlog.w(
++            tag,
++            "Dry run: IMS bearer network=$network interface=${lp.interfaceName} " +
++                "addresses=${lp.linkAddresses} dns=${lp.dnsServers} mtu=${lp.mtu}",
++        )
++        Rlog.w(tag, "Dry run: identity ${identity.logSummary()}")
++        Rlog.w(tag, "Dry run: P-CSCF candidates=$pcscfCandidates endpoint=${describe(endpoint)}")
++
++        listOf(
++            identity.homeDomain,
++            "ims.mnc$mnc.mcc$mcc.pub.3gppnetwork.org",
++            "ims.mnc$mnc.mcc$mcc.3gppnetwork.org",
++        ).distinct().forEach { name ->
++            val answer = try {
++                network.getAllByName(name).joinToString { it.hostAddress ?: "?" }
++            } catch (t: Throwable) {
++                t.javaClass.simpleName
++            }
++            Rlog.w(tag, "Dry run: DNS on the IMS network $name -> $answer")
++        }
++
++        akaProbe(tag, telephonyManager, TelephonyManager.APPTYPE_USIM, "USIM")
++        akaProbe(tag, telephonyManager, TelephonyManager.APPTYPE_ISIM, "ISIM")
++        Rlog.w(tag, "Dry run: stopping before SIP; clear $PROP_DRY_RUN and reboot to register")
++    }
++
++    private fun describe(endpoint: ImsNetworkEndpointResolution): String =
++        when (endpoint) {
++            is ImsNetworkEndpointResolution.Success ->
++                "pcscf=${endpoint.pcscfAddr.hostAddress} local=${endpoint.localAddr.hostAddress}"
++            ImsNetworkEndpointResolution.WaitingForPcscf -> "no P-CSCF"
++            ImsNetworkEndpointResolution.NoLocalAddress -> "no local address"
++        }
++
++    /*
++     * AUTHENTICATE with an all-zero RAND and AUTN. The application rejects the AUTN
++     * (MAC failure, no counter or sequence number changes), so this only shows whether
++     * the RIL passes EAP-AKA authentication to that application at all: a null result
++     * is explained by the SIM_AUTHENTICATION error in the radio log.
++     */
++    private fun akaProbe(tag: String, telephonyManager: TelephonyManager, appType: Int, label: String) {
++        val challenge = byteArrayOf(16) + ByteArray(16) + byteArrayOf(16) + ByteArray(16)
++        val result = try {
++            telephonyManager.getIccAuthentication(
++                appType,
++                TelephonyManager.AUTHTYPE_EAP_AKA,
++                Base64.encodeToString(challenge, Base64.NO_WRAP),
++            )?.let { responseB64 ->
++                val response = Base64.decode(responseB64, Base64.DEFAULT)
++                "${response.size} bytes, tag=0x" +
++                    (response.firstOrNull()?.toInt()?.and(0xff)?.toString(16) ?: "none")
++            } ?: "null (see SIM_AUTHENTICATION in the radio log)"
++        } catch (t: Throwable) {
++            "${t.javaClass.simpleName}: ${t.message}"
++        }
++        Rlog.w(tag, "Dry run: $label AKA probe with a zero challenge: $result")
++    }
++}
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 231905b..aaffab8 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -2124,7 +2124,7 @@ fun onWfcDisabled(reason: String) {
+         imsRegisteringCallback?.invoke(imsRegistrationTech)
+         simPcscfAddrs = resolveSimPcscfs(network)
+         val preferredPcscf = selectPcscfForRegistration(lp, "connect")
+-        when (val endpoint = ImsNetworkState.resolveEndpoint(
++        val endpoint = ImsNetworkState.resolveEndpoint(
+             tag = TAG,
+             lp = lp,
+             mnc = mnc,
+@@ -2133,7 +2133,24 @@ fun onWfcDisabled(reason: String) {
+             ipVersionPolicy = carrierSettings.ipVersionPolicy,
+             network = network,
+             simPcscfs = simPcscfAddrs,
+-        )) {
++        )
++        if (SipDryRun.enabled()) {
++            SipDryRun.report(
++                tag = TAG,
++                telephonyManager = subTelephonyManager,
++                network = network,
++                lp = lp,
++                identity = imsIdentity,
++                pcscfCandidates = getPcscfServers(lp),
++                endpoint = endpoint,
++                mcc = mcc,
++                mnc = mnc,
++            )
++            // Undo the registering state reported above.
++            imsFailureCallback?.invoke()
++            return false
++        }
++        when (endpoint) {
+             is ImsNetworkEndpointResolution.Success -> {
+                 localAddr = endpoint.localAddr
+                 pcscfAddr = endpoint.pcscfAddr

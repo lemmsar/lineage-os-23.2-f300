@@ -1,0 +1,38 @@
+From 41266ce04984663ddd286f90cb0f2a3ecfd0fd74 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 10:28:13 +0900
+Subject: [PATCH] sip: log the AKA keys only on debuggable builds
+
+ipsec_debug=2 logs RES, CK and IK in full. The property is persistent
+and settable from a root shell, so on a user build it could leave the
+registration secrets in the log buffer of a phone in daily use. Ignore
+level 2 unless the build is debuggable; level 1 (layouts, key lengths
+and the first bytes only) stays available on every build.
+---
+ app/src/main/java/me/phh/sip/SipIpsecDebug.kt | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/sip/SipIpsecDebug.kt b/app/src/main/java/me/phh/sip/SipIpsecDebug.kt
+index aa409ca..0ab4220 100644
+--- a/app/src/main/java/me/phh/sip/SipIpsecDebug.kt
++++ b/app/src/main/java/me/phh/sip/SipIpsecDebug.kt
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0
+ package me.phh.sip
+ 
++import android.os.Build
+ import android.os.SystemProperties
+ 
+ internal object SipIpsecDebug {
+@@ -10,8 +11,9 @@ internal object SipIpsecDebug {
+ 
+     fun enabled(): Boolean = level() >= 1
+ 
+-    // Level 2 logs RES, CK and IK in full: registration secrets, for test SIMs only.
+-    fun fullKeys(): Boolean = level() >= 2
++    // Level 2 logs RES, CK and IK in full: registration secrets, for test SIMs only. A user
++    // build never logs them, whatever the property says; level 1 still works there.
++    fun fullKeys(): Boolean = level() >= 2 && Build.IS_DEBUGGABLE
+ 
+     fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+ 

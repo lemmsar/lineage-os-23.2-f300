@@ -1,4 +1,4 @@
-From b4b28925af8ae6cd5dd3ab610af50822bd90e494 Mon Sep 17 00:00:00 2001
+From 9c619db656c90670d7f74a8070c6339a300bf26c Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Mon, 2 Nov 2026 15:36:21 +0900
 Subject: [PATCH] Aperture: Accept the automatic video frame rate
@@ -13,10 +13,10 @@ threw when switching to video mode or to such a camera.
  1 file changed, 6 insertions(+), 3 deletions(-)
 
 diff --git a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
-index edae6e0..509aa46 100644
+index 9d51ad1..cca8232 100644
 --- a/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
 +++ b/app/src/main/java/org/lineageos/aperture/CameraActivity.kt
-@@ -1545,10 +1545,13 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
+@@ -1547,10 +1547,13 @@ open class CameraActivity : AppCompatActivity(R.layout.activity_camera) {
                      cameraConfiguration.videoQuality
                  ] ?: error("Video quality not supported by the camera")
  

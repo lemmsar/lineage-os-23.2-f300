@@ -1,0 +1,567 @@
+From 446e6cdc4223e65ef576b49c41560f0a528ea81f Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 20:43:37 +0900
+Subject: [PATCH] sip: send and receive SIP on one fixed local port
+
+The stock SKT client sends and receives all of its SIP on UDP port 5060
+(source port of REGISTER and INVITE, Via sent-by and Contact) and also
+accepts TCP on 5060. This stack used an ephemeral port for the initial
+REGISTER, another one for the main flow and the next port for the UDP
+and TCP servers.
+
+Add the carrier policy value sip_local_port (default 0: ports as
+before). With a UDP control transport and no sec-agree, a port opens
+one UDP socket bound to it that is the plain socket, the main socket
+and the UDP server at once: the initial, the authenticated and every
+later REGISTER, the INVITEs and the responses to incoming requests all
+leave from it, and the TCP server listens on the same port. Two UDP
+sockets cannot both receive on one port, so the UDP server only wraps
+the main socket, which owns and closes it. The registration reads its
+answers from that one socket and, once registered, a single reader
+takes every datagram as the UDP server did: requests go to the request
+handlers and are answered on the Via route, responses go to their
+transactions. The main reader is not started (it would race for the
+datagrams), and losing the socket reconnects IMS as losing the main
+flow did.
+
+With TCP control only the UDP and TCP servers (Via and Contact) move to
+the port: the TCP client cannot bind the port of the TCP listener. With
+sec-agree the value is ignored, the protected ports are negotiated.
+The TCP listener sets SO_REUSEADDR, as a fixed port is bound again at
+every connect.
+
+persist.sys.phhims.local_port (0 or a port), read at connect, replaces
+the policy value for A/B tests without a rebuild.
+---
+ .../me/phh/sip/SipCarrierPolicyOverlay.kt     |   4 +
+ .../java/me/phh/sip/SipCarrierSettings.kt     |   8 +-
+ app/src/main/java/me/phh/sip/SipConnection.kt |  71 ++++++++---
+ app/src/main/java/me/phh/sip/SipHandler.kt    | 117 +++++++++++++-----
+ app/src/main/java/me/phh/sip/SipLocalPort.kt  |  42 +++++++
+ .../java/me/phh/sip/SipRegisterSwitches.kt    |  10 +-
+ .../java/me/phh/sip/SipLocalPortPlanTest.kt   |  80 ++++++++++++
+ 7 files changed, 288 insertions(+), 44 deletions(-)
+ create mode 100644 app/src/main/java/me/phh/sip/SipLocalPort.kt
+ create mode 100644 app/src/test/java/me/phh/sip/SipLocalPortPlanTest.kt
+
+diff --git a/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt b/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
+index 0783aff..2b67d79 100644
+--- a/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
++++ b/app/src/main/java/me/phh/sip/SipCarrierPolicyOverlay.kt
+@@ -194,6 +194,10 @@ internal data class SipCarrierPolicyOverlay(
+             registrationExpiresSeconds = longs["registration_expires_seconds"]
+                 ?.toInt() ?: base.registrationExpiresSeconds,
+             mssSize = longs["mss_size"]?.toInt() ?: base.mssSize,
++            sipLocalPort = longs["sip_local_port"]
++                ?.takeIf { it in 0L..65535L }
++                ?.toInt()
++                ?: base.sipLocalPort,
+             pcscfPreference = longs["pcscf_preference"]?.toInt()
+                 ?: base.pcscfPreference,
+             sosUrnRequired = booleans["sos_urn_required"]
+diff --git a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+index 26e8cfe..73eb220 100644
+--- a/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
++++ b/app/src/main/java/me/phh/sip/SipCarrierSettings.kt
+@@ -296,6 +296,8 @@ data class SipCarrierPolicy(
+     val sessionExpiresSeconds: Int = 1800,
+     val registrationExpiresSeconds: Int = 7200,
+     val mssSize: Int = 1500,
++    // Local SIP port, 0 for ephemeral ports (see SipLocalPortPlan).
++    val sipLocalPort: Int = 0,
+     val pcscfPreference: Int = 0,
+     val sosUrnRequired: Boolean = false,
+     val blockDeregistrationOnSrvcc: Boolean = false,
+@@ -563,6 +565,9 @@ data class SipCarrierSettings(
+         get() = SipRegisterSwitches.ipsecOverride() ?: policy.ipsecSupported
+     val registrationExpiresSeconds: Int get() = policy.registrationExpiresSeconds
+     val mssSize: Int get() = policy.mssSize
++    // persist.sys.phhims.local_port (SipRegisterSwitches) replaces the policy value.
++    val sipLocalPort: Int
++        get() = SipRegisterSwitches.localPortOverride() ?: policy.sipLocalPort
+     val requireNonsessAka: Boolean get() = policy.requireNonsessAka
+     val registerExtraHeaders: SipHeadersMap get() = policy.registerExtraHeaders
+     val subscribeRegEvent: Boolean get() = policy.subscribeRegEvent
+@@ -623,7 +628,8 @@ data class SipCarrierSettings(
+             "contactProfile=${policy.registerContactProfile} " +
+             "regExpires=${policy.registrationExpiresSeconds} " +
+             "sessionExpires=${policy.sessionExpiresSeconds} minSe=${policy.minSeSeconds} " +
+-            "mss=${policy.mssSize} codecs=${policy.audioCodecs} evs=${policy.evsEnabled} " +
++            "mss=${policy.mssSize} localPort=${policy.sipLocalPort} " +
++            "codecs=${policy.audioCodecs} evs=${policy.evsEnabled} " +
+             "maxptime=${policy.sdpMaxptimeMs} requireIsim=${policy.requireIsimIdentity} " +
+             "on403=${policy.registrationRecoveryPolicy.forbiddenPcscfPolicy} " +
+             "csfb=${policy.inviteFailurePolicy.csfbStatusRules}"
+diff --git a/app/src/main/java/me/phh/sip/SipConnection.kt b/app/src/main/java/me/phh/sip/SipConnection.kt
+index 200b4d0..e9fc373 100644
+--- a/app/src/main/java/me/phh/sip/SipConnection.kt
++++ b/app/src/main/java/me/phh/sip/SipConnection.kt
+@@ -351,6 +351,9 @@ class SipConnectionTcpServer(
+ 
+     init {
+         serverSocket = ServerSocket()
++        // A fixed port (sip_local_port) is bound again at every connect, maybe while flows
++        // accepted on the previous listener are still in TIME_WAIT.
++        serverSocket.reuseAddress = true
+         serverSocket.bind(InetSocketAddress(localAddr, localPort))
+         serverSocketFd =
+             serverSocket.javaClass.getMethod("getFileDescriptor\$").invoke(serverSocket)
+@@ -527,30 +530,67 @@ class SipConnectionUdp(
+     }
+ }
+ 
+-class SipConnectionUdpServer(
++class SipConnectionUdpServer private constructor(
+     val network: Network,
+     val remoteAddr: InetAddress,
+     val localAddr: InetAddress,
+-    val localPort: Int) {
++    val localPort: Int,
++    val socket: DatagramSocket,
++    // false: [socket] is the socket of the main UDP connection, which closes it.
++    private val ownsSocket: Boolean,
++) {
++    constructor(
++        network: Network,
++        remoteAddr: InetAddress,
++        localAddr: InetAddress,
++        localPort: Int,
++    ) : this(
++        network,
++        remoteAddr,
++        localAddr,
++        localPort,
++        bindUdpServerSocket(network, remoteAddr, localAddr, localPort),
++        ownsSocket = true,
++    )
+ 
+-    val socket: DatagramSocket
+-    val socketFd : FileDescriptor
++    companion object {
++        private fun bindUdpServerSocket(
++            network: Network,
++            remoteAddr: InetAddress,
++            localAddr: InetAddress,
++            localPort: Int,
++        ): DatagramSocket {
++            val channel = DatagramChannel.open(if(remoteAddr is Inet6Address) StandardProtocolFamily.INET6 else StandardProtocolFamily.INET)
++            channel.bind(InetSocketAddress(localAddr, localPort))
++            val socket = channel.socket()
++            network.bindSocket(socket)
++            return socket
++        }
++
++        /**
++         * The UDP server on the socket of [connection] (sip_local_port with UDP control): one
++         * socket sends and receives requests and responses. It has a single reader.
++         */
++        fun sharing(connection: SipConnectionUdp): SipConnectionUdpServer =
++            SipConnectionUdpServer(
++                connection.network,
++                connection.remoteAddr,
++                connection.localAddr,
++                connection.localPort,
++                connection.socket,
++                ownsSocket = false,
++            )
++    }
++
++    val socketFd : FileDescriptor =
++        socket.javaClass.getMethod("getFileDescriptor\$").invoke(socket)
++            as FileDescriptor
+     lateinit var inTransform: IpSecTransform
+     lateinit var outTransform: IpSecTransform
+ 
+     private var ipSecManager: IpSecManager? = null
+     private val receivePacket = udpReceivePacket()
+ 
+-    init {
+-        val channel = DatagramChannel.open(if(remoteAddr is Inet6Address) StandardProtocolFamily.INET6 else StandardProtocolFamily.INET)
+-        channel.bind(InetSocketAddress(localAddr, localPort))
+-        socket = channel.socket()
+-        network.bindSocket(socket)
+-        socketFd =
+-            socket.javaClass.getMethod("getFileDescriptor\$").invoke(socket)
+-                as FileDescriptor
+-    }
+-
+     fun send(bytes: ByteArray, remoteAddress: InetAddress, remotePort: Int): Int {
+         val channel = socket.channel
+         if (channel != null) {
+@@ -574,6 +614,7 @@ class SipConnectionUdpServer(
+         inTransform: IpSecTransform,
+         outTransform: IpSecTransform
+     ) {
++        check(ownsSocket) { "No IPsec on the UDP server sharing the main socket" }
+         this.ipSecManager = ipSecManager
+         this.inTransform = inTransform
+         ipSecManager.applyTransportModeTransform(
+@@ -590,6 +631,8 @@ class SipConnectionUdpServer(
+     }
+ 
+         fun close() {
++        // A shared socket is closed with the main UDP connection.
++        if (!ownsSocket) return
+         closeUdpSocketFirst(socket, "UDP server socket")
+         removeUdpTransportModeTransforms(ipSecManager, socket, "UDP server socket")
+         removeFdTransportModeTransforms(ipSecManager, socketFd, "UDP server fd")
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 02346e4..c8bc355 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -153,6 +153,9 @@ class SipHandler(
+         get() = SipRegisterSwitches.udpOverride() ?: carrierSettings.useUdpControlSocket()
+     // persist.sys.phhims.initial_from_port_c: the initial REGISTER socket is the port-c socket.
+     private var initialRegisterFromPortC = false
++    // sip_local_port with UDP control: plainSocket, socket and serverSocketUdp are one UDP
++    // socket (SipLocalPortMode.SHARED_UDP).
++    private var sharedUdpSipSocket = false
+     val requireNonsessAka = carrierSettings.requireNonsessAka
+ 
+     // Home domain, private and public identity: from the ISIM when its records
+@@ -2063,6 +2066,8 @@ fun onWfcDisabled(reason: String) {
+     private fun readPlainRegisterReply(plainSocket: SipConnection): SipMessage? {
+         return if (plainSocket is SipConnectionTcp) {
+             plainSocket.gReader().parseMessage()
++        } else if (sharedUdpSipSocket) {
++            plainSocket.gReader().parseMessage()
+         } else {
+             // In some IMS servers, in UDP send mode, message might come back to plainSocket or to serverSocketUdp
+             if (select(listOf(serverSocketUdp.getChannel(), plainSocket.getChannel())) == 0)
+@@ -2255,27 +2260,61 @@ fun onWfcDisabled(reason: String) {
+         Rlog.i(TAG, "Registration switches: ${SipRegisterSwitches.summary()}")
+         registerContactProfile = carrierSettings.registerContactProfile
+         Rlog.i(TAG, "REGISTER Contact profile $registerContactProfile")
+-        plainSocket = if (isControlSocketUdp)
+-            SipConnectionUdp(network, pcscfAddr, localAddr)
+-        else
+-            SipConnectionTcp(network, pcscfAddr, localAddr)
+-        connectSipSocketWithWatchdog(plainSocket, 5060, "plain initial")
+-        initialRegisterFromPortC =
+-            plainSocket is SipConnectionUdp && SipRegisterSwitches.initialFromPortC()
+-        socket = if (initialRegisterFromPortC) {
+-            // The initial REGISTER goes out from port-c itself; the protected socket is bound
+-            // to the same port once this one is closed (after the 401).
+-            plainSocket
+-        } else if (plainSocket is SipConnectionTcp)
+-                SipConnectionTcp(network, pcscfAddr, plainSocket.gLocalAddr())
++        val requestedLocalPort = carrierSettings.sipLocalPort
++        val localPortPlan = SipLocalPortPlan.resolve(
++            requestedPort = requestedLocalPort,
++            udpControl = isControlSocketUdp,
++            secAgree = carrierSettings.ipsecSupported,
++        )
++        if (requestedLocalPort != 0 && localPortPlan.mode == SipLocalPortMode.EPHEMERAL) {
++            Rlog.w(
++                TAG,
++                "Ignoring SIP local port $requestedLocalPort with sec-agree: the protected " +
++                    "ports are negotiated",
++            )
++        }
++        sharedUdpSipSocket = localPortPlan.mode == SipLocalPortMode.SHARED_UDP
++        if (sharedUdpSipSocket) {
++            // One UDP socket on the fixed port, as the stock SKT client: the initial and the
++            // authenticated REGISTER and every later request and response leave from it, and
++            // everything sent to the port arrives on it. Two UDP sockets cannot both receive
++            // on the port, so it is also the UDP server; the TCP server listens on the port.
++            val sharedSocket = SipConnectionUdp(network, pcscfAddr, localAddr, localPortPlan.port)
++            plainSocket = sharedSocket
++            connectSipSocketWithWatchdog(plainSocket, 5060, "plain initial")
++            initialRegisterFromPortC = false
++            socket = sharedSocket
++            serverSocket =
++                SipConnectionTcpServer(network, pcscfAddr, sharedSocket.gLocalAddr(), localPortPlan.port)
++            serverSocketUdp = SipConnectionUdpServer.sharing(sharedSocket)
++        } else {
++            plainSocket = if (isControlSocketUdp)
++                SipConnectionUdp(network, pcscfAddr, localAddr)
+             else
+-                SipConnectionUdp(network, pcscfAddr, plainSocket.gLocalAddr())
+-        serverSocket =
+-            SipConnectionTcpServer(network, pcscfAddr, plainSocket.gLocalAddr(), socket.gLocalPort() + 1)
+-        serverSocketUdp =
+-            SipConnectionUdpServer(network, pcscfAddr, plainSocket.gLocalAddr(), socket.gLocalPort() + 1)
++                SipConnectionTcp(network, pcscfAddr, localAddr)
++            connectSipSocketWithWatchdog(plainSocket, 5060, "plain initial")
++            initialRegisterFromPortC =
++                plainSocket is SipConnectionUdp && SipRegisterSwitches.initialFromPortC()
++            socket = if (initialRegisterFromPortC) {
++                // The initial REGISTER goes out from port-c itself; the protected socket is bound
++                // to the same port once this one is closed (after the 401).
++                plainSocket
++            } else if (plainSocket is SipConnectionTcp)
++                    SipConnectionTcp(network, pcscfAddr, plainSocket.gLocalAddr())
++                else
++                    SipConnectionUdp(network, pcscfAddr, plainSocket.gLocalAddr())
++            val serverPort = if (localPortPlan.mode == SipLocalPortMode.FIXED_SERVERS) {
++                localPortPlan.port
++            } else {
++                socket.gLocalPort() + 1
++            }
++            serverSocket =
++                SipConnectionTcpServer(network, pcscfAddr, plainSocket.gLocalAddr(), serverPort)
++            serverSocketUdp =
++                SipConnectionUdpServer(network, pcscfAddr, plainSocket.gLocalAddr(), serverPort)
++        }
+ 
+-        Rlog.d(TAG, "SIP ports ${imsDualSimDebugContext("src=${socket.gLocalPort()} tcpServer=${serverSocket.localPort} udpServer=${serverSocketUdp.localPort}")}")
++        Rlog.d(TAG, "SIP ports ${imsDualSimDebugContext("mode=${localPortPlan.mode} src=${socket.gLocalPort()} tcpServer=${serverSocket.localPort} udpServer=${serverSocketUdp.localPort}")}")
+         updateCommonHeaders(plainSocket)
+         register(plainSocket.gWriter())
+     }
+@@ -2341,9 +2380,14 @@ fun onWfcDisabled(reason: String) {
+             socket.gReader().parseMessage()
+         } else if (socket is SipConnectionUdp) {
+             // The P-CSCF answers to the Via port (port-s) or, with rport or as TS 33.203 has
+-            // it for UDP, to the source port (port-c): wait on both. Over UDP the request is
+-            // sent again while no answer comes (RFC 3261 timer E: T1 doubling up to T2).
+-            val channels = listOf(serverSocketUdp.getChannel(), socket.getChannel())
++            // it for UDP, to the source port (port-c): wait on both (one socket when they are
++            // shared). Over UDP the request is sent again while no answer comes (RFC 3261
++            // timer E: T1 doubling up to T2).
++            val channels = if (sharedUdpSipSocket) {
++                listOf(socket.getChannel())
++            } else {
++                listOf(serverSocketUdp.getChannel(), socket.getChannel())
++            }
+             var interval = SIP_T1_MS
+             var ready = select(channels, interval)
+             while (ready == -1) {
+@@ -2357,7 +2401,7 @@ fun onWfcDisabled(reason: String) {
+                 interval = minOf(interval * 2, SIP_T2_MS)
+                 ready = select(channels, interval)
+             }
+-            if (ready == 0)
++            if (ready == 0 && !sharedUdpSipSocket)
+                 serverSocketUdp.gReader().parseMessage()
+             else
+                 socket.gReader().parseMessage()
+@@ -2799,7 +2843,10 @@ fun onWfcDisabled(reason: String) {
+         registerChallenge = akaChallengeResult.registerChallenge
+         val akaResult = akaChallengeResult.akaResult
+ 
+-        plainSocket.close()
++        // The shared UDP socket carries the authenticated REGISTER as well.
++        if (!sharedUdpSipSocket) {
++            plainSocket.close()
++        }
+         if (initialRegisterFromPortC) {
+             socket = SipConnectionUdp(
+                 network,
+@@ -2895,9 +2942,16 @@ fun onWfcDisabled(reason: String) {
+         }
+         Rlog.d(TAG, "Starting SIP reader loops generation=$readerGeneration")
+ 
+-        startMainSipReaderLoop(readerGeneration)
++        if (sharedUdpSipSocket) {
++            // One reader for the shared UDP socket (a second one would take datagrams from
++            // it): requests are answered as on the UDP server, responses go to their
++            // transactions, and losing the socket loses the main flow.
++            startUdpServerSipReaderLoop(readerGeneration, mainFlow = true)
++        } else {
++            startMainSipReaderLoop(readerGeneration)
++            startUdpServerSipReaderLoop(readerGeneration)
++        }
+         startTcpServerSipReaderLoop(readerGeneration)
+-        startUdpServerSipReaderLoop(readerGeneration)
+     }
+ 
+     private fun isStaleSipReaderLoop(readerGeneration: Int, reason: String): Boolean {
+@@ -2986,7 +3040,7 @@ fun onWfcDisabled(reason: String) {
+         }
+     }
+ 
+-    private fun startUdpServerSipReaderLoop(readerGeneration: Int) {
++    private fun startUdpServerSipReaderLoop(readerGeneration: Int, mainFlow: Boolean = false) {
+         CoroutineScope(Dispatchers.IO).launch {
+             try {
+                 val bufferIn = ByteArray(128 * 1024)
+@@ -3009,7 +3063,14 @@ fun onWfcDisabled(reason: String) {
+                     return@launch
+                 }
+ 
+-                Rlog.d(TAG, "Got exception in UDP server socket", t)
++                if (!mainFlow) {
++                    Rlog.d(TAG, "Got exception in UDP server socket", t)
++                    return@launch
++                }
++                Rlog.w(TAG, "Got exception in shared UDP SIP socket", t)
++                if (shouldReconnectAfterSipTransportLoss("shared UDP SIP socket lost")) {
++                    reconnectIms("shared UDP SIP socket lost")
++                }
+             }
+         }
+     }
+diff --git a/app/src/main/java/me/phh/sip/SipLocalPort.kt b/app/src/main/java/me/phh/sip/SipLocalPort.kt
+new file mode 100644
+index 0000000..65b5a41
+--- /dev/null
++++ b/app/src/main/java/me/phh/sip/SipLocalPort.kt
+@@ -0,0 +1,42 @@
++// SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++/**
++ * Binding of the SIP sockets for the carrier policy sip_local_port (persist.sys.phhims.local_port).
++ *
++ * EPHEMERAL      as without the value: plain and main client sockets on ephemeral ports, UDP and
++ *                TCP servers on the main client port + 1.
++ * SHARED_UDP     UDP control without sec-agree, as the stock SKT client: one UDP socket on the
++ *                port is the plain, the main client and the UDP server socket. Every request and
++ *                response leaves from it and everything sent to the port arrives on it; the TCP
++ *                server listens on the same port.
++ * FIXED_SERVERS  TCP control without sec-agree: the UDP and TCP servers (Via and Contact port) on
++ *                the port; the TCP client keeps an ephemeral port, as it cannot bind the port of
++ *                the TCP listener.
++ *
++ * With sec-agree the value is ignored: the protected ports are negotiated per registration.
++ */
++internal enum class SipLocalPortMode {
++    EPHEMERAL,
++    SHARED_UDP,
++    FIXED_SERVERS,
++}
++
++internal data class SipLocalPortPlan(
++    val mode: SipLocalPortMode,
++    val port: Int,
++) {
++    companion object {
++        val EPHEMERAL = SipLocalPortPlan(SipLocalPortMode.EPHEMERAL, 0)
++
++        fun resolve(requestedPort: Int, udpControl: Boolean, secAgree: Boolean): SipLocalPortPlan =
++            when {
++                requestedPort !in 1..65535 || secAgree -> EPHEMERAL
++                udpControl -> SipLocalPortPlan(SipLocalPortMode.SHARED_UDP, requestedPort)
++                else -> SipLocalPortPlan(SipLocalPortMode.FIXED_SERVERS, requestedPort)
++            }
++
++        // 0 (ephemeral ports) to 65535; null for an empty or invalid value.
++        fun parsePort(raw: String): Int? = raw.trim().toIntOrNull()?.takeIf { it in 0..65535 }
++    }
++}
+diff --git a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+index 8dc5e51..77083af 100644
+--- a/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
++++ b/app/src/main/java/me/phh/sip/SipRegisterSwitches.kt
+@@ -21,6 +21,8 @@ import android.os.SystemProperties
+  *                     carrier policy
+  * contact_profile     skt_stock or default: REGISTER Contact shape, instead of the carrier
+  *                     policy register_contact_profile
++ * local_port          0 (ephemeral ports) or a port such as 5060: local SIP port, instead of
++ *                     the carrier policy sip_local_port (see SipLocalPortPlan)
+  */
+ internal object SipRegisterSwitches {
+     const val PROP_TRANSPORT = "persist.sys.phhims.transport"
+@@ -30,6 +32,7 @@ internal object SipRegisterSwitches {
+     const val PROP_IP_VERSION = "persist.sys.phhims.ip_version"
+     const val PROP_IPSEC = "persist.sys.phhims.ipsec"
+     const val PROP_CONTACT_PROFILE = "persist.sys.phhims.contact_profile"
++    const val PROP_LOCAL_PORT = "persist.sys.phhims.local_port"
+ 
+     // null: no override.
+     fun udpOverride(): Boolean? =
+@@ -67,11 +70,16 @@ internal object SipRegisterSwitches {
+             .takeIf { it.isNotEmpty() }
+             ?.let(SipRegisterContactProfile::fromValue)
+ 
++    // Empty or invalid: no override.
++    fun localPortOverride(): Int? =
++        SipLocalPortPlan.parsePort(SystemProperties.get(PROP_LOCAL_PORT, ""))
++
+     fun summary(): String =
+         "transport=${SystemProperties.get(PROP_TRANSPORT, "")} " +
+             "initial_from_port_c=${initialFromPortC()} via_rport=${viaRport()} " +
+             "via_port=${if (viaClientPort()) "c" else "s"} " +
+             "ip_version=${SystemProperties.get(PROP_IP_VERSION, "")} " +
+             "ipsec=${SystemProperties.get(PROP_IPSEC, "")} " +
+-            "contact_profile=${SystemProperties.get(PROP_CONTACT_PROFILE, "")}"
++            "contact_profile=${SystemProperties.get(PROP_CONTACT_PROFILE, "")} " +
++            "local_port=${SystemProperties.get(PROP_LOCAL_PORT, "")}"
+ }
+diff --git a/app/src/test/java/me/phh/sip/SipLocalPortPlanTest.kt b/app/src/test/java/me/phh/sip/SipLocalPortPlanTest.kt
+new file mode 100644
+index 0000000..abb4028
+--- /dev/null
++++ b/app/src/test/java/me/phh/sip/SipLocalPortPlanTest.kt
+@@ -0,0 +1,80 @@
++// SPDX-License-Identifier: GPL-2.0
++package me.phh.sip
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++class SipLocalPortPlanTest {
++    @Test
++    fun `no local port keeps ephemeral ports`() {
++        assertEquals(
++            SipLocalPortPlan.EPHEMERAL,
++            SipLocalPortPlan.resolve(requestedPort = 0, udpControl = true, secAgree = false),
++        )
++        assertEquals(SipLocalPortMode.EPHEMERAL, SipLocalPortPlan.EPHEMERAL.mode)
++        assertEquals(0, SipLocalPortPlan.EPHEMERAL.port)
++    }
++
++    @Test
++    fun `UDP control without sec-agree shares one socket on the port`() {
++        assertEquals(
++            SipLocalPortPlan(SipLocalPortMode.SHARED_UDP, 5060),
++            SipLocalPortPlan.resolve(requestedPort = 5060, udpControl = true, secAgree = false),
++        )
++    }
++
++    @Test
++    fun `TCP control without sec-agree puts only the servers on the port`() {
++        assertEquals(
++            SipLocalPortPlan(SipLocalPortMode.FIXED_SERVERS, 5060),
++            SipLocalPortPlan.resolve(requestedPort = 5060, udpControl = false, secAgree = false),
++        )
++    }
++
++    @Test
++    fun `sec-agree and invalid ports ignore the local port`() {
++        assertEquals(
++            SipLocalPortPlan.EPHEMERAL,
++            SipLocalPortPlan.resolve(requestedPort = 5060, udpControl = true, secAgree = true),
++        )
++        assertEquals(
++            SipLocalPortPlan.EPHEMERAL,
++            SipLocalPortPlan.resolve(requestedPort = 5060, udpControl = false, secAgree = true),
++        )
++        assertEquals(
++            SipLocalPortPlan.EPHEMERAL,
++            SipLocalPortPlan.resolve(requestedPort = 65536, udpControl = true, secAgree = false),
++        )
++        assertEquals(
++            SipLocalPortPlan.EPHEMERAL,
++            SipLocalPortPlan.resolve(requestedPort = -1, udpControl = true, secAgree = false),
++        )
++    }
++
++    @Test
++    fun `runtime port values parse 0 to 65535`() {
++        assertEquals(0, SipLocalPortPlan.parsePort("0"))
++        assertEquals(5060, SipLocalPortPlan.parsePort(" 5060 "))
++        assertEquals(65535, SipLocalPortPlan.parsePort("65535"))
++        assertNull(SipLocalPortPlan.parsePort(""))
++        assertNull(SipLocalPortPlan.parsePort("udp"))
++        assertNull(SipLocalPortPlan.parsePort("-1"))
++        assertNull(SipLocalPortPlan.parsePort("65536"))
++    }
++
++    @Test
++    fun `overlay sets the local port and ignores invalid values`() {
++        val base = SipCarrierPolicy.defaultFor("450", "005")
++        assertEquals(0, base.sipLocalPort)
++
++        val fixed = SipCarrierPolicyOverlay(longs = mapOf("sip_local_port" to 5060L)).applyTo(base)
++        assertEquals(5060, fixed.sipLocalPort)
++
++        val invalid = SipCarrierPolicyOverlay(longs = mapOf("sip_local_port" to 70_000L)).applyTo(fixed)
++        assertEquals(5060, invalid.sipLocalPort)
++
++        val off = SipCarrierPolicyOverlay(longs = mapOf("sip_local_port" to 0L)).applyTo(fixed)
++        assertEquals(0, off.sipLocalPort)
++    }
++}

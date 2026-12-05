@@ -1,4 +1,4 @@
-From 135099b9d2d082b04e67b477675a948444d6994c Mon Sep 17 00:00:00 2001
+From 499b73f77b8cacd8aef7ad838d995918b126b459 Mon Sep 17 00:00:00 2001
 From: Eirikr Hinngart
  <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Thu, 8 Oct 2026 13:43:35 -0700
@@ -49,12 +49,12 @@ storage available. Each failure branch now signals the condition.
 
 (cherry picked from commit c65777bb259885374c64efdb6669aa712b0db556)
 ---
- media/libstagefright/CameraSource.cpp         | 147 +++++++++++++++++-
+ media/libstagefright/CameraSource.cpp         | 141 +++++++++++++++++-
  .../include/media/stagefright/CameraSource.h  |   8 +
- 2 files changed, 151 insertions(+), 4 deletions(-)
+ 2 files changed, 145 insertions(+), 4 deletions(-)
 
 diff --git a/media/libstagefright/CameraSource.cpp b/media/libstagefright/CameraSource.cpp
-index 1f1453a..aeaa7db 100644
+index 1f1453a..5a63a66 100644
 --- a/media/libstagefright/CameraSource.cpp
 +++ b/media/libstagefright/CameraSource.cpp
 @@ -15,6 +15,8 @@
@@ -66,15 +66,12 @@ index 1f1453a..aeaa7db 100644
  
  //#define LOG_NDEBUG 0
  #define LOG_TAG "CameraSource"
-@@ -50,6 +52,40 @@ namespace android {
+@@ -50,6 +52,37 @@ namespace android {
  
  static const int64_t CAMERA_SOURCE_TIMEOUT_NS = 3000000000LL;
  
-+// Deep-copy a recording native handle into a CameraSource-owned handle: dup each
-+// fd (so the underlying dma-buf outlives the camera's reuse of the original) and
-+// copy the ints verbatim. The legacy HAL1 provider recycles the original handle
-+// before the pull thread reads it, so the metadata must carry this copy. Returns
-+// nullptr if allocation fails; the caller then drops the frame.
++// Returns a copy of src whose fds are dup'd, so it stays valid after the camera
++// reuses src, or nullptr on failure.
 +static native_handle_t* dupRecordingHandle(const native_handle_t* src) {
 +    if (src == nullptr) {
 +        return nullptr;
@@ -107,7 +104,7 @@ index 1f1453a..aeaa7db 100644
  struct CameraSourceListener : public CameraListener {
      explicit CameraSourceListener(const sp<CameraSource> &source);
  
-@@ -982,6 +1018,23 @@ void CameraSource::releaseRecordingFrame(const sp<IMemory>& frame) {
+@@ -982,6 +1015,23 @@ void CameraSource::releaseRecordingFrame(const sp<IMemory>& frame) {
          }
  
          if (handle != nullptr) {
@@ -131,13 +128,12 @@ index 1f1453a..aeaa7db 100644
              ssize_t offset;
              size_t size;
              sp<IMemoryHeap> heap = frame->getMemory(&offset, &size);
-@@ -1245,15 +1298,31 @@ void CameraSource::recordingFrameHandleCallbackTimestamp(int64_t timestampUs,
+@@ -1245,6 +1295,18 @@ void CameraSource::recordingFrameHandleCallbackTimestamp(int64_t timestampUs,
      Mutex::Autolock autoLock(mLock);
      if (handle == nullptr) return;
  
-+    // Timing state is snapshotted before the skip decision so that every
-+    // drop after this point, whether from a wait timeout or a failed copy,
-+    // restores the state of the preceding accepted frame.
++    // shouldSkipFrameLocked() advances the timing state when it accepts a frame;
++    // a frame dropped after that check must not leave it advanced.
 +    const int64_t previousStartTimeUs = mStartTimeUs;
 +    const int64_t previousFirstFrameTimeUs = mFirstFrameTimeUs;
 +    const int64_t previousLastFrameTimestampUs = mLastFrameTimestampUs;
@@ -151,11 +147,7 @@ index 1f1453a..aeaa7db 100644
      if (shouldSkipFrameLocked(timestampUs)) {
          releaseRecordingFrameHandle(handle);
          return;
-     }
- 
-+    // A frame that the skip check accepts waits for a memory base; a frame that
-+    // the check rejects never reaches this wait.
-     while (mMemoryBases.empty()) {
+@@ -1254,6 +1316,7 @@ void CameraSource::recordingFrameHandleCallbackTimestamp(int64_t timestampUs,
          if (mMemoryBaseAvailableCond.waitRelative(mLock, kMemoryBaseAvailableTimeoutNs) ==
                  TIMED_OUT) {
              ALOGW("Waiting on an available memory base timed out. Dropping a recording frame.");
@@ -163,7 +155,7 @@ index 1f1453a..aeaa7db 100644
              releaseRecordingFrameHandle(handle);
              return;
          }
-@@ -1264,10 +1333,38 @@ void CameraSource::recordingFrameHandleCallbackTimestamp(int64_t timestampUs,
+@@ -1264,10 +1327,38 @@ void CameraSource::recordingFrameHandleCallbackTimestamp(int64_t timestampUs,
      sp<IMemory> data = *mMemoryBases.begin();
      mMemoryBases.erase(mMemoryBases.begin());
  
@@ -204,11 +196,11 @@ index 1f1453a..aeaa7db 100644
  
      mFramesReceived.push_back(data);
      int64_t timeUs = mStartTimeUs + (timestampUs - mFirstFrameTimeUs);
-@@ -1294,6 +1391,17 @@ void CameraSource::recordingFrameHandleCallbackTimestampBatch(
+@@ -1294,6 +1385,17 @@ void CameraSource::recordingFrameHandleCallbackTimestampBatch(
          ALOGV("%s: timestamp %lld us", __FUNCTION__, (long long)timestampUs);
          if (handle == nullptr) continue;
  
-+        // Snapshot before the skip decision; see the single-frame callback.
++        // Timing state to restore on a drop; see recordingFrameHandleCallbackTimestamp().
 +        const int64_t previousStartTimeUs = mStartTimeUs;
 +        const int64_t previousFirstFrameTimeUs = mFirstFrameTimeUs;
 +        const int64_t previousLastFrameTimestampUs = mLastFrameTimestampUs;
@@ -222,7 +214,7 @@ index 1f1453a..aeaa7db 100644
          if (shouldSkipFrameLocked(timestampUs)) {
              releaseRecordingFrameHandle(handle);
              continue;
-@@ -1304,6 +1412,7 @@ void CameraSource::recordingFrameHandleCallbackTimestampBatch(
+@@ -1304,6 +1406,7 @@ void CameraSource::recordingFrameHandleCallbackTimestampBatch(
              if (mMemoryBaseAvailableCond.waitRelative(mLock, kMemoryBaseAvailableTimeoutNs) ==
                      TIMED_OUT) {
                  ALOGW("Waiting on an available memory base timed out. Dropping a recording frame.");
@@ -230,7 +222,7 @@ index 1f1453a..aeaa7db 100644
                  releaseRecordingFrameHandle(handle);
                  dropped = true;
                  break;
-@@ -1316,10 +1425,40 @@ void CameraSource::recordingFrameHandleCallbackTimestampBatch(
+@@ -1316,10 +1419,40 @@ void CameraSource::recordingFrameHandleCallbackTimestampBatch(
          sp<IMemory> data = *mMemoryBases.begin();
          mMemoryBases.erase(mMemoryBases.begin());
  

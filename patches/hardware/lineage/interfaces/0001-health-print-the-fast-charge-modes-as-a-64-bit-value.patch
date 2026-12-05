@@ -1,4 +1,4 @@
-From b3adb2f2014ab76f4fa79dd628946d8ec2e2c073 Mon Sep 17 00:00:00 2001
+From ed70a717d4a342e343f4783edb7a7d37e744fbca Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 18:47:58 +0900
 Subject: [PATCH] health: print the fast charge modes as a 64-bit value

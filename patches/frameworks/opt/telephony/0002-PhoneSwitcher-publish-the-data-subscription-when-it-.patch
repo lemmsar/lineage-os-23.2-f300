@@ -1,4 +1,4 @@
-From 0c1e0cfac5a388f68b7a6f07a5327933f1a562ae Mon Sep 17 00:00:00 2001
+From f5df51a14e4295d3f20c87b2c395678eacaa5549 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 31 Oct 2026 11:03:49 +0900
 Subject: [PATCH] PhoneSwitcher: publish the data subscription when it changes
@@ -8,27 +8,25 @@ The switch can complete before the SIM is loaded (subscription -1); when the
 subscription arrives the phone is already active, no command is sent and the
 active data subscription stayed -1.
 ---
- .../android/internal/telephony/data/PhoneSwitcher.java | 10 ++++++++++
- 1 file changed, 10 insertions(+)
+ .../android/internal/telephony/data/PhoneSwitcher.java    | 8 ++++++++
+ 1 file changed, 8 insertions(+)
 
 diff --git a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
-index 9c847d3..81ed06f 100644
+index 9c847d3..e69e147 100644
 --- a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
 +++ b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
-@@ -1099,6 +1099,16 @@ public class PhoneSwitcher extends Handler {
-             notifyPreferredDataSubIdChanged();
-         }
- 
-+        // A single SIM device on a legacy HAL sends no DDS command when the preferred data
-+        // phone changes, so no command response publishes the new subscription. Publish it
-+        // here, or it stays at the one seen before the SIM was loaded.
-+        if (mActiveModemCount <= 1 && oldPreferredDataPhoneId != mPreferredDataPhoneId
-+                && oldPreferredDataSubId != mPreferredDataSubId.get()
-+                && (mHalCommandToUse == HAL_COMMAND_ALLOW_DATA
-+                        || mHalCommandToUse == HAL_COMMAND_UNKNOWN)) {
-+            notifyPreferredDataSubIdChanged();
-+        }
-+
-         // Always force DDS when radio on. This is to handle the corner cases that modem and android
-         // DDS are out of sync after APM, AP should force DDS when radio on. long term solution
-         // should be having API to query preferred data modem to detect the out-of-sync scenarios.
+@@ -1093,6 +1093,14 @@ public class PhoneSwitcher extends Handler {
+             sb.append(" preferred data phoneId ").append(oldPreferredDataPhoneId)
+                     .append("->").append(mPreferredDataPhoneId);
+             diffDetected = true;
++            // A single SIM device on a legacy HAL sends no DDS command when the preferred data
++            // phone changes, so no command response publishes the new subscription. Publish it
++            // here, or it stays at the one seen before the SIM was loaded.
++            if (mActiveModemCount <= 1 && oldPreferredDataSubId != mPreferredDataSubId.get()
++                    && (mHalCommandToUse == HAL_COMMAND_ALLOW_DATA
++                            || mHalCommandToUse == HAL_COMMAND_UNKNOWN)) {
++                notifyPreferredDataSubIdChanged();
++            }
+         } else if (oldPreferredDataSubId != mPreferredDataSubId.get()) {
+             logl("SIM refresh, notify dds change");
+             // Inform connectivity about the active data phone

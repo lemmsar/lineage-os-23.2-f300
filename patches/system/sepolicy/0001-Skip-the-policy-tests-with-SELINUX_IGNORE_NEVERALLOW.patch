@@ -1,4 +1,4 @@
-From c72ff1c7a03cbf5c0fe0ba7e44d2e4b8dc95f1ec Mon Sep 17 00:00:00 2001
+From 5aa7702ddedfbfde26a845c355bb4b8b696f75aa Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 20:43:02 +0900
 Subject: [PATCH] Skip the policy tests with SELINUX_IGNORE_NEVERALLOWS again

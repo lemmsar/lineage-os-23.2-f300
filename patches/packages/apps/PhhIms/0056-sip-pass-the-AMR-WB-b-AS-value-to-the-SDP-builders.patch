@@ -1,0 +1,302 @@
+From 23e6fb896b713b28902fd8761ca12db73c493fc6 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 8 Nov 2026 10:20:20 +0900
+Subject: [PATCH] sip: pass the AMR-WB b=AS value to the SDP builders
+
+The carrier's AMR-WB bandwidth was copied into a process-wide variable of
+SipAudioCodecNegotiator when a SipHandler was created, so with two
+subscriptions the last handler created set b=AS for both. Pass the value
+of the handler's carrier settings to every SDP builder instead, as is
+done for maxptime; the parameter has no default so a new caller cannot
+fall back to the generic value by accident.
+---
+ .../main/java/me/phh/sip/SipAudioCodecNegotiator.kt  |  5 +----
+ .../main/java/me/phh/sip/SipCallWaitingHoldSdp.kt    |  3 ++-
+ app/src/main/java/me/phh/sip/SipHandler.kt           |  8 +++++---
+ app/src/main/java/me/phh/sip/SipInDialogInvite.kt    |  3 ++-
+ .../java/me/phh/sip/SipIncomingInviteOfferParser.kt  |  5 ++++-
+ app/src/main/java/me/phh/sip/SipOutgoingInviteSdp.kt | 12 +++++++-----
+ app/src/main/java/me/phh/sip/SipUpdateSdp.kt         |  3 ++-
+ .../test/java/me/phh/sip/SipAmrOctetAlignSdpTest.kt  |  7 ++++++-
+ .../me/phh/sip/SipCarrierRuntimeIntegrationTest.kt   |  2 ++
+ 9 files changed, 31 insertions(+), 17 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/sip/SipAudioCodecNegotiator.kt b/app/src/main/java/me/phh/sip/SipAudioCodecNegotiator.kt
+index 034a485..031e09e 100644
+--- a/app/src/main/java/me/phh/sip/SipAudioCodecNegotiator.kt
++++ b/app/src/main/java/me/phh/sip/SipAudioCodecNegotiator.kt
+@@ -44,10 +44,7 @@ object SipAudioCodecNegotiator {
+         }
+     }
+ 
+-    @Volatile
+-    var amrWbBandwidthAsKbps: Int = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS
+-
+-    fun sdpBandwidthAsKbps(audioCodec: NegotiatedAudioCodec): Int =
++    fun sdpBandwidthAsKbps(audioCodec: NegotiatedAudioCodec, amrWbBandwidthAsKbps: Int): Int =
+         if (audioCodec == SipAudioCodecs.AMR_WB) amrWbBandwidthAsKbps else 38
+ 
+     fun audioCodecExtras(audioCodec: NegotiatedAudioCodec): Map<String, String> =
+diff --git a/app/src/main/java/me/phh/sip/SipCallWaitingHoldSdp.kt b/app/src/main/java/me/phh/sip/SipCallWaitingHoldSdp.kt
+index ec84f42..d90ce8f 100644
+--- a/app/src/main/java/me/phh/sip/SipCallWaitingHoldSdp.kt
++++ b/app/src/main/java/me/phh/sip/SipCallWaitingHoldSdp.kt
+@@ -10,6 +10,7 @@ internal object SipCallWaitingHoldSdp {
+         localAddress: InetAddress,
+         mySip: String,
+         myTel: String,
++        amrWbBandwidthAsKbps: Int,
+         holdDirection: String = "sendonly",
+         maxptimeMs: Int = SipCarrierPolicy.DEFAULT_SDP_MAXPTIME_MS,
+     ): ByteArray {
+@@ -20,7 +21,7 @@ internal object SipCallWaitingHoldSdp {
+             .substringBefore('@')
+             .trim('<', '>', ' ')
+             .ifBlank { myTel.ifBlank { "phh" } }
+-        val bandwidth = SipAudioCodecNegotiator.sdpBandwidthAsKbps(call.audioCodec)
++        val bandwidth = SipAudioCodecNegotiator.sdpBandwidthAsKbps(call.audioCodec, amrWbBandwidthAsKbps)
+         val speechFmtp = SipAudioCodecNegotiator.defaultSpeechFmtpAnswer(
+             track = call.amrTrack,
+             audioCodec = call.audioCodec,
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index 990b5ed..1fa0383 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -117,9 +117,6 @@ class SipHandler(
+         telephonyManager = subTelephonyManager,
+         simOperator = homeOperatorForIms,
+     )
+-    init {
+-        SipAudioCodecNegotiator.amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps
+-    }
+ 
+     private val mcc = carrierSettings.mcc
+     private val mnc = carrierSettings.mnc
+@@ -3907,6 +3904,7 @@ fun onWfcDisabled(reason: String) {
+             dtmfTrack = dtmfTrack,
+             dtmfTrackDesc = dtmfTrackDesc,
+             localAddr = socket.gLocalAddr(),
++            amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps,
+         )
+ 
+         val updatedCall = updateCurrentCallFromUpdateSdp(
+@@ -5773,6 +5771,7 @@ fun onWfcDisabled(reason: String) {
+             ipType = if (localAddr is Inet6Address) "IP6" else "IP4",
+             amrWbMediaCodecAvailable = carrierAmrWbMediaCodecAvailable,
+             singtelStockOutgoingCarrier = useSingTelStockOutgoingPolicy(),
++            amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps,
+             preconditionEnabled = carrierSettings.preconditionEnabled(
+                 imsRegistrationTech,
+             ),
+@@ -7439,6 +7438,7 @@ fun onWfcDisabled(reason: String) {
+             callId = call.callIdOrEmpty(),
+             localAddr = socket.gLocalAddr(),
+             localRtpPort = call.rtpSocket.localPort,
++            amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps,
+             logTag = TAG,
+         )
+ 
+@@ -7943,6 +7943,7 @@ fun onWfcDisabled(reason: String) {
+             localAddress = socket.gLocalAddr(),
+             mySip = mySip,
+             myTel = myTel,
++            amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps,
+             holdDirection = holdDirection,
+             maxptimeMs = carrierSettings.sdpMaxptimeMs,
+         )
+@@ -8772,6 +8773,7 @@ fun onWfcDisabled(reason: String) {
+             logTag = TAG,
+             hasIncomingResponseWriter = dispatcher.hasWriterForCallId(incomingCallId),
+             amrWbMediaCodecAvailable = carrierAmrWbMediaCodecAvailable,
++            amrWbBandwidthAsKbps = carrierSettings.sdpBandwidthAsAmrWbKbps,
+             extractCallerNumberFromHeader = { header ->
+                 normalizeIncomingCallerNumberForFramework(
+                     extractCallerNumberFromHeader(header),
+diff --git a/app/src/main/java/me/phh/sip/SipInDialogInvite.kt b/app/src/main/java/me/phh/sip/SipInDialogInvite.kt
+index 77534fa..e50c355 100644
+--- a/app/src/main/java/me/phh/sip/SipInDialogInvite.kt
++++ b/app/src/main/java/me/phh/sip/SipInDialogInvite.kt
+@@ -254,12 +254,13 @@ internal object SipInDialogInvite {
+         callId: String,
+         localAddr: InetAddress,
+         localRtpPort: Int,
++        amrWbBandwidthAsKbps: Int,
+         logTag: String,
+     ): ByteArray {
+         val remotePtime = attributes.firstOrNull { it.startsWith("ptime:") } ?: "ptime:20"
+         val remoteMaxptime = attributes.firstOrNull { it.startsWith("maxptime:") } ?: "maxptime:20"
+         val allTracks = listOf(amrTrack, dtmfTrack)
+-        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec)
++        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec, amrWbBandwidthAsKbps)
+ 
+         fun bandwidthLines(lines: List<String>): List<String> {
+             val seenTypes = mutableSetOf<String>()
+diff --git a/app/src/main/java/me/phh/sip/SipIncomingInviteOfferParser.kt b/app/src/main/java/me/phh/sip/SipIncomingInviteOfferParser.kt
+index de329e2..bbcbb45 100644
+--- a/app/src/main/java/me/phh/sip/SipIncomingInviteOfferParser.kt
++++ b/app/src/main/java/me/phh/sip/SipIncomingInviteOfferParser.kt
+@@ -130,6 +130,7 @@ internal object SipIncomingInviteMediaSelector {
+         attributes: List<String>,
+         incomingCallId: String,
+         amrWbMediaCodecAvailable: Boolean,
++        amrWbBandwidthAsKbps: Int,
+         logTag: String,
+     ): IncomingInviteMediaSelection? {
+         fun lookTrackMatching(codec: String, additional: String = "", notAdditional: String = ""): Pair<Int,String>? {
+@@ -202,7 +203,7 @@ internal object SipIncomingInviteMediaSelector {
+             lookTrackMatching(SipAudioCodecNegotiator.telephoneEventRtpmapName(selectedAudioCodec)) ?: return null
+ 
+         val allTracks = listOf(amrTrack, dtmfTrack)
+-        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec)
++        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec, amrWbBandwidthAsKbps)
+ 
+         return IncomingInviteMediaSelection(
+             selectedAudioCodec = selectedAudioCodec,
+@@ -286,6 +287,7 @@ internal object SipIncomingInviteOfferParser {
+         logTag: String,
+         hasIncomingResponseWriter: Boolean,
+         amrWbMediaCodecAvailable: Boolean,
++        amrWbBandwidthAsKbps: Int,
+         extractCallerNumberFromHeader: (String) -> String,
+     ): IncomingInviteOffer? {
+         val incomingIdentity = SipIncomingIdentityResolver.resolve(request.headers)
+@@ -317,6 +319,7 @@ internal object SipIncomingInviteOfferParser {
+             attributes = incomingSdpBasics.attributes,
+             incomingCallId = incomingCallId,
+             amrWbMediaCodecAvailable = amrWbMediaCodecAvailable,
++            amrWbBandwidthAsKbps = amrWbBandwidthAsKbps,
+             logTag = logTag,
+         ) ?: return null
+ 
+diff --git a/app/src/main/java/me/phh/sip/SipOutgoingInviteSdp.kt b/app/src/main/java/me/phh/sip/SipOutgoingInviteSdp.kt
+index 862c96b..2100fca 100644
+--- a/app/src/main/java/me/phh/sip/SipOutgoingInviteSdp.kt
++++ b/app/src/main/java/me/phh/sip/SipOutgoingInviteSdp.kt
+@@ -30,12 +30,14 @@ internal object SipOutgoingInviteSdp {
+         ipType: String,
+         amrWbMediaCodecAvailable: Boolean,
+         singtelStockOutgoingCarrier: Boolean,
++        amrWbBandwidthAsKbps: Int,
+         preconditionEnabled: Boolean = true,
+         maxptimeMs: Int = SipCarrierPolicy.DEFAULT_SDP_MAXPTIME_MS,
+     ): OutgoingInviteSdpOffer {
+         val mediaOffer = buildMediaOffer(
+             logTag = logTag,
+             amrWbMediaCodecAvailable = amrWbMediaCodecAvailable,
++            amrWbBandwidthAsKbps = amrWbBandwidthAsKbps,
+         )
+         val genericSdp = buildGenericBody(
+             rtpSocket = rtpSocket,
+@@ -69,6 +71,7 @@ internal object SipOutgoingInviteSdp {
+     private fun buildMediaOffer(
+         logTag: String,
+         amrWbMediaCodecAvailable: Boolean,
++        amrWbBandwidthAsKbps: Int,
+     ): OutgoingInviteSdpMediaOffer {
+         val amrNbTrack = 97
+         val amrNbOctetAlignedTrack = 96
+@@ -82,11 +85,10 @@ internal object SipOutgoingInviteSdp {
+         } else {
+             listOf(amrNbTrack, amrNbOctetAlignedTrack, dtmfNbTrack)
+         }
+-        val offerBandwidthAs = if (offerAmrWb) {
+-            SipAudioCodecNegotiator.sdpBandwidthAsKbps(SipAudioCodecs.AMR_WB)
+-        } else {
+-            SipAudioCodecNegotiator.sdpBandwidthAsKbps(SipAudioCodecs.AMR_NB)
+-        }
++        val offerBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(
++            if (offerAmrWb) SipAudioCodecs.AMR_WB else SipAudioCodecs.AMR_NB,
++            amrWbBandwidthAsKbps,
++        )
+         Rlog.d(
+             logTag,
+             "Outgoing INVITE codec offer: offerAmrWb=$offerAmrWb " +
+diff --git a/app/src/main/java/me/phh/sip/SipUpdateSdp.kt b/app/src/main/java/me/phh/sip/SipUpdateSdp.kt
+index f1181cc..d3832fa 100644
+--- a/app/src/main/java/me/phh/sip/SipUpdateSdp.kt
++++ b/app/src/main/java/me/phh/sip/SipUpdateSdp.kt
+@@ -228,6 +228,7 @@ internal object SipUpdateSdpAnswerBuilder {
+         dtmfTrack: Int,
+         dtmfTrackDesc: String,
+         localAddr: InetAddress,
++        amrWbBandwidthAsKbps: Int,
+     ): ByteArray {
+         val selectedAudioCodec = call.audioCodec
+         val allTracks = listOf(amrTrack, dtmfTrack)
+@@ -235,7 +236,7 @@ internal object SipUpdateSdpAnswerBuilder {
+         val owner = request.destination.substringAfter("sip:").substringBefore("@").ifBlank { "-" }
+         val sdpVersion = call.localSdpVersion.incrementAndGet()
+         val remoteMaxptime = attributes.firstOrNull { it.startsWith("maxptime:") } ?: "maxptime:240"
+-        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec)
++        val sdpBandwidthAs = SipAudioCodecNegotiator.sdpBandwidthAsKbps(selectedAudioCodec, amrWbBandwidthAsKbps)
+ 
+         val answerSdpLines = listOf(
+             "v=0",
+diff --git a/app/src/test/java/me/phh/sip/SipAmrOctetAlignSdpTest.kt b/app/src/test/java/me/phh/sip/SipAmrOctetAlignSdpTest.kt
+index 106e2b4..34f5bd6 100644
+--- a/app/src/test/java/me/phh/sip/SipAmrOctetAlignSdpTest.kt
++++ b/app/src/test/java/me/phh/sip/SipAmrOctetAlignSdpTest.kt
+@@ -47,6 +47,7 @@ class SipAmrOctetAlignSdpTest {
+             attributes = attributes(sdp),
+             incomingCallId = "offer-test",
+             amrWbMediaCodecAvailable = true,
++            amrWbBandwidthAsKbps = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS,
+             logTag = "test",
+         )
+ 
+@@ -72,6 +73,7 @@ class SipAmrOctetAlignSdpTest {
+                 ipType = "IP6",
+                 amrWbMediaCodecAvailable = true,
+                 singtelStockOutgoingCarrier = false,
++                amrWbBandwidthAsKbps = 49,
+                 maxptimeMs = 120,
+             )
+             val sdp = sdpLines(offer.inviteBody)
+@@ -93,7 +95,7 @@ class SipAmrOctetAlignSdpTest {
+             assertTrue(SipAmrFmtp.octetAligned(fmtp(99)))
+             assertFalse(SipAmrFmtp.octetAligned(fmtp(97)))
+             assertTrue(SipAmrFmtp.octetAligned(fmtp(96)))
+-            assertTrue(sdp.contains("b=AS:88"))
++            assertTrue(sdp.contains("b=AS:49"))
+             assertTrue(sdp.contains("a=ptime:20"))
+             assertTrue(sdp.contains("a=maxptime:120"))
+             assertEquals(97, offer.amrNbTrack)
+@@ -107,8 +109,10 @@ class SipAmrOctetAlignSdpTest {
+                     ipType = "IP6",
+                     amrWbMediaCodecAvailable = false,
+                     singtelStockOutgoingCarrier = false,
++                    amrWbBandwidthAsKbps = 49,
+                 ).inviteBody,
+             )
++            assertTrue(nbOnly.contains("b=AS:38"))
+             assertEquals("m=audio ${socket.localPort} RTP/AVP 97 96 100", nbOnly.single { it.startsWith("m=") })
+ 
+             val singtel = sdpLines(
+@@ -119,6 +123,7 @@ class SipAmrOctetAlignSdpTest {
+                     ipType = "IP6",
+                     amrWbMediaCodecAvailable = true,
+                     singtelStockOutgoingCarrier = true,
++                    amrWbBandwidthAsKbps = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS,
+                 ).sdp,
+             )
+             assertTrue(SipAmrFmtp.octetAligned(singtel.single { it.startsWith("a=fmtp:99 ") }))
+diff --git a/app/src/test/java/me/phh/sip/SipCarrierRuntimeIntegrationTest.kt b/app/src/test/java/me/phh/sip/SipCarrierRuntimeIntegrationTest.kt
+index 230c1e2..c223480 100644
+--- a/app/src/test/java/me/phh/sip/SipCarrierRuntimeIntegrationTest.kt
++++ b/app/src/test/java/me/phh/sip/SipCarrierRuntimeIntegrationTest.kt
+@@ -74,6 +74,7 @@ class SipCarrierRuntimeIntegrationTest {
+                 ipType = "IP4",
+                 amrWbMediaCodecAvailable = false,
+                 singtelStockOutgoingCarrier = false,
++                amrWbBandwidthAsKbps = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS,
+                 preconditionEnabled = true,
+             ).inviteBody.toString(Charsets.US_ASCII)
+             val disabled = SipOutgoingInviteSdp.build(
+@@ -83,6 +84,7 @@ class SipCarrierRuntimeIntegrationTest {
+                 ipType = "IP4",
+                 amrWbMediaCodecAvailable = false,
+                 singtelStockOutgoingCarrier = false,
++                amrWbBandwidthAsKbps = SipCarrierPolicy.DEFAULT_SDP_BANDWIDTH_AS_AMR_WB_KBPS,
+                 preconditionEnabled = false,
+             ).inviteBody.toString(Charsets.US_ASCII)
+ 

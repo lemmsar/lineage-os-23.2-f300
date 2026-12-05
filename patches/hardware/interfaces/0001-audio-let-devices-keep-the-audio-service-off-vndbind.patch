@@ -1,4 +1,4 @@
-From 24d9048187e1141d28fc3754f639b97c80f95a1f Mon Sep 17 00:00:00 2001
+From 3efade7b57fcac7e7f9020bff18c5a399cee1ea8 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 31 Oct 2026 02:17:03 +0900
 Subject: [PATCH] audio: let devices keep the audio service off vndbinder

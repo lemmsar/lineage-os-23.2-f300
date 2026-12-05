@@ -1,0 +1,44 @@
+From 717c4c043e4dab0da4d23569998eb2bc58dc3c97 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Wed, 4 Nov 2026 00:07:05 +0900
+Subject: [PATCH] sip: SKT: one hour registrations again
+
+0619273 took the 600 s registrations of the stock client, but this stack
+re-registers only on the 50 minute periodic REGISTER alarm. The
+registration lapsed ten minutes after each REGISTER and outgoing calls got
+403 "SRDF-0/MREGR:INVALID UNREG SERV" until the next alarm. Ask for 3600 s
+as before 0619273.
+---
+ app/src/main/res/xml/sip_carrier_policies.xml | 12 +++++++-----
+ 1 file changed, 7 insertions(+), 5 deletions(-)
+
+diff --git a/app/src/main/res/xml/sip_carrier_policies.xml b/app/src/main/res/xml/sip_carrier_policies.xml
+index 6eee55b..2c25bd0 100644
+--- a/app/src/main/res/xml/sip_carrier_policies.xml
++++ b/app/src/main/res/xml/sip_carrier_policies.xml
+@@ -90,10 +90,12 @@
+          registration_403_pcscf_policy=PERMANENT_STOP: as the stock profile (perm_stop), no
+          retry timer after a 403; the next attempt comes with a new IMS bearer or the periodic
+          REGISTER alarm.
+-         registration_expires_seconds and sdp_bandwidth_as_amr_wb_kbps: the values of the stock
+-         F300S20m IMS client for SKT (600 s registrations, re-registered before they lapse;
+-         b=AS:49 for AMR-WB, enough for 23.85 kbit/s octet-aligned over IPv6). A registration
+-         the stack can no longer refresh lapses within ten minutes.
++         registration_expires_seconds=3600: one hour, refreshed by the 50 minute periodic
++         REGISTER alarm of PhhImsService. The stock F300S20m client asks for 600 s, but this
++         stack re-registers only on that alarm, so a 600 s registration lapses after ten
++         minutes and calls get 403 "INVALID UNREG SERV" (tested 2026-11-04).
++         sdp_bandwidth_as_amr_wb_kbps: the value of the stock client for SKT (b=AS:49 for
++         AMR-WB, enough for 23.85 kbit/s octet-aligned over IPv6).
+          register_contact_profile and sip_local_port stay at their defaults (this stack's
+          Contact, ephemeral ports). Tested 2026-11-03 with the REGISTER of the stock client
+          (Contact <sip:user@address:5060>;audio;video;MMTEL icsi-ref;v_cc;expires=600, all SIP
+@@ -108,7 +110,7 @@
+         <string name="outgoing_pani_policy" value="LTE_CELL_IDENTITY" />
+         <long name="sdp_maxptime_ms" value="120" />
+         <long name="sdp_bandwidth_as_amr_wb_kbps" value="49" />
+-        <long name="registration_expires_seconds" value="600" />
++        <long name="registration_expires_seconds" value="3600" />
+         <boolean name="ipsec_supported" value="false" />
+         <boolean name="require_isim_identity" value="true" />
+         <string name="registration_403_pcscf_policy" value="PERMANENT_STOP" />

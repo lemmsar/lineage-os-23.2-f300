@@ -1,0 +1,118 @@
+From c6ed4eafafe0f17b94007f9a368f6c4aeb7b3c23 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 00:02:49 +0900
+Subject: [PATCH] sip: decode the address type octet of the ISIM P-CSCF records
+
+EF_PCSCF record values (TS 31.103 4.2.8) start with an address type octet
+(0x00 FQDN, 0x01 IPv4, 0x02 IPv6). Telephony's IsimUiccRecords returns the
+value as a UTF-8 string with that octet in front, so an SK Telecom ISIM
+gave "\u0000mss.nate.com" and "\u0000abc.sktelecom.com", which no DNS
+resolves: no P-CSCF candidate was left.
+
+Strip the octet: FQDNs are resolved on the IMS network as before; IPv4
+and IPv6 addresses are taken as text when stored as text, else from their
+binary octets when those survived the UTF-8 decoding (all below 0x80).
+Records without a type octet are kept as they are, undecodable ones are
+dropped with a log line. Log what each P-CSCF name resolves to on the IMS
+network.
+---
+ app/src/main/java/me/phh/sip/SipHandler.kt    |  6 ++-
+ .../main/java/me/phh/sip/SipImsIdentity.kt    | 46 ++++++++++++++++++-
+ 2 files changed, 49 insertions(+), 3 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index aaffab8..dda90dd 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -1012,13 +1012,15 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
+ 
+         val addresses = names.flatMap { name ->
+             try {
+-                imsNetwork.getAllByName(name).toList()
++                imsNetwork.getAllByName(name).toList().also {
++                    Rlog.i(TAG, "ISIM P-CSCF $name on IMS network $imsNetwork -> $it")
++                }
+             } catch (t: Throwable) {
+                 Rlog.w(TAG, "Could not resolve ISIM P-CSCF $name on IMS network $imsNetwork", t)
+                 emptyList()
+             }
+         }.distinct()
+-        Rlog.i(TAG, "ISIM P-CSCFs $names resolved on $imsNetwork: $addresses")
++        Rlog.i(TAG, "ISIM P-CSCF candidates on $imsNetwork: $addresses")
+         return addresses
+     }
+ 
+diff --git a/app/src/main/java/me/phh/sip/SipImsIdentity.kt b/app/src/main/java/me/phh/sip/SipImsIdentity.kt
+index d66e408..49f7b31 100644
+--- a/app/src/main/java/me/phh/sip/SipImsIdentity.kt
++++ b/app/src/main/java/me/phh/sip/SipImsIdentity.kt
+@@ -1,9 +1,11 @@
+ // SPDX-License-Identifier: GPL-2.0
+ package me.phh.sip
+ 
++import android.net.InetAddresses
+ import android.os.SystemProperties
+ import android.telephony.Rlog
+ import android.telephony.TelephonyManager
++import java.net.InetAddress
+ 
+ /**
+  * IMS identities used to register.
+@@ -66,7 +68,13 @@ internal data class SipImsIdentity(
+                 .filter { it.isValidIdentity() }
+             val pcscfs = readIsim(tag, "PCSCF") { telephonyManager.isimPcscf?.toList() }
+                 .orEmpty()
+-                .mapNotNull { it?.trim() }
++                .mapNotNull { raw ->
++                    raw?.let { decodeIsimPcscf(it) }.also { decoded ->
++                        if (raw != null && decoded == null) {
++                            Rlog.w(tag, "Ignoring undecodable ISIM P-CSCF record ${raw.dumpCodes()}")
++                        }
++                    }
++                }
+                 .filter { it.isValidIdentity() }
+ 
+             if (impi == null || domain == null) {
+@@ -90,6 +98,42 @@ internal data class SipImsIdentity(
+             )
+         }
+ 
++        /*
++         * An EF_PCSCF record value (TS 31.103 4.2.8) starts with the address type: 0x00 FQDN,
++         * 0x01 IPv4, 0x02 IPv6. Telephony hands the value over as a UTF-8 string with that
++         * octet still in front, e.g. "\u0000pcscf.example.com". IP addresses may be stored as
++         * text or in binary; binary octets of 0x80 and above do not survive the UTF-8
++         * decoding, and such a record is dropped.
++         */
++        internal fun decodeIsimPcscf(raw: String): String? {
++            if (raw.isEmpty()) return null
++            val type = raw[0].code
++            if (type > 0x02) {
++                // No address type octet: take the value as it is.
++                return raw.trim().trimEnd('\u0000').ifEmpty { null }
++            }
++
++            val value = raw.substring(1).trimEnd('\u0000')
++            if (type == 0x00) {
++                return value.trim().ifEmpty { null }
++            }
++
++            val text = value.trim()
++            if (text.isNotEmpty() && InetAddresses.isNumericAddress(text)) {
++                return text
++            }
++            val binaryLength = if (type == 0x01) 4 else 16
++            if (value.length == binaryLength && value.all { it.code < 0x80 }) {
++                return InetAddress.getByAddress(
++                    ByteArray(binaryLength) { value[it].code.toByte() },
++                ).hostAddress
++            }
++            return null
++        }
++
++        private fun String.dumpCodes(): String =
++            map { "%02x".format(it.code) }.joinToString(" ")
++
+         private fun <T> readIsim(tag: String, label: String, read: () -> T?): T? =
+             try {
+                 read()

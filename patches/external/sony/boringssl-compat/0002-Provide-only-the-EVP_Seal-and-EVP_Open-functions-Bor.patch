@@ -1,0 +1,758 @@
+From bb8473ef5be66eb690f8e5043f5dc1659495c087 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 1 Nov 2026 19:05:33 +0900
+Subject: [PATCH] Provide only the EVP_Seal and EVP_Open functions BoringSSL
+ lacks
+
+Of the OpenSSL symbols that the camera JPEG codec (libmmqjpeg_codec)
+imports, the Android 16 libcrypto lacks only EVP_SealInit, EVP_SealFinal,
+EVP_OpenInit and EVP_OpenFinal; the BIO, PEM, EVP_PKEY, AES and other
+EVP_CIPHER_CTX functions it uses are there.
+
+Replace the OpenSSL 1.0 sources with these four functions, written against
+the public BoringSSL API: RAND_bytes() for the key and IV,
+EVP_PKEY_get0_RSA() and RSA_public_encrypt()/RSA_private_decrypt() for the
+key envelope. Return values follow OpenSSL 1.0. The helpers that were
+exported with them (EVP_PKEY_encrypt_old, EVP_PKEY_decrypt_old,
+EVP_CIPHER_CTX_rand_key, EVP_OpenUpdate) are gone; nothing imports them.
+---
+ Android.bp      |  12 ++--
+ README.md       |   8 ++-
+ evp.h           |  30 --------
+ evp_seal_open.c | 179 ++++++++++++++++++++++++++++++++++++++++++++++++
+ p_dec.c         |  87 -----------------------
+ p_enc.c         |  87 -----------------------
+ p_open.c        | 137 ------------------------------------
+ p_seal.c        | 127 ----------------------------------
+ 8 files changed, 192 insertions(+), 475 deletions(-)
+ delete mode 100644 evp.h
+ create mode 100644 evp_seal_open.c
+ delete mode 100644 p_dec.c
+ delete mode 100644 p_enc.c
+ delete mode 100644 p_open.c
+ delete mode 100644 p_seal.c
+
+diff --git a/Android.bp b/Android.bp
+index 6737bab..1c89125 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -18,14 +18,16 @@ cc_library_shared {
+     name: "libboringssl-compat",
+ 
+     srcs: [
+-        "p_dec.c",
+-        "p_enc.c",
+-        "p_open.c",
+-        "p_seal.c",
++        "evp_seal_open.c",
++    ],
++
++    cflags: [
++        "-Wall",
++        "-Werror",
++        "-fvisibility=hidden",
+     ],
+ 
+     shared_libs: [
+-        "liblog",
+         "libcrypto",
+     ],
+ 
+diff --git a/README.md b/README.md
+index cb5255a..737c9c7 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,8 @@
+ # boringssl-compat
+ 
+-This wrapper library can be LD_PRELOADed to fill in the missing functions in
+-BoringSSL compared to OpenSSL.
++The OpenSSL 1.0 envelope functions that BoringSSL does not have: EVP_SealInit,
++EVP_SealFinal, EVP_OpenInit and EVP_OpenFinal (RSA keys only). Everything else
++that old blobs import from OpenSSL is in libcrypto.
++
++Add the library as a DT_NEEDED entry of the blob that loads the importing
++library (for example with patchelf --add-needed).
+diff --git a/evp.h b/evp.h
+deleted file mode 100644
+index 782a57e..0000000
+--- a/evp.h
++++ /dev/null
+@@ -1,30 +0,0 @@
+-/*
+- * Copyright (C) 2015 The CyanogenMod Project
+- *
+- * Licensed under the Apache License, Version 2.0 (the "License");
+- * you may not use this file except in compliance with the License.
+- * You may obtain a copy of the License at
+- *
+- *      http://www.apache.org/licenses/LICENSE-2.0
+- *
+- * Unless required by applicable law or agreed to in writing, software
+- * distributed under the License is distributed on an "AS IS" BASIS,
+- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+- * See the License for the specific language governing permissions and
+- * limitations under the License.
+- */
+-
+-#include <openssl/evp.h>
+-
+-#define EVP_CIPH_RAND_KEY		0x200
+-
+-#define EVP_F_EVP_OPENINIT				 	102
+-#define EVP_R_PUBLIC_KEY_NOT_RSA			106
+-#define EVP_F_EVP_PKEY_ENCRYPT_OLD			152
+-
+-int		EVP_PKEY_decrypt_old(unsigned char *dec_key,
+-			const unsigned char *enc_key,int enc_key_len,
+-			EVP_PKEY *private_key);
+-int		EVP_PKEY_encrypt_old(unsigned char *enc_key,
+-			const unsigned char *key,int key_len,
+-			EVP_PKEY *pub_key);
+diff --git a/evp_seal_open.c b/evp_seal_open.c
+new file mode 100644
+index 0000000..e8d0d19
+--- /dev/null
++++ b/evp_seal_open.c
+@@ -0,0 +1,179 @@
++/* Based on crypto/evp/p_seal.c and crypto/evp/p_open.c of OpenSSL 1.0. */
++/* Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com)
++ * All rights reserved.
++ *
++ * This package is an SSL implementation written
++ * by Eric Young (eay@cryptsoft.com).
++ * The implementation was written so as to conform with Netscapes SSL.
++ *
++ * This library is free for commercial and non-commercial use as long as
++ * the following conditions are aheared to.  The following conditions
++ * apply to all code found in this distribution, be it the RC4, RSA,
++ * lhash, DES, etc., code; not just the SSL code.  The SSL documentation
++ * included with this distribution is covered by the same copyright terms
++ * except that the holder is Tim Hudson (tjh@cryptsoft.com).
++ *
++ * Copyright remains Eric Young's, and as such any Copyright notices in
++ * the code are not to be removed.
++ * If this package is used in a product, Eric Young should be given attribution
++ * as the author of the parts of the library used.
++ * This can be in the form of a textual message at program startup or
++ * in documentation (online or textual) provided with the package.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ * 3. All advertising materials mentioning features or use of this software
++ *    must display the following acknowledgement:
++ *    "This product includes cryptographic software written by
++ *     Eric Young (eay@cryptsoft.com)"
++ *    The word 'cryptographic' can be left out if the rouines from the library
++ *    being used are not cryptographic related :-).
++ * 4. If you include any Windows specific code (or a derivative thereof) from
++ *    the apps directory (application code) you must include an acknowledgement:
++ *    "This product includes software written by Tim Hudson (tjh@cryptsoft.com)"
++ *
++ * THIS SOFTWARE IS PROVIDED BY ERIC YOUNG ``AS IS'' AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
++ * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
++ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
++ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
++ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
++ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
++ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ *
++ * The licence and distribution terms for any publically available version or
++ * derivative of this code cannot be changed.  i.e. this code cannot simply be
++ * copied and put under another distribution licence
++ * [including the GNU Public Licence.]
++ */
++
++/*
++ * The OpenSSL 1.0 envelope functions that BoringSSL never had, written against the public
++ * BoringSSL API. Only RSA keys, as in OpenSSL 1.0. EVP_SealUpdate and EVP_OpenUpdate were
++ * macros for EVP_EncryptUpdate and EVP_DecryptUpdate, which libcrypto exports.
++ */
++
++#include <stdint.h>
++
++#include <openssl/cipher.h>
++#include <openssl/evp.h>
++#include <openssl/mem.h>
++#include <openssl/rand.h>
++#include <openssl/rsa.h>
++
++#define EXPORT __attribute__((visibility("default")))
++
++EXPORT int EVP_SealInit(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *type, uint8_t **ek, int *ekl,
++                        uint8_t *iv, EVP_PKEY **pubk, int npubk);
++EXPORT int EVP_SealFinal(EVP_CIPHER_CTX *ctx, uint8_t *out, int *out_len);
++EXPORT int EVP_OpenInit(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *type, const uint8_t *ek,
++                        int ekl, const uint8_t *iv, EVP_PKEY *priv);
++EXPORT int EVP_OpenFinal(EVP_CIPHER_CTX *ctx, uint8_t *out, int *out_len);
++
++/*
++ * Starts encrypting with a new random key (and IV, if the cipher has one), and encrypts the
++ * key with each of the npubk RSA public keys into ek[i], ekl[i] bytes long. Returns npubk, or
++ * 0 if the cipher could not be set up, or -1 if a key could not be encrypted.
++ */
++int EVP_SealInit(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *type, uint8_t **ek, int *ekl,
++                 uint8_t *iv, EVP_PKEY **pubk, int npubk) {
++    uint8_t key[EVP_MAX_KEY_LENGTH];
++    unsigned key_len, iv_len;
++    int i, ret = 0;
++
++    if (type != NULL) {
++        EVP_CIPHER_CTX_init(ctx);
++        if (!EVP_EncryptInit_ex(ctx, type, NULL, NULL, NULL)) {
++            return 0;
++        }
++    }
++    if (npubk <= 0 || pubk == NULL) {
++        return 1;
++    }
++
++    key_len = EVP_CIPHER_CTX_key_length(ctx);
++    iv_len = EVP_CIPHER_CTX_iv_length(ctx);
++    if (key_len > sizeof(key) || !RAND_bytes(key, key_len) ||
++            (iv_len != 0 && !RAND_bytes(iv, iv_len)) ||
++            !EVP_EncryptInit_ex(ctx, NULL, NULL, key, iv)) {
++        goto out;
++    }
++
++    for (i = 0; i < npubk; i++) {
++        RSA *rsa = EVP_PKEY_get0_RSA(pubk[i]);
++        ekl[i] = rsa != NULL ? RSA_public_encrypt(key_len, key, ek[i], rsa, RSA_PKCS1_PADDING)
++                             : -1;
++        if (ekl[i] <= 0) {
++            ret = -1;
++            goto out;
++        }
++    }
++    ret = npubk;
++
++out:
++    OPENSSL_cleanse(key, sizeof(key));
++    return ret;
++}
++
++int EVP_SealFinal(EVP_CIPHER_CTX *ctx, uint8_t *out, int *out_len) {
++    if (!EVP_EncryptFinal_ex(ctx, out, out_len)) {
++        return 0;
++    }
++    return EVP_EncryptInit_ex(ctx, NULL, NULL, NULL, NULL);
++}
++
++/*
++ * Starts decrypting with the key that ek, ekl bytes long, carries encrypted with the RSA key
++ * priv. Returns 1, or 0 on failure.
++ */
++int EVP_OpenInit(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *type, const uint8_t *ek, int ekl,
++                 const uint8_t *iv, EVP_PKEY *priv) {
++    RSA *rsa;
++    uint8_t *key;
++    size_t size;
++    int key_len, ret = 0;
++
++    if (type != NULL) {
++        EVP_CIPHER_CTX_init(ctx);
++        if (!EVP_DecryptInit_ex(ctx, type, NULL, NULL, NULL)) {
++            return 0;
++        }
++    }
++    if (priv == NULL) {
++        return 1;
++    }
++
++    rsa = EVP_PKEY_get0_RSA(priv);
++    if (rsa == NULL || ekl <= 0) {
++        return 0;
++    }
++    size = RSA_size(rsa);
++    key = OPENSSL_malloc(size);
++    if (key == NULL) {
++        return 0;
++    }
++    key_len = RSA_private_decrypt(ekl, ek, key, rsa, RSA_PKCS1_PADDING);
++    if (key_len > 0 && EVP_CIPHER_CTX_set_key_length(ctx, key_len) &&
++            EVP_DecryptInit_ex(ctx, NULL, NULL, key, iv)) {
++        ret = 1;
++    }
++    OPENSSL_cleanse(key, size);
++    OPENSSL_free(key);
++    return ret;
++}
++
++int EVP_OpenFinal(EVP_CIPHER_CTX *ctx, uint8_t *out, int *out_len) {
++    if (!EVP_DecryptFinal_ex(ctx, out, out_len)) {
++        return 0;
++    }
++    return EVP_DecryptInit_ex(ctx, NULL, NULL, NULL, NULL);
++}
+diff --git a/p_dec.c b/p_dec.c
+deleted file mode 100644
+index 5d9fe6c..0000000
+--- a/p_dec.c
++++ /dev/null
+@@ -1,87 +0,0 @@
+-/* crypto/evp/p_dec.c */
+-/* Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com)
+- * All rights reserved.
+- *
+- * This package is an SSL implementation written
+- * by Eric Young (eay@cryptsoft.com).
+- * The implementation was written so as to conform with Netscapes SSL.
+- * 
+- * This library is free for commercial and non-commercial use as long as
+- * the following conditions are aheared to.  The following conditions
+- * apply to all code found in this distribution, be it the RC4, RSA,
+- * lhash, DES, etc., code; not just the SSL code.  The SSL documentation
+- * included with this distribution is covered by the same copyright terms
+- * except that the holder is Tim Hudson (tjh@cryptsoft.com).
+- * 
+- * Copyright remains Eric Young's, and as such any Copyright notices in
+- * the code are not to be removed.
+- * If this package is used in a product, Eric Young should be given attribution
+- * as the author of the parts of the library used.
+- * This can be in the form of a textual message at program startup or
+- * in documentation (online or textual) provided with the package.
+- * 
+- * Redistribution and use in source and binary forms, with or without
+- * modification, are permitted provided that the following conditions
+- * are met:
+- * 1. Redistributions of source code must retain the copyright
+- *    notice, this list of conditions and the following disclaimer.
+- * 2. Redistributions in binary form must reproduce the above copyright
+- *    notice, this list of conditions and the following disclaimer in the
+- *    documentation and/or other materials provided with the distribution.
+- * 3. All advertising materials mentioning features or use of this software
+- *    must display the following acknowledgement:
+- *    "This product includes cryptographic software written by
+- *     Eric Young (eay@cryptsoft.com)"
+- *    The word 'cryptographic' can be left out if the rouines from the library
+- *    being used are not cryptographic related :-).
+- * 4. If you include any Windows specific code (or a derivative thereof) from 
+- *    the apps directory (application code) you must include an acknowledgement:
+- *    "This product includes software written by Tim Hudson (tjh@cryptsoft.com)"
+- * 
+- * THIS SOFTWARE IS PROVIDED BY ERIC YOUNG ``AS IS'' AND
+- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+- * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+- * SUCH DAMAGE.
+- * 
+- * The licence and distribution terms for any publically available version or
+- * derivative of this code cannot be changed.  i.e. this code cannot simply be
+- * copied and put under another distribution licence
+- * [including the GNU Public Licence.]
+- */
+-
+-#include <stdio.h>
+-//#include "cryptlib.h"
+-#include "evp.h"
+-#include <openssl/rand.h>
+-#ifndef OPENSSL_NO_RSA
+-#include <openssl/rsa.h>
+-#endif
+-#include <openssl/evp.h>
+-#include <openssl/objects.h>
+-#include <openssl/x509.h>
+-
+-int EVP_PKEY_decrypt_old(unsigned char *key, const unsigned char *ek, int ekl,
+-	     EVP_PKEY *priv)
+-	{
+-	int ret= -1;
+-	
+-#ifndef OPENSSL_NO_RSA
+-	if (priv->type != EVP_PKEY_RSA)
+-		{
+-#endif
+-		EVPerr(EVP_F_EVP_PKEY_DECRYPT_OLD,EVP_R_PUBLIC_KEY_NOT_RSA);
+-#ifndef OPENSSL_NO_RSA
+-		goto err;
+-        }
+-	ret=RSA_private_decrypt(ekl,ek,key,priv->pkey.rsa,RSA_PKCS1_PADDING);
+-err:
+-#endif
+-	return(ret);
+-	}
+diff --git a/p_enc.c b/p_enc.c
+deleted file mode 100644
+index 58cea5a..0000000
+--- a/p_enc.c
++++ /dev/null
+@@ -1,87 +0,0 @@
+-/* crypto/evp/p_enc.c */
+-/* Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com)
+- * All rights reserved.
+- *
+- * This package is an SSL implementation written
+- * by Eric Young (eay@cryptsoft.com).
+- * The implementation was written so as to conform with Netscapes SSL.
+- * 
+- * This library is free for commercial and non-commercial use as long as
+- * the following conditions are aheared to.  The following conditions
+- * apply to all code found in this distribution, be it the RC4, RSA,
+- * lhash, DES, etc., code; not just the SSL code.  The SSL documentation
+- * included with this distribution is covered by the same copyright terms
+- * except that the holder is Tim Hudson (tjh@cryptsoft.com).
+- * 
+- * Copyright remains Eric Young's, and as such any Copyright notices in
+- * the code are not to be removed.
+- * If this package is used in a product, Eric Young should be given attribution
+- * as the author of the parts of the library used.
+- * This can be in the form of a textual message at program startup or
+- * in documentation (online or textual) provided with the package.
+- * 
+- * Redistribution and use in source and binary forms, with or without
+- * modification, are permitted provided that the following conditions
+- * are met:
+- * 1. Redistributions of source code must retain the copyright
+- *    notice, this list of conditions and the following disclaimer.
+- * 2. Redistributions in binary form must reproduce the above copyright
+- *    notice, this list of conditions and the following disclaimer in the
+- *    documentation and/or other materials provided with the distribution.
+- * 3. All advertising materials mentioning features or use of this software
+- *    must display the following acknowledgement:
+- *    "This product includes cryptographic software written by
+- *     Eric Young (eay@cryptsoft.com)"
+- *    The word 'cryptographic' can be left out if the rouines from the library
+- *    being used are not cryptographic related :-).
+- * 4. If you include any Windows specific code (or a derivative thereof) from 
+- *    the apps directory (application code) you must include an acknowledgement:
+- *    "This product includes software written by Tim Hudson (tjh@cryptsoft.com)"
+- * 
+- * THIS SOFTWARE IS PROVIDED BY ERIC YOUNG ``AS IS'' AND
+- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+- * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+- * SUCH DAMAGE.
+- * 
+- * The licence and distribution terms for any publically available version or
+- * derivative of this code cannot be changed.  i.e. this code cannot simply be
+- * copied and put under another distribution licence
+- * [including the GNU Public Licence.]
+- */
+-
+-#include <stdio.h>
+-//#include "cryptlib.h"
+-#include "evp.h"
+-#include <openssl/rand.h>
+-#ifndef OPENSSL_NO_RSA
+-#include <openssl/rsa.h>
+-#endif
+-#include <openssl/evp.h>
+-#include <openssl/objects.h>
+-#include <openssl/x509.h>
+-
+-int EVP_PKEY_encrypt_old(unsigned char *ek, const unsigned char *key, int key_len,
+-	     EVP_PKEY *pubk)
+-	{
+-	int ret=0;
+-	
+-#ifndef OPENSSL_NO_RSA
+-	if (pubk->type != EVP_PKEY_RSA)
+-		{
+-#endif
+-		EVPerr(EVP_F_EVP_PKEY_ENCRYPT_OLD,EVP_R_PUBLIC_KEY_NOT_RSA);
+-#ifndef OPENSSL_NO_RSA
+-		goto err;
+-		}
+-	ret=RSA_public_encrypt(key_len,key,ek,pubk->pkey.rsa,RSA_PKCS1_PADDING);
+-err:
+-#endif
+-	return(ret);
+-	}
+diff --git a/p_open.c b/p_open.c
+deleted file mode 100644
+index c9afee4..0000000
+--- a/p_open.c
++++ /dev/null
+@@ -1,137 +0,0 @@
+-/* crypto/evp/p_open.c */
+-/* Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com)
+- * All rights reserved.
+- *
+- * This package is an SSL implementation written
+- * by Eric Young (eay@cryptsoft.com).
+- * The implementation was written so as to conform with Netscapes SSL.
+- * 
+- * This library is free for commercial and non-commercial use as long as
+- * the following conditions are aheared to.  The following conditions
+- * apply to all code found in this distribution, be it the RC4, RSA,
+- * lhash, DES, etc., code; not just the SSL code.  The SSL documentation
+- * included with this distribution is covered by the same copyright terms
+- * except that the holder is Tim Hudson (tjh@cryptsoft.com).
+- * 
+- * Copyright remains Eric Young's, and as such any Copyright notices in
+- * the code are not to be removed.
+- * If this package is used in a product, Eric Young should be given attribution
+- * as the author of the parts of the library used.
+- * This can be in the form of a textual message at program startup or
+- * in documentation (online or textual) provided with the package.
+- * 
+- * Redistribution and use in source and binary forms, with or without
+- * modification, are permitted provided that the following conditions
+- * are met:
+- * 1. Redistributions of source code must retain the copyright
+- *    notice, this list of conditions and the following disclaimer.
+- * 2. Redistributions in binary form must reproduce the above copyright
+- *    notice, this list of conditions and the following disclaimer in the
+- *    documentation and/or other materials provided with the distribution.
+- * 3. All advertising materials mentioning features or use of this software
+- *    must display the following acknowledgement:
+- *    "This product includes cryptographic software written by
+- *     Eric Young (eay@cryptsoft.com)"
+- *    The word 'cryptographic' can be left out if the rouines from the library
+- *    being used are not cryptographic related :-).
+- * 4. If you include any Windows specific code (or a derivative thereof) from 
+- *    the apps directory (application code) you must include an acknowledgement:
+- *    "This product includes software written by Tim Hudson (tjh@cryptsoft.com)"
+- * 
+- * THIS SOFTWARE IS PROVIDED BY ERIC YOUNG ``AS IS'' AND
+- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+- * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+- * SUCH DAMAGE.
+- * 
+- * The licence and distribution terms for any publically available version or
+- * derivative of this code cannot be changed.  i.e. this code cannot simply be
+- * copied and put under another distribution licence
+- * [including the GNU Public Licence.]
+- */
+-
+-#include <stdio.h>
+-//#include "cryptlib.h"
+-#include "evp.h"
+-#ifndef OPENSSL_NO_RSA
+-
+-#include <openssl/cipher.h>
+-#include <openssl/err.h>
+-#include <openssl/evp.h>
+-#include <openssl/mem.h>
+-#include <openssl/objects.h>
+-#include <openssl/x509.h>
+-#include <openssl/rsa.h>
+-
+-int EVP_OpenUpdate(EVP_CIPHER_CTX *ctx, uint8_t *out, int *out_len,
+-                      const uint8_t *in, int in_len)
+-    {
+-	return EVP_DecryptUpdate(ctx, out, out_len, in, in_len);
+-    }
+-
+-int EVP_OpenInit(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *type,
+-	const unsigned char *ek, int ekl, const unsigned char *iv,
+-	EVP_PKEY *priv)
+-	{
+-	unsigned char *key=NULL;
+-	int i,size=0,ret=0;
+-
+-	if(type) {	
+-		EVP_CIPHER_CTX_init(ctx);
+-		if(!EVP_DecryptInit_ex(ctx,type,NULL, NULL,NULL)) return 0;
+-	}
+-
+-	if(!priv) return 1;
+-
+-	if (priv->type != EVP_PKEY_RSA)
+-		{
+-		EVPerr(EVP_F_EVP_OPENINIT,EVP_R_PUBLIC_KEY_NOT_RSA);
+-		goto err;
+-                }
+-
+-	size=RSA_size(priv->pkey.rsa);
+-	key=(unsigned char *)OPENSSL_malloc(size+2);
+-	if (key == NULL)
+-		{
+-		/* ERROR */
+-		EVPerr(EVP_F_EVP_OPENINIT,ERR_R_MALLOC_FAILURE);
+-		goto err;
+-		}
+-
+-	i=EVP_PKEY_decrypt_old(key,ek,ekl,priv);
+-	if ((i <= 0) || !EVP_CIPHER_CTX_set_key_length(ctx, i))
+-		{
+-		/* ERROR */
+-		goto err;
+-		}
+-	if(!EVP_DecryptInit_ex(ctx,NULL,NULL,key,iv)) goto err;
+-
+-	ret=1;
+-err:
+-	if (key != NULL) OPENSSL_cleanse(key,size);
+-	OPENSSL_free(key);
+-	return(ret);
+-	}
+-
+-int EVP_OpenFinal(EVP_CIPHER_CTX *ctx, unsigned char *out, int *outl)
+-	{
+-	int i;
+-
+-	i=EVP_DecryptFinal_ex(ctx,out,outl);
+-	if (i)
+-		i = EVP_DecryptInit_ex(ctx,NULL,NULL,NULL,NULL);
+-	return(i);
+-	}
+-#else /* !OPENSSL_NO_RSA */
+-
+-# ifdef PEDANTIC
+-static void *dummy=&dummy;
+-# endif
+-
+-#endif
+diff --git a/p_seal.c b/p_seal.c
+deleted file mode 100644
+index 38ffef2..0000000
+--- a/p_seal.c
++++ /dev/null
+@@ -1,127 +0,0 @@
+-/* crypto/evp/p_seal.c */
+-/* Copyright (C) 1995-1998 Eric Young (eay@cryptsoft.com)
+- * All rights reserved.
+- *
+- * This package is an SSL implementation written
+- * by Eric Young (eay@cryptsoft.com).
+- * The implementation was written so as to conform with Netscapes SSL.
+- * 
+- * This library is free for commercial and non-commercial use as long as
+- * the following conditions are aheared to.  The following conditions
+- * apply to all code found in this distribution, be it the RC4, RSA,
+- * lhash, DES, etc., code; not just the SSL code.  The SSL documentation
+- * included with this distribution is covered by the same copyright terms
+- * except that the holder is Tim Hudson (tjh@cryptsoft.com).
+- * 
+- * Copyright remains Eric Young's, and as such any Copyright notices in
+- * the code are not to be removed.
+- * If this package is used in a product, Eric Young should be given attribution
+- * as the author of the parts of the library used.
+- * This can be in the form of a textual message at program startup or
+- * in documentation (online or textual) provided with the package.
+- * 
+- * Redistribution and use in source and binary forms, with or without
+- * modification, are permitted provided that the following conditions
+- * are met:
+- * 1. Redistributions of source code must retain the copyright
+- *    notice, this list of conditions and the following disclaimer.
+- * 2. Redistributions in binary form must reproduce the above copyright
+- *    notice, this list of conditions and the following disclaimer in the
+- *    documentation and/or other materials provided with the distribution.
+- * 3. All advertising materials mentioning features or use of this software
+- *    must display the following acknowledgement:
+- *    "This product includes cryptographic software written by
+- *     Eric Young (eay@cryptsoft.com)"
+- *    The word 'cryptographic' can be left out if the rouines from the library
+- *    being used are not cryptographic related :-).
+- * 4. If you include any Windows specific code (or a derivative thereof) from 
+- *    the apps directory (application code) you must include an acknowledgement:
+- *    "This product includes software written by Tim Hudson (tjh@cryptsoft.com)"
+- * 
+- * THIS SOFTWARE IS PROVIDED BY ERIC YOUNG ``AS IS'' AND
+- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+- * ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+- * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+- * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+- * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+- * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+- * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+- * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+- * SUCH DAMAGE.
+- * 
+- * The licence and distribution terms for any publically available version or
+- * derivative of this code cannot be changed.  i.e. this code cannot simply be
+- * copied and put under another distribution licence
+- * [including the GNU Public Licence.]
+- */
+-
+-#include <stdio.h>
+-//#include "cryptlib.h"
+-#include "evp.h"
+-#include <openssl/rand.h>
+-#ifndef OPENSSL_NO_RSA
+-#include <openssl/rsa.h>
+-#endif
+-#include <openssl/cipher.h>
+-#include <openssl/evp.h>
+-#include <openssl/objects.h>
+-#include <openssl/x509.h>
+-
+-int EVP_CIPHER_CTX_rand_key(EVP_CIPHER_CTX *ctx, unsigned char *key)
+-	{
+-	if (ctx->cipher->flags & EVP_CIPH_RAND_KEY)
+-		return EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_RAND_KEY, 0, key);
+-	if (RAND_bytes(key, ctx->key_len) <= 0)
+-		return 0;
+-	return 1;
+-	}
+-
+-int EVP_SealInit(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *type, unsigned char **ek,
+-	     int *ekl, unsigned char *iv, EVP_PKEY **pubk, int npubk)
+-	{
+-	unsigned char key[EVP_MAX_KEY_LENGTH];
+-	int i;
+-	
+-	if(type) {
+-		EVP_CIPHER_CTX_init(ctx);
+-		if(!EVP_EncryptInit_ex(ctx,type,NULL,NULL,NULL)) return 0;
+-	}
+-	if ((npubk <= 0) || !pubk)
+-		return 1;
+-	if (EVP_CIPHER_CTX_rand_key(ctx, key) <= 0)
+-		return 0;
+-	if (EVP_CIPHER_CTX_iv_length(ctx))
+-		RAND_pseudo_bytes(iv,EVP_CIPHER_CTX_iv_length(ctx));
+-
+-	if(!EVP_EncryptInit_ex(ctx,NULL,NULL,key,iv)) return 0;
+-
+-	for (i=0; i<npubk; i++)
+-		{
+-		ekl[i]=EVP_PKEY_encrypt_old(ek[i],key,EVP_CIPHER_CTX_key_length(ctx),
+-			pubk[i]);
+-		if (ekl[i] <= 0) return(-1);
+-		}
+-	return(npubk);
+-	}
+-
+-/* MACRO
+-void EVP_SealUpdate(ctx,out,outl,in,inl)
+-EVP_CIPHER_CTX *ctx;
+-unsigned char *out;
+-int *outl;
+-unsigned char *in;
+-int inl;
+-	{
+-	EVP_EncryptUpdate(ctx,out,outl,in,inl);
+-	}
+-*/
+-
+-int EVP_SealFinal(EVP_CIPHER_CTX *ctx, unsigned char *out, int *outl)
+-	{
+-	int i;
+-	i = EVP_EncryptFinal_ex(ctx,out,outl);
+-	if (i) 
+-		i = EVP_EncryptInit_ex(ctx,NULL,NULL,NULL,NULL);
+-	return i;
+-	}

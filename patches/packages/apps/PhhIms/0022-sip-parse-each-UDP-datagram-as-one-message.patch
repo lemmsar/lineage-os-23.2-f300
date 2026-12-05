@@ -1,0 +1,387 @@
+From 3ed2975558eb67008843c3d118f0d61b2ba760d5 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Tue, 3 Nov 2026 04:50:15 +0900
+Subject: [PATCH] sip: parse each UDP datagram as one message
+
+The reader of the main UDP socket reused one DatagramPacket for every
+receive. On Android the channel's socket adaptor receives at most the
+packet's current length and then sets that length to the size of the
+datagram it got, so each datagram was cut to the smallest one received
+before it. On SKT the 270-byte 100 Trying left room for only the first
+270 bytes of the 914-byte reliable 183: the parser waited in the next
+datagrams for the rest of its headers, merged the later 183s and the
+200 to the CANCEL into one "183" without SDP 18 s after the fact, and
+never completed the 487, as every later datagram was cut before its
+blank line. No PRACK went out and the 487 was never ACKed.
+
+Over UDP a datagram carries exactly one message (RFC 3261 18.3), so stop
+reading the socket as a byte stream: gReader() of the UDP client and
+server sockets returns a reader over the next datagram alone, received
+into a packet whose length is reset before every receive. A message can
+neither wait for nor consume the following datagram; bytes past the
+Content-Length go away with the datagram, and without a Content-Length
+the body runs to the end of the datagram. The main UDP loop drops a
+datagram that does not parse instead of tearing the registration down,
+and the UDP server loop parses one message per datagram.
+---
+ app/src/main/java/me/phh/sip/SipConnection.kt |  86 ++++-----------
+ app/src/main/java/me/phh/sip/SipHandler.kt    |  12 ++-
+ app/src/main/java/me/phh/sip/SipMessage.kt    |   7 +-
+ app/src/main/java/me/phh/sip/SipReader.kt     |  28 ++++-
+ .../test/java/me/phh/sip/SipMessageTest.kt    | 101 ++++++++++++++++++
+ 5 files changed, 163 insertions(+), 71 deletions(-)
+
+diff --git a/app/src/main/java/me/phh/sip/SipConnection.kt b/app/src/main/java/me/phh/sip/SipConnection.kt
+index 21486e9..200b4d0 100644
+--- a/app/src/main/java/me/phh/sip/SipConnection.kt
++++ b/app/src/main/java/me/phh/sip/SipConnection.kt
+@@ -6,7 +6,6 @@ import android.net.IpSecTransform
+ import android.net.Network
+ import android.telephony.Rlog
+ import java.io.FileDescriptor
+-import java.io.InputStream
+ import java.io.OutputStream
+ import java.net.DatagramPacket
+ import java.net.DatagramSocket
+@@ -68,6 +67,22 @@ private fun closeUdpSocketFirst(socket: DatagramSocket, label: String) {
+     closeQuietly(label) { socket.close() }
+ }
+ 
++private const val SIP_UDP_RECEIVE_BUFFER_BYTES = 128 * 1024
++
++private fun udpReceivePacket() =
++    DatagramPacket(ByteArray(SIP_UDP_RECEIVE_BUFFER_BYTES), SIP_UDP_RECEIVE_BUFFER_BYTES)
++
++private fun receiveSipDatagram(socket: DatagramSocket, packet: DatagramPacket): ByteArray =
++    synchronized(packet) {
++        select(listOf(socket.channel))
++        // The channel's socket adaptor receives at most the packet's current length
++        // and then shrinks that length to the datagram it got: without this reset every
++        // datagram is cut to the smallest one received before it.
++        packet.length = packet.data.size
++        socket.receive(packet)
++        packet.data.copyOf(packet.length)
++    }
++
+ 
+ private fun removeTcpTransportModeTransforms(
+     ipSecManager: IpSecManager?,
+@@ -421,7 +436,7 @@ class SipConnectionUdp(
+     var localPort: Int
+     var remotePort: Int = 0
+     lateinit var writer: OutputStream
+-    lateinit var reader: SipReader
++    private val receivePacket = udpReceivePacket()
+     // we need to keep the transform around or the ipsec transform
+     // gets destroyed while still in use
+     lateinit var inTransform: IpSecTransform
+@@ -461,37 +476,6 @@ class SipConnectionUdp(
+                 socket.channel.send(ByteBuffer.wrap(p0), InetSocketAddress(remoteAddr, remotePort))
+             }
+         }
+-        reader = object: InputStream() {
+-            val currentDgram = DatagramPacket(ByteArray(128*1024), 128*1024)
+-            var currentPosition = 0
+-            var currentSize = 0
+-
+-            fun recvPacket() {
+-                // select()
+-                select(listOf(getChannel()))
+-                socket.receive(currentDgram)
+-                currentPosition = 0
+-                currentSize = currentDgram.length
+-            }
+-
+-            override fun read(): Int {
+-                if (currentPosition >= currentSize) {
+-                    recvPacket()
+-                }
+-                val ret =  currentDgram.data[currentPosition++].toInt()
+-                return ret
+-            }
+-
+-            override fun read(b: ByteArray, off: Int, len: Int): Int {
+-                if (currentPosition >= currentSize) {
+-                    recvPacket()
+-                }
+-                val toRead = minOf(len, currentSize - currentPosition)
+-                currentDgram.data.copyInto(b, off, currentPosition, currentPosition + toRead)
+-                currentPosition += toRead
+-                return toRead
+-            }
+-        }.sipReader()
+         connected = true
+     }
+ 
+@@ -499,8 +483,9 @@ class SipConnectionUdp(
+         return writer
+     }
+ 
++    // One reader per message: it receives the next datagram on its first read.
+     override fun gReader(): SipReader {
+-        return reader
++        return sipDatagramReader { receiveSipDatagram(socket, receivePacket) }
+     }
+ 
+     override fun gLocalPort(): Int {
+@@ -554,6 +539,7 @@ class SipConnectionUdpServer(
+     lateinit var outTransform: IpSecTransform
+ 
+     private var ipSecManager: IpSecManager? = null
++    private val receivePacket = udpReceivePacket()
+ 
+     init {
+         val channel = DatagramChannel.open(if(remoteAddr is Inet6Address) StandardProtocolFamily.INET6 else StandardProtocolFamily.INET)
+@@ -580,37 +566,7 @@ class SipConnectionUdpServer(
+     }
+ 
+     fun gReader(): SipReader {
+-        return object: InputStream() {
+-            val currentDgram = DatagramPacket(ByteArray(128*1024), 128*1024)
+-            var currentPosition = 0
+-            var currentSize = 0
+-
+-            fun recvPacket() {
+-                // select()
+-                select(listOf(getChannel()))
+-                socket.receive(currentDgram)
+-                currentPosition = 0
+-                currentSize = currentDgram.length
+-            }
+-
+-            override fun read(): Int {
+-                if (currentPosition >= currentSize) {
+-                    recvPacket()
+-                }
+-                val ret = currentDgram.data[currentPosition++].toInt()
+-                return ret
+-            }
+-
+-            override fun read(b: ByteArray, off: Int, len: Int): Int {
+-                if (currentPosition >= currentSize) {
+-                    recvPacket()
+-                }
+-                val toRead = minOf(len, currentSize - currentPosition)
+-                currentDgram.data.copyInto(b, off, currentPosition, currentPosition + toRead)
+-                currentPosition += toRead
+-                return toRead
+-            }
+-        }.sipReader()
++        return sipDatagramReader { receiveSipDatagram(socket, receivePacket) }
+     }
+ 
+     fun enableIpsec(
+diff --git a/app/src/main/java/me/phh/sip/SipHandler.kt b/app/src/main/java/me/phh/sip/SipHandler.kt
+index a3aad79..321db57 100644
+--- a/app/src/main/java/me/phh/sip/SipHandler.kt
++++ b/app/src/main/java/me/phh/sip/SipHandler.kt
+@@ -2895,7 +2895,11 @@ fun onWfcDisabled(reason: String) {
+         CoroutineScope(Dispatchers.IO).launch {
+             var cleanStreamEnd = false
+             try {
+-                while (parseMessage(mainConnection.gReader(), mainConnection.gWriter())) {
++                while (true) {
++                    val keepReading = parseMessage(mainConnection.gReader(), mainConnection.gWriter())
++                    // Over UDP a datagram that is no valid message is just dropped
++                    // (RFC 3261 18.3); only a socket error ends that flow.
++                    if (!keepReading && mainConnection !is SipConnectionUdp) break
+                 }
+                 cleanStreamEnd = true
+                 Rlog.w(TAG, "Main socket got EOF")
+@@ -2967,10 +2971,10 @@ fun onWfcDisabled(reason: String) {
+                     Rlog.d(TAG, "Received dgram packet")
+ 
+                     val baIs = ByteArrayInputStream(dgramPacketIn.data, dgramPacketIn.offset, dgramPacketIn.length)
+-                    val reader = baIs.sipReader()
++                    val reader = baIs.sipDatagramReader()
+                     val writer = UdpSipDialogWriter(dgramPacketIn.address, dgramPacketIn.port)
+-                    while (parseMessage(reader, writer)) {
+-                    }
++                    // RFC 3261 18.3: a datagram carries exactly one message.
++                    parseMessage(reader, writer)
+ 
+                     writer.flush()
+                 }
+diff --git a/app/src/main/java/me/phh/sip/SipMessage.kt b/app/src/main/java/me/phh/sip/SipMessage.kt
+index 91fe22d..316d6d2 100644
+--- a/app/src/main/java/me/phh/sip/SipMessage.kt
++++ b/app/src/main/java/me/phh/sip/SipMessage.kt
+@@ -370,7 +370,12 @@ fun SipReader.parseMessage(): SipMessage? {
+     if (contentLengths.distinct().size > 1) {
+         throw SipParseException("Conflicting Content-Length headers: $contentLengths")
+     }
+-    val body = this.readNBytes2(contentLengths.firstOrNull() ?: 0)
++    // RFC 3261 18.3: over UDP a message without Content-Length ends with its datagram.
++    val body = if (contentLengths.isEmpty() && this.datagram) {
++        this.readRemaining()
++    } else {
++        this.readNBytes2(contentLengths.firstOrNull() ?: 0)
++    }
+     // TODO: parse body depending on content type (e.g. multipart)
+     val firstLineSplit = firstLine.trim().split(Regex("\\s+"), limit = 3)
+     when (firstLineSplit.firstOrNull()) {
+diff --git a/app/src/main/java/me/phh/sip/SipReader.kt b/app/src/main/java/me/phh/sip/SipReader.kt
+index d8202da..db35395 100644
+--- a/app/src/main/java/me/phh/sip/SipReader.kt
++++ b/app/src/main/java/me/phh/sip/SipReader.kt
+@@ -13,14 +13,38 @@ internal class SipParseException(message: String) : IOException(message)
+ 
+ fun InputStream.sipReader(): SipReader = SipReader(this)
+ 
++/** Reader over one UDP datagram already received, see [SipReader.datagram]. */
++fun InputStream.sipDatagramReader(): SipReader = SipReader(this, datagram = true)
++
++/**
++ * Reader over the next UDP datagram, which [receive] fetches on the first read.
++ * RFC 3261 18.3: a datagram carries exactly one SIP message, so the reader ends
++ * with it: a message can neither wait for nor consume the following datagram.
++ */
++fun sipDatagramReader(receive: () -> ByteArray): SipReader =
++    object : InputStream() {
++        private var datagram: InputStream? = null
++
++        private fun datagram(): InputStream =
++            datagram ?: receive().inputStream().also { datagram = it }
++
++        override fun read(): Int = datagram().read()
++
++        override fun read(b: ByteArray, off: Int, len: Int): Int =
++            datagram().read(b, off, len)
++    }.sipDatagramReader()
++
+ /**
+  * Byte-oriented SIP reader.
+  *
+  * SIP bodies may contain arbitrary binary data, so character readers cannot
+  * safely frame a message. A one-byte pushback buffer is enough to inspect the
+  * first byte of the next physical line while unfolding legacy header lines.
++ *
++ * [datagram]: the input is a single UDP datagram holding one message, whose
++ * body runs to the end of the datagram when Content-Length is missing.
+  */
+-class SipReader(input: InputStream) : InputStream() {
++class SipReader(input: InputStream, val datagram: Boolean = false) : InputStream() {
+     private val input = PushbackInputStream(BufferedInputStream(input), 1)
+ 
+     override fun read(): Int = input.read()
+@@ -117,6 +141,8 @@ class SipReader(input: InputStream) : InputStream() {
+         }
+         return bytes
+     }
++
++    fun readRemaining(): ByteArray = input.readBytes()
+ }
+ 
+ // lineSequence copied from kotlin sources and adapted to SipReader.
+diff --git a/app/src/test/java/me/phh/sip/SipMessageTest.kt b/app/src/test/java/me/phh/sip/SipMessageTest.kt
+index e4d9061..ec51f97 100644
+--- a/app/src/test/java/me/phh/sip/SipMessageTest.kt
++++ b/app/src/test/java/me/phh/sip/SipMessageTest.kt
+@@ -289,6 +289,107 @@ class SipMessageTests {
+         )
+     }
+ 
++    private fun datagram(raw: String, body: String = ""): ByteArray =
++        (raw.trimIndent().trimEnd().replace("\n", "\r\n") + "\r\n\r\n" + body).toByteArray()
++
++    // A reliable 183 with SDP, then a CANCEL answer without Content-Length, as an
++    // IMS core sends them over UDP.
++    private val sessionProgress = datagram(
++        """
++        SIP/2.0 183 Session Progress
++        Via: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bKinvite
++        To: <tel:+15550100>;tag=remote
++        From: <sip:user@example.test>;tag=local
++        Call-ID: call1
++        CSeq: 2 INVITE
++        RSeq: 1
++        Require: 100rel
++        Content-Type: application/sdp
++        Content-Length: 12
++        """,
++        "v=0\r\ns=-\r\nt=",
++    )
++    private val cancelOk = datagram(
++        """
++        SIP/2.0 200 OK
++        Via: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bKinvite
++        Call-ID: call1
++        CSeq: 2 CANCEL
++        """,
++    )
++
++    @Test
++    fun `datagram reader parses each datagram as one message`() {
++        val datagrams = ArrayDeque(listOf(sessionProgress, cancelOk))
++        var receives = 0
++        fun nextMessage(): SipMessage? =
++            sipDatagramReader {
++                receives++
++                datagrams.removeFirst()
++            }.parseMessage()
++
++        val progress = nextMessage()
++        require(progress is SipResponse && progress.statusCode == 183)
++        require(progress.headers["rseq"] == listOf("1"))
++        require(String(progress.body) == "v=0\r\ns=-\r\nt=")
++        require(receives == 1)
++
++        val ok = nextMessage()
++        require(ok is SipResponse && ok.statusCode == 200)
++        require(ok.headers["cseq"] == listOf("2 CANCEL"))
++        require(ok.body.isEmpty())
++        require(receives == 2)
++    }
++
++    @Test
++    fun `datagram body without content length runs to the end of the datagram`() {
++        val notify = datagram(
++            """
++            NOTIFY sip:user@192.0.2.1:5060 SIP/2.0
++            Call-ID: sub1
++            CSeq: 3 NOTIFY
++            Content-Type: application/reginfo+xml
++            """,
++            "<reginfo/>",
++        )
++
++        val message = notify.inputStream().sipDatagramReader().parseMessage()
++        require(message is SipRequest)
++        require(String(message.body) == "<reginfo/>")
++    }
++
++    @Test
++    fun `datagram bytes past content length are dropped with the datagram`() {
++        val trying = datagram(
++            """
++            SIP/2.0 100 Trying
++            Call-ID: call1
++            CSeq: 2 INVITE
++            Content-Length: 0
++            """,
++            "garbage",
++        )
++        val datagrams = ArrayDeque(listOf(trying, cancelOk))
++
++        val first = sipDatagramReader { datagrams.removeFirst() }.parseMessage()
++        require(first is SipResponse && first.statusCode == 100 && first.body.isEmpty())
++        val second = sipDatagramReader { datagrams.removeFirst() }.parseMessage()
++        require(second is SipResponse && second.statusCode == 200)
++    }
++
++    @Test
++    fun `datagram shorter than its content length fails without reading the next one`() {
++        val truncated = sessionProgress.copyOf(sessionProgress.size - 4)
++        val datagrams = ArrayDeque(listOf(truncated, cancelOk))
++
++        try {
++            sipDatagramReader { datagrams.removeFirst() }.parseMessage()
++            throw AssertionError("truncated datagram parsed")
++        } catch (_: SipParseException) {
++        }
++        require(datagrams.size == 1)
++    }
++
+     @Test(expected = SipParseException::class)
+     fun `reject malformed request line`() {
+         parseRaw(

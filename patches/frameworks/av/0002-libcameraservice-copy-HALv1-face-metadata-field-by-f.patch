@@ -1,4 +1,4 @@
-From 1b6bda76614e9c2847b191d7b9162bbd078a3c8a Mon Sep 17 00:00:00 2001
+From 841723761144f1474767e465936bc5d88d4f7e55 Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Wed, 23 Sep 2026 23:22:44 -0700
 Subject: [PATCH] libcameraservice: copy HALv1 face metadata field by field
@@ -18,11 +18,11 @@ Change-Id: I4274d4ff2f2fc3667f9a2e199f42e4f7ab70c93e
 
 (cherry picked from commit f8a2b88bb5316d0b08f0029c1c84326be91ff6da)
 ---
- .../device1/CameraHardwareInterface.cpp       | 25 +++++++++++++++++--
- 1 file changed, 23 insertions(+), 2 deletions(-)
+ .../device1/CameraHardwareInterface.cpp       | 23 +++++++++++++++++--
+ 1 file changed, 21 insertions(+), 2 deletions(-)
 
 diff --git a/services/camera/libcameraservice/device1/CameraHardwareInterface.cpp b/services/camera/libcameraservice/device1/CameraHardwareInterface.cpp
-index 379c344..06e652f 100644
+index 379c344..5292bbf 100644
 --- a/services/camera/libcameraservice/device1/CameraHardwareInterface.cpp
 +++ b/services/camera/libcameraservice/device1/CameraHardwareInterface.cpp
 @@ -17,6 +17,7 @@
@@ -33,15 +33,13 @@ index 379c344..06e652f 100644
  #include <media/hardware/HardwareAPI.h> // For VideoNativeHandleMetadata
  #include "CameraHardwareInterface.h"
  #include "common/hidl/HidlProviderInfo.h"
-@@ -130,9 +131,29 @@ hardware::Return<void> CameraHardwareInterface::dataCallback(
+@@ -130,9 +131,27 @@ hardware::Return<void> CameraHardwareInterface::dataCallback(
          }
          mem = mHidlMemPoolMap.at(data);
      }
-+    // V1_0::CameraFace carries the AOSP face fields only, while camera_face_t
-+    // from system/core's camera.h also carries the vendor extension fields
-+    // after mouth, so ICameraClient serializes sizeof(camera_face_t) per face.
-+    // Each face is copied field by field into a zeroed camera_face_t rather
-+    // than reinterpreting the HIDL vector with the larger stride.
++    // camera_face_t (system/core camera.h) has vendor fields after mouth that
++    // V1_0::CameraFace lacks, and ICameraClient serializes sizeof(camera_face_t)
++    // per face, so each face is copied into a zero-initialized camera_face_t.
 +    std::vector<camera_face_t> faces(metadata.faces.size());
 +    for (size_t i = 0; i < faces.size(); i++) {
 +        const hardware::camera::device::V1_0::CameraFace& in = metadata.faces[i];

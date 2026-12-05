@@ -1,4 +1,4 @@
-From 49ff43238dd2f173006bb9bde6a33d5ffcef5a01 Mon Sep 17 00:00:00 2001
+From d821a24a87cde6fe81cec047bafce4b96c720bd2 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Mon, 2 Nov 2026 16:04:54 +0900
 Subject: [PATCH] libmeminfo: do not abort on a missing GPU memory map
