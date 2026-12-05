@@ -14,14 +14,14 @@ installs the zip. Both images are in the [`originals` release][originals], with 
 | Image | Kernel | Installs the zip |
 |---|---|---|
 | `twrp-3.7.0-f300-lineage23-kernel.img.gz` | this ROM's | yes |
-| `twrp-3.7.0-f300-recovery.img.gz` | TWRP's own (the recovery of the 18.1 and 21.0 installs) | no: use [`./f300 flash`](#with-f300) |
+| `twrp-3.7.0-f300-recovery.img.gz` | TWRP's own (TWRP 3.7.0 for the F300 as gyu9907 built it) | no: use [`./f300 flash`](#with-f300) |
 
 `scripts/twrp-image.py <boot.img> twrp-3.7.0-f300-recovery.img.gz <output>` makes the first from
 the second: TWRP's ramdisk and command line with the kernel, device tree and load addresses of a
-boot.img of this ROM, the LG bump magic, padded to the 16 MiB partition. The released image comes
-from the boot.img of the 2026-11-06 build (sha256 `818144c58cf23799…`, kernel branch at
-`f1665bff`); another build's boot.img gives an image with another hash. TWRP does not have to
-follow kernel updates.
+boot.img of this ROM, the LG bump magic, padded to the 16 MiB partition. The released image was
+made from a boot.img with sha256 `818144c58cf23799344c774e347765aa3a4a3f5f2e752ab53844754e9aa82f04`
+(kernel branch at `f1665bff`); another boot.img gives an image with another hash. TWRP does not
+have to follow kernel updates.
 
 Write it from TWRP, or from this ROM after `adb root` (Developer options > Rooted debugging; use
 /data/local/tmp instead of /tmp):
@@ -58,7 +58,7 @@ addon.d scripts, so GApps installed on /system stay across updates. TWRP's adb r
 status: the install worked if `adb shell grep "Updater process ended" /tmp/recovery.log` shows
 `RC=0`.
 
-First install, coming from 21.0 or 18.1 (an upgrade over their data is untested):
+First install over another ROM or Android version (an upgrade over its data is untested):
 
 ```sh
 adb shell 'twrp wipe data; twrp wipe cache; twrp wipe dalvik'    # factory reset; internal storage stays
@@ -75,8 +75,9 @@ empty; setting it spares the comparison a shell error.
 `./f300 flash` works with either TWRP: it writes the zip's two images with dd. The system image is
 rebuilt from the zip's block-based OTA (`system.new.dat.br` + `system.transfer.list`) into a raw
 ext4 image padded to the system filesystem (655360 blocks of 4096 bytes); boot.img is written as
-is. dd skips the zip's checks (install only on an F300 that runs this ROM, LineageOS 21.0 or 18.1)
-and its addon.d scripts: pass `--gapps` on every update.
+is. dd skips the zip's checks of the device, bootloader and TrustZone ([above](#from-twrp)): use
+it only on an F300 whose bootloader and TrustZone the zip accepts. It also skips the addon.d
+scripts: pass `--gapps` on every update.
 
 ```sh
 ./f300 images lineage-23.2-…-UNOFFICIAL-f300.zip      # -> lineage-23.2-…-UNOFFICIAL-f300/ (./f300 build makes it too)
@@ -162,7 +163,7 @@ Google setup wizard. Digital Wellbeing and Google TTS crash once each before the
 - After a factory reset the clock can be wrong until the network time arrives: TimeKeep keeps the
   RTC offset (`ats_2`) in /data/vendor/time, and `twrp wipe data` erases it. Internal storage
   (/data/media) survives the reset.
-- Coming from 21.0 (Android 14) or 18.1, use the factory reset: an upgrade over their data is
+- Coming from another ROM or Android version, factory reset first: an upgrade over its data is
   untested.
 - /data is not encrypted: kernel 3.4 has no fscrypt.
 
