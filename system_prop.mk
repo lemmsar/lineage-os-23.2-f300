@@ -124,7 +124,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
     debug.qualcomm.sns.libsensor1=e \
     persist.sys.ssr.enable_debug=0
 
-# (system properties: vendor_init may not set persist_debug_prop; the HALs can read it)
+# System properties: vendor_init may not set persist_debug_prop; the HALs can read it.
 PRODUCT_SYSTEM_PROPERTIES += \
     persist.debug.sensors.hal=e \
     persist.debug.ar.hal=e

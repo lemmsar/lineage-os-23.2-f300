@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- HIDL HALs the framework uses that the platform matrices no longer list -->
+<!-- HIDL HALs the framework uses that the platform matrices do not list -->
 <compatibility-matrix version="1.0" type="framework">
     <hal format="hidl" optional="true">
         <name>android.hardware.light</name>
