@@ -8,9 +8,9 @@ device, kernel, vendor and IMS sources are branches of this repository.
 
 ## Status
 
-**Works:** voice calls, LTE data, VoLTE on SK Telecom (calls both ways, SMS over CS), Wi-Fi, both
-cameras (photo, video, flashlight), GPS with SUPL assistance, sensors, microSD, charging control,
-MindTheGapps 16.0.0 arm. SELinux is enforcing.
+**Works:** voice calls, LTE data, VoLTE on SK Telecom (calls both ways, SMS over CS), Wi-Fi, Wi-Fi
+hotspot, Bluetooth (pairing, audio, calls), both cameras (photo, video, flashlight), GPS with SUPL
+assistance, sensors, microSD, charging control, MindTheGapps 16.0.0 arm. SELinux is enforcing.
 
 **Known issues**
 - VoLTE: SK Telecom only; emergency calls go over CS; no SRVCC (a call drops when the phone leaves
@@ -28,10 +28,9 @@ MindTheGapps 16.0.0 arm. SELinux is enforcing.
   without mobile data (no SUPL) the first fix is a cold start
   ([gps.md](docs/gps.md#gps-week-rollover)).
 
-**Untested:** Bluetooth beyond turning it on (pairing, audio, calls), hotspot clients (the hotspot
-starts), USB tethering, NFC tags and IR transmission (their HALs run), Android Auto; VoLTE hold,
-DTMF and calls over an hour; GPS assistance with KT and LG U+ SIMs; updates through the Updater
-app; `./f300 flash` end to end (its steps were run by hand); the F300K and F300L.
+**Untested:** USB tethering, NFC tags and IR transmission (their HALs run), Android Auto; VoLTE
+hold, DTMF and calls over an hour; GPS assistance with KT and LG U+ SIMs; updates through the
+Updater app; `./f300 flash` end to end (its steps were run by hand); the F300K and F300L.
 
 ## Build
 
