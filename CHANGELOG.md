@@ -1,9 +1,10 @@
 # Changelog
 
-## LineageOS 23.2 (Android 16)
+## 23.2-20261205 (security patch 2026-11-01)
 
-Changes from the 21.0 port ([lineage-os-21.0-f300](https://github.com/lemmsar/lineage-os-21.0-f300),
-private).
+First release of LineageOS 23.2 (Android 16): LineageOS 23.2 with the November 2026 Android security
+bulletin, and these changes from the 21.0 port
+([lineage-os-21.0-f300](https://github.com/lemmsar/lineage-os-21.0-f300), private).
 Details: [docs/](docs/) and the commit messages.
 
 ### Kernel
@@ -65,7 +66,8 @@ Details: [docs/](docs/) and the commit messages.
   frame rate.
 
 ### Telephony and VoLTE
-- IRadio 1.4 wrapper for the RIL; PLMN and signal fields of the RIL v10 cell identities.
+- IRadio 1.4 wrapper for the RIL; PLMN and signal fields of the RIL v10 cell identities; requests
+  the RIL does not implement are answered with REQUEST_NOT_SUPPORTED instead of no answer.
 - PhhIms as the MMTEL ImsService, on by default; the SIM's VoLTE switch starts and stops it.
 - SK Telecom: IPsec registration at the IPsec P-CSCF, re-registration on new security
   associations, answers on the protected client flow, one hour registrations, ISIM identities,
@@ -107,3 +109,4 @@ Details: [docs/](docs/) and the commit messages.
 - Legacy lowmemorykiller tuning, VM cache pressure and scheduler granularity, graphics memory,
   one user, 16-bit task snapshots (from the hammerhead 23.2 tree).
 - kswapd woken earlier through `extra_free_kbytes`.
+- The in-kernel low memory killer logs each kill to the kernel log.

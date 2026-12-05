@@ -54,8 +54,8 @@ host has, and a first build needs about 4 GB per job ([build.md](docs/build.md#r
 
 ## Install
 
-The phone must run this ROM, or LineageOS 21.0 or 18.1 for the F300. No ROM zip is released yet:
-build it (above).
+The phone must run this ROM, or LineageOS 21.0 or 18.1 for the F300. The zips are in the
+[releases](https://github.com/lemmsar/lineage-os-23.2-f300/releases), or build one (above).
 
 - **From TWRP**, with TWRP 3.7.0 on this ROM's kernel in the recovery partition
   (`twrp-3.7.0-f300-lineage23-kernel.img.gz` in the [`originals` release][originals]; TWRP's own
