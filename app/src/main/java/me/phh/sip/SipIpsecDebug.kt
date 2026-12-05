@@ -15,8 +15,6 @@ internal object SipIpsecDebug {
     // build never logs them, whatever the property says; level 1 still works there.
     fun logsFullKeys(): Boolean = level() >= 2 && Build.IS_DEBUGGABLE
 
-    fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
-
     fun keyHint(key: ByteArray?): String =
         if (key == null) {
             "none"

@@ -22,9 +22,9 @@ internal object VolteCallStateProperty {
         write = ::write,
     )
 
-    fun reset(reason: String) = debounce.reset(reason)
+    fun reset(reason: String): Unit = debounce.reset(reason)
 
-    fun update(active: Boolean, reason: String, stillIdle: () -> Boolean) =
+    fun update(active: Boolean, reason: String, stillIdle: () -> Boolean): Unit =
         debounce.update(active, reason, stillIdle)
 
     private fun write(active: Boolean, reason: String): Boolean {

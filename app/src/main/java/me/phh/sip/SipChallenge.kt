@@ -123,8 +123,8 @@ fun sipAkaChallengeForRegistration(
     if (SipIpsecDebug.logsFullKeys()) {
         Rlog.w(
             TAG,
-            "AKA keys (ipsec_debug=2, development only): RES=${SipIpsecDebug.hex(res.toByteArray())} " +
-                "CK=${SipIpsecDebug.hex(ck.toByteArray())} IK=${SipIpsecDebug.hex(ik.toByteArray())}",
+            "AKA keys (ipsec_debug=2, development only): RES=${res.toByteArray().toHex()} " +
+                "CK=${ck.toByteArray().toHex()} IK=${ik.toByteArray().toHex()}",
         )
     }
     return SipAkaChallengeResult.Success(
