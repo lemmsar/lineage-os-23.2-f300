@@ -55,6 +55,11 @@ kernel.
   configuration.
 - qpnp-charger: the charge pause behind charging control
   ([charging-control.md](charging-control.md)).
+- The top-down `mmap` search stops at `mmap_min_addr` and falls back to the bottom-up search. ARM
+  3.4 searched down to address `len`: with the 16 bits of mmap randomization Android sets,
+  `mmap_base` lies up to 256 MB under the stack, and once a 32-bit app (ART alone reserves 1 GB)
+  filled the space under it, the search returned an address below `mmap_min_addr`. SELinux refuses
+  that address (`mmap_zero`, `EACCES`) although the space above `mmap_base` is free.
 
 ## Configuration
 
