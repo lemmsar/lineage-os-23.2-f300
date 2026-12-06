@@ -7,6 +7,14 @@
   resource lists: two cores at 1.1 GHz or more while interacting, four cores at the top frequency
   during a launch. Settings scrolling went from about 7% to 2% janky frames and Naver Map starts in
   about 1.4 s instead of 2.2 s.
+- Kernel: the top-down mmap search no longer returns addresses below `mmap_min_addr`. Once a 32-bit
+  app filled the space under `mmap_base`, it got `EACCES` (an SELinux `mmap_zero` denial) instead
+  of the free space above `mmap_base`; Naver Map aborted within 30 s of starting navigation.
+- The eMMC uses the ROW I/O scheduler. The `sys.io.scheduler` property set before was never
+  applied, so the kernel default, noop, ran: a cold app start during a 256 MB write took up to 8.8 s
+  with noop and takes 2.4 s with ROW.
+- Kernel log: the charger, vibrator, XO thermistor, watchdog and HS UART status prints are at debug
+  level (about 70 lines a minute while charging).
 
 ## 23.2-20261205 (security patch 2026-11-01)
 
