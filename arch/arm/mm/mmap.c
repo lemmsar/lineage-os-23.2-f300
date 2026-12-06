@@ -6,6 +6,7 @@
 #include <linux/mman.h>
 #include <linux/shm.h>
 #include <linux/sched.h>
+#include <linux/security.h>
 #include <linux/io.h>
 #include <linux/personality.h>
 #include <linux/random.h>
@@ -156,6 +157,13 @@ arch_get_unmapped_area_topdown(struct file *filp, const unsigned long addr0,
 	struct vm_area_struct *vma;
 	struct mm_struct *mm = current->mm;
 	unsigned long addr = addr0;
+	/*
+	 * The lowest address this search may return: below mmap_min_addr the
+	 * mmap is refused (EACCES under SELinux), so the bottom-up search,
+	 * which reaches the space between mmap_base and the stack, goes first.
+	 */
+	unsigned long low_limit = max_t(unsigned long, PAGE_ALIGN(mmap_min_addr),
+					FIRST_USER_ADDRESS);
 	int do_align = 0;
 	int aliasing = cache_is_vipt_aliasing();
 
@@ -203,14 +211,14 @@ arch_get_unmapped_area_topdown(struct file *filp, const unsigned long addr0,
 	}
 
 	/* make sure it can fit in the remaining address space */
-	if (addr > len) {
+	if (addr > len && addr - len >= low_limit) {
 		vma = find_vma(mm, addr-len);
 		if (!vma || addr <= vma->vm_start)
 			/* remember the address as a hint for next time */
 			return (mm->free_area_cache = addr-len);
 	}
 
-	if (mm->mmap_base < len)
+	if (mm->mmap_base < len + low_limit)
 		goto bottomup;
 
 	addr = mm->mmap_base - len;
@@ -218,6 +226,8 @@ arch_get_unmapped_area_topdown(struct file *filp, const unsigned long addr0,
 		addr = COLOUR_ALIGN_DOWN(addr, pgoff);
 
 	do {
+		if (addr < low_limit)
+			break;
 		/*
 		 * Lookup failure means no vma is above this address,
 		 * else if new region fits below vma->vm_start,
