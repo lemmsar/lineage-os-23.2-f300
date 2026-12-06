@@ -827,7 +827,7 @@ qpnp_chg_is_usb_chg_plugged_in(struct qpnp_chg_chip *chip)
 				chip->usb_chgpth_base + CHGR_STATUS, rc);
 		return rc;
 	}
-	pr_info("chgr usb sts 0x%x\n", usbin_valid_rt_sts);
+	pr_debug("chgr usb sts 0x%x\n", usbin_valid_rt_sts);
 
 	return (usbin_valid_rt_sts & USB_VALID_BIT) ? 1 : 0;
 }
@@ -2894,7 +2894,7 @@ get_prop_batt_status(struct qpnp_chg_chip *chip)
 		pr_err("failed to read interrupt sts %d\n", rc);
 		return POWER_SUPPLY_CHARGE_TYPE_NONE;
 	}
-	pr_info("chg_sts: 0x%x\n", chgr_sts );
+	pr_debug("chg_sts: 0x%x\n", chgr_sts );
 
 	if(qpnp_chg_is_usb_chg_plugged_in(chip) || chip->dc_present) {
 		if(qpnp_chg_is_otg_en_set(chip))
@@ -2916,7 +2916,7 @@ get_prop_batt_status(struct qpnp_chg_chip *chip)
 		if(chgr_sts & FAST_CHG_ON_IRQ)
 			return POWER_SUPPLY_STATUS_CHARGING;
 
-		pr_info("STATUS_CHARGING, but not TRKL_CHG & FAST_CHG ON STATUS\n");
+		pr_debug("STATUS_CHARGING, but not TRKL_CHG & FAST_CHG ON STATUS\n");
 		return POWER_SUPPLY_STATUS_CHARGING;
 	}
 
@@ -4002,7 +4002,7 @@ qpnp_eoc_work(struct work_struct *work)
 	qpnp_chg_read(chip, &chg_ctrl, qpnp_chg->chgr_base + CHGR_CHG_CTRL, 1);
 #endif
 	qpnp_chg_charge_en(chip, !chip->charging_disabled);
-		pr_info("%d %d\n", chg_ctrl, vbatdet );
+		pr_debug("%d %d\n", chg_ctrl, vbatdet );
 
 		if( ( chg_ctrl & 0x1 ) && ( chip->chg_done ) )
 		{
@@ -4027,10 +4027,10 @@ qpnp_eoc_work(struct work_struct *work)
 		return;
 	}
 
-	pr_info("chg_sts: 0x%x, batt_sts: 0x%x, buck_sts: 0x%x\n",
+	pr_debug("chg_sts: 0x%x, batt_sts: 0x%x, buck_sts: 0x%x\n",
 		chg_sts, batt_sts, buck_sts);
 
-	pr_info("vbat_det_low %lu vbat_det_hi %lu eoc_count %d \n", chg_sts & VBAT_DET_LOW_IRQ, chg_sts & VBAT_DET_HI_IRQ, eoc_count );
+	pr_debug("vbat_det_low %lu vbat_det_hi %lu eoc_count %d \n", chg_sts & VBAT_DET_LOW_IRQ, chg_sts & VBAT_DET_HI_IRQ, eoc_count );
 
 	if (!qpnp_chg_is_usb_chg_plugged_in(chip) &&
 			!qpnp_chg_is_dc_chg_plugged_in(chip)) {
@@ -4045,7 +4045,7 @@ qpnp_eoc_work(struct work_struct *work)
 		vbat_mv = get_prop_battery_voltage_now(chip) / 1000;
 		capacity = get_prop_capacity(chip);
 
-		pr_info ("eoc_count=%d   chg_sts & VBAT_DET_LOW_IRQ=%lu \n",
+		pr_debug("eoc_count=%d   chg_sts & VBAT_DET_LOW_IRQ=%lu \n",
 					eoc_count, chg_sts & VBAT_DET_LOW_IRQ);
 		if ( ( eoc_count == 1 ) && ( ( chg_sts & VBAT_DET_LOW_IRQ) == 1 ) && ( capacity >= 100 ) )
 		{
@@ -4075,14 +4075,14 @@ qpnp_eoc_work(struct work_struct *work)
 		}
 #endif
 
-		pr_info("ibat_ma = %d vbat_mv = %d term_current_ma = %d\n",
+		pr_debug("ibat_ma = %d vbat_mv = %d term_current_ma = %d\n",
 				ibat_ma, vbat_mv, chip->term_current);
 #ifdef CONFIG_LGE_PM
 		if ( (buck_sts & VDD_LOOP_IRQ) && ( eoc_status == 0 ) )
 			qpnp_chg_adjust_vddmax(chip, vbat_mv);
 #endif
 		if (!(buck_sts & VDD_LOOP_IRQ)) {
-			pr_info("Not in CV\n");
+			pr_debug("Not in CV\n");
 			count = 0;
 		} else if ((ibat_ma * -1) > chip->term_current) {
 			pr_info("Not at EOC, battery current too high\n");

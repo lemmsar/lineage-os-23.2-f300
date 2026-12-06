@@ -333,7 +333,7 @@ static int msm_hs_clock_vote(struct msm_hs_port *msm_uport)
 
 	mutex_lock(&msm_uport->clk_mutex);
 	if (1 == atomic_inc_return(&msm_uport->clk_count)) {
-		pr_err("%s: entering\n", __func__);
+		pr_debug("%s: entering\n", __func__);
 		MSM_HS_INFO("%s: QOS set 1\n", __func__);
 		pm_qos_update_request(&msm_uport->pm_qos, 1);
 		msm_hs_bus_voting(msm_uport, BUS_SCALING);

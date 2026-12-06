@@ -1539,7 +1539,7 @@ static void lp5521_run_led_pattern(int mode, struct lp5521_chip *chip)
 #endif
 	if (mode > num_patterns || !(chip->pdata->patterns)) {
 		chip->id_pattern_play = PATTERN_OFF;
-		LP5521_INFO_MSG("[%s] invalid pattern!", __func__);
+		pr_err("[LP5521] [%s] invalid pattern\n", __func__);
 		return;
 	}
 
@@ -1965,7 +1965,7 @@ static int lp5521_probe(struct i2c_client *client,
 #else
 	chip = devm_kzalloc(&client->dev, sizeof(*chip), GFP_KERNEL);
 	if (!chip) {
-		LP5521_INFO_MSG("[%s] Can not allocate memory!\n", __func__);
+		pr_err("[LP5521] [%s] cannot allocate memory\n", __func__);
 		return -ENOMEM;
 	}
 #endif
