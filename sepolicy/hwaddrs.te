@@ -1,5 +1,9 @@
 allow hwaddrs wifi_data_file:file create_file_perms;
 allow hwaddrs wifi_data_file:dir { search write add_name };
 
-# Existing address files are owned by Wi-Fi/Bluetooth after the first boot.
-allow hwaddrs self:capability { fowner fsetid };
+# getmac.c chmods /data/misc/bluetooth/bdaddr at every start, and init hands the file to
+# the bluetooth user once hwaddrs has run.
+allow hwaddrs self:capability fowner;
+# hwaddrs is not in the bluetooth group, so the kernel checks CAP_FSETID to keep a setgid
+# bit on that chmod. The mode it sets has none.
+dontaudit hwaddrs self:capability fsetid;
