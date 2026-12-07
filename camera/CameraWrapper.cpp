@@ -600,7 +600,7 @@ static int camera_get_camera_info(int camera_id, struct camera_info *info)
 {
     ALOGV("%s", __FUNCTION__);
     if (check_vendor_module())
-        return 0;
+        return -ENODEV;
     int rv = gVendorModule->get_camera_info(camera_id, info);
     if (rv)
         return rv;
