@@ -279,7 +279,8 @@ service adsprpcd /vendor/bin/adsprpcd
 service conn_init /vendor/bin/hwaddrs
     class core
     user root
-    group system
+    # /data/misc/bluetooth and /data/misc/wifi are 0770 and belong to bluetooth and wifi.
+    group system bluetooth wifi
     oneshot
 
 on property:init.svc.conn_init=stopped

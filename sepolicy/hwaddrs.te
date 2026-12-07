@@ -2,15 +2,11 @@ type hwaddrs, domain;
 type hwaddrs_exec, exec_type, vendor_file_type, file_type;
 init_daemon_domain(hwaddrs)
 
-# conn_init runs as root in the system group and writes the address files into
-# /data/misc/bluetooth and /data/misc/wifi, which are 0770 and owned by bluetooth and wifi.
-allow hwaddrs self:capability { dac_override };
-
 allow hwaddrs block_device:dir search;
 allow hwaddrs misc_block_device:blk_file r_file_perms;
 
 allow hwaddrs bluetooth_data_file:file create_file_perms;
 allow hwaddrs persist_file:file create_file_perms;
 
-allow hwaddrs bluetooth_data_file:dir { search write add_name };
-allow hwaddrs persist_file:dir { search write add_name };
+allow hwaddrs bluetooth_data_file:dir { search write add_name remove_name };
+allow hwaddrs persist_file:dir { search write add_name remove_name };
