@@ -42,6 +42,11 @@ PRODUCT_PROPERTY_OVERRIDES += \
     bluetooth.profile.pan.panu.enabled=true \
     bluetooth.profile.pbap.server.enabled=true
 
+# The SoC has no A2DP offload.
+PRODUCT_SYSTEM_PROPERTIES += \
+    persist.bluetooth.a2dp_offload.disabled=true \
+    ro.bluetooth.a2dp_offload.supported=false
+
 # Dalvik heap
 PRODUCT_PROPERTY_OVERRIDES += \
     dalvik.vm.heapstartsize=16m \
@@ -60,6 +65,11 @@ PRODUCT_PROPERTY_OVERRIDES += \
     debug.renderengine.backend=threaded \
     ro.surface_flinger.supports_background_blur=0
 
+# EGL driver of the blobs; the Adreno 330 has no Vulkan driver.
+PRODUCT_SYSTEM_PROPERTIES += \
+    ro.hardware.egl=adreno \
+    ro.vulkan.stub_incompatible_driver=true
+
 # Graphics memory: free buffer slots as soon as a layer gets a new buffer
 # (https://source.android.com/docs/core/graphics/reduce-consumption)
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -72,6 +82,11 @@ PRODUCT_PROPERTY_OVERRIDES += \
 # Fastbootd
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.fastbootd.available=true
+
+# Kernel: netd and the BPF loaders require kernel 5.4; the kernel carries the eBPF backport
+# they use.
+PRODUCT_SYSTEM_PROPERTIES += \
+    ro.bpf.kver_override=5.4.300
 
 # Media codecs
 PRODUCT_PROPERTY_OVERRIDES += \
