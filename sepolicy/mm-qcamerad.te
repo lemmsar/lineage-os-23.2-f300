@@ -1,8 +1,12 @@
 get_prop(mm-qcamerad, default_prop)
 
+# The daemon creates its sockets as /data/cam_socket<n>.
 allow mm-qcamerad system_data_root_file:dir w_dir_perms;
 allow mm-qcamerad system_data_root_file:sock_file { create unlink };
-allow mm-qcamerad vendor_file:file execmod; # for libmmcamera_faceproc
+
+# libmmcamera_imglib loads libmmcamera_faceproc.so, which has text relocations: the linker
+# writes to its code pages before it maps them executable again.
+allow mm-qcamerad vendor_file:file execmod;
 
 # The camera daemon reads persist.service.camera.aplus.
 get_prop(mm-qcamerad, camera_prop)
