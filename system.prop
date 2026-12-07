@@ -8,20 +8,11 @@ ro.telephony.default_network=9
 # One user only (memory)
 fw.max_users=1
 
-persist.bluetooth.a2dp_offload.disabled=true
-ro.bluetooth.a2dp_offload.supported=false
-
 # HFP without codec negotiation: the controller's PCM interface is set up for CVSD only.
 bluetooth.hfp.hf_features.config=134503
-
-ro.hardware.egl=adreno
-ro.vulkan.stub_incompatible_driver=true
 
 # Camera
 ro.camera.legacy_camera2_shim=true
 ro.camera.legacy.fixed_fps_ranges=true
 # The encoder cannot read the HAL's camera-source metadata buffers.
 ro.camera.record_force_yuv=true
-
-# netd and the BPF loaders require kernel 5.4; the kernel carries the eBPF backport they use.
-ro.bpf.kver_override=5.4.300
