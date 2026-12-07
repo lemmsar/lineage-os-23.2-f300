@@ -193,17 +193,20 @@ cmd_flash() {
   adb reboot
 }
 
+pinned_xml() {  # <scripts/manifest.py command> [<args>]: runs it on manifests/pinned.xml
+  (cd "$TOP" && python3 scripts/manifest.py "$1" manifests/pinned.xml "${@:2}")
+}
+
 # Every f300 project in pinned.xml must name a commit of its branch history in this clone. A pin
 # behind its branch tip is only reported, since the build uses the pin, not the tip.
 cmd_check() {
+  command -v python3 >/dev/null || die "python3 not found"
   prepare_clone
-  local line branch sha tip bad=0
-  while read -r line; do
-    branch=$(printf '%s\n' "$line" | sed -n 's/.* upstream="\([^"]*\)".*/\1/p')
-    sha=$(printf '%s\n' "$line" | sed -n 's/.* revision="\([0-9a-f]\{40\}\)".*/\1/p')
-    if [ -z "$branch" ] || [ -z "$sha" ]; then
-      say "cannot parse pin: $line"; bad=1; continue
-    fi
+  local pins branch sha tip bad=0
+  # manifest.py reports each pin it cannot parse and exits with 1; the other pins are still checked.
+  pins=$(pinned_xml pins) || bad=1
+  while read -r branch sha; do
+    [ -n "$branch" ] || continue  # the one empty line of an empty $pins
     if ! git -C "$TOP" cat-file -e "$sha^{commit}" 2>/dev/null; then
       say "pin for $branch ($sha) is not in this repository; was the branch rewritten?"; bad=1; continue
     fi
@@ -216,32 +219,24 @@ cmd_check() {
       say "$branch: pinned ${sha:0:12} is not in the branch history (tip ${tip:0:12})"; bad=1
     fi
   done <<EOF
-$(grep 'remote="f300"' "$TOP/manifests/pinned.xml")
+$pins
 EOF
   [ "$bad" = 0 ] || die "pin check failed"
 }
 
 cmd_pin() {
+  command -v python3 >/dev/null || die "python3 not found"
   prepare_clone
-  python3 - "$TOP" <<'PY'
-import re, subprocess, sys
-top = sys.argv[1]
-path = top + "/manifests/pinned.xml"
-s = open(path).read()
-def repin(m):
-    tag = m.group(0)
-    branch = re.search(r' upstream="([^"]+)"', tag)
-    if not branch or not re.search(r' revision="[0-9a-f]{40}"', tag):
-        sys.exit("cannot parse pin: " + tag)
-    branch = branch.group(1)
-    sha = subprocess.check_output(["git", "-C", top, "rev-parse", "refs/heads/" + branch], text=True).strip()
-    print("%-10s %s" % (branch, sha[:12]))
-    return re.sub(r' revision="[0-9a-f]{40}"', ' revision="%s"' % sha, tag)
-s, pins = re.subn(r'<project [^>]*remote="f300"[^>]*/?>', repin, s)
-if not pins:
-    sys.exit(path + ': no project with remote="f300"')
-open(path, "w").write(s)
-PY
+  local pins branch tip tips=()
+  pins=$(pinned_xml pins) || exit 1
+  while read -r branch _; do
+    tip=$(git -C "$TOP" rev-parse "refs/heads/$branch")
+    printf '%-10s %s\n' "$branch" "${tip:0:12}"
+    tips+=("$branch" "$tip")
+  done <<EOF
+$pins
+EOF
+  pinned_xml set-pins "${tips[@]}"
   say "manifests/pinned.xml updated; commit it so the next build uses it"
 }
 
