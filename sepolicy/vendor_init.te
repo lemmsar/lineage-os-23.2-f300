@@ -10,12 +10,16 @@ get_prop(vendor_init, baseband_prop)
 # sepolicy-legacy types vendor.rild.libpath without the vendor property attributes
 set_prop(vendor_init, vendor_rild_libpath_prop)
 
+# init.g2.rc: chown and chmod of /data/misc/bluetooth/bdaddr, mkdir of /data/misc/radio
 allow vendor_init bluetooth_data_file:file { setattr };
+allow vendor_init radio_core_data_file:dir { getattr setattr };
 
-domain_auto_trans(vendor_init, vendor_toolbox_exec, vendor_init)
+# init.g2.rc execs toybox_vendor restorecon -RF in vendor_init (exec with a seclabel) on
+# /persist, /persist-lg, /sns and /mpt. The stock ROM leaves types there that this policy
+# does not have, which the kernel reports as unlabeled.
+allow vendor_init vendor_toolbox_exec:file { entrypoint getattr open read execute map };
 allow vendor_init unlabeled:{ dir file } { getattr relabelfrom };
 allow vendor_init unlabeled:dir search;
-allow vendor_init radio_core_data_file:dir { getattr setattr };
 
 allow vendor_init proc_swappiness:file w_file_perms;
 allow vendor_init proc_vfs_cache_pressure:file w_file_perms;
