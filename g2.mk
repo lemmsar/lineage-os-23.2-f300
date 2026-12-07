@@ -51,8 +51,7 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.usb.host.xml:system/vendor/etc/permissions/android.hardware.usb.host.xml \
     frameworks/native/data/etc/android.hardware.wifi.direct.xml:system/vendor/etc/permissions/android.hardware.wifi.direct.xml \
     frameworks/native/data/etc/android.hardware.wifi.xml:system/vendor/etc/permissions/android.hardware.wifi.xml \
-    frameworks/native/data/etc/com.android.nfc_extras.xml:system/vendor/etc/permissions/com.android.nfc_extras.xml \
-    frameworks/native/data/etc/handheld_core_hardware.xml:system/vendor/etc/permissions/handheld_core_hardware.xml
+    frameworks/native/data/etc/com.android.nfc_extras.xml:system/vendor/etc/permissions/com.android.nfc_extras.xml
 
 # System properties
 include $(COMMON_PATH)/system_prop.mk
@@ -200,10 +199,6 @@ PRODUCT_COPY_FILES += \
     $(COMMON_PATH)/nfc/libnfc-nci.conf:system/vendor/etc/libnfc-nci.conf \
     $(COMMON_PATH)/nfc/nfcee_access.xml:system/etc/nfcee_access.xml
 
-# Offmode Charging
-PRODUCT_PACKAGES += \
-    charger_res_images
-
 # OMX
 PRODUCT_PACKAGES += \
     libc2dcolorconvert \
@@ -294,7 +289,6 @@ PRODUCT_PACKAGES += \
     android.hardware.wifi-service-lazy \
     libwpa_client \
     hostapd \
-    wificond \
     wpa_supplicant \
     wpa_supplicant.conf
 
