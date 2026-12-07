@@ -11,8 +11,6 @@
 /sys/devices/f9967000.i2c/i2c-0/0-0032/leds/R/brightness                             u:object_r:sysfs_leds:s0
 /sys/devices/f9967000.i2c/i2c-0/0-0032/leds/G/brightness                             u:object_r:sysfs_leds:s0
 /sys/devices/f9967000.i2c/i2c-0/0-0032/leds/B/brightness                             u:object_r:sysfs_leds:s0
-/sys/class/leds/button-backlight1/brightness                                         u:object_r:sysfs_leds:s0
-/sys/class/leds/button-backlight2/brightness                                         u:object_r:sysfs_leds:s0
 
 # VoLTE call state
 /(vendor|system/vendor)/bin/vss_volte_state                                           u:object_r:vss_volte_exec:s0
