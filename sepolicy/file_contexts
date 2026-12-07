@@ -1,7 +1,7 @@
 # sysfs - power_supply
 /sys/devices/qpnp-charger-14/power_supply/battery(/.*)?                    u:object_r:sysfs_batteryinfo:s0
 /sys/devices/qpnp-charger-14/power_supply/ac(/.*)?                         u:object_r:sysfs_batteryinfo:s0
-/sys/devices/qpnp-charger-14/power_supply/qpnp-dc(/.*)?                    u:object_r:sysfs_batteryinfo:s0
+/sys/devices/qpnp-charger-14/power_supply/wireless(/.*)?                   u:object_r:sysfs_batteryinfo:s0
 /sys/devices/qpnp-bms-10/power_supply/bms(/.*)?                            u:object_r:sysfs_batteryinfo:s0
 /sys/devices/platform/lge_battery_id\.[0-9]+/power_supply/battery_id(/.*)? u:object_r:sysfs_batteryinfo:s0
 
