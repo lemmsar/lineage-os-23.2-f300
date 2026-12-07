@@ -1,0 +1,23 @@
+# These daemons and HALs look up property names that nothing on this device sets, and the names
+# fall to the broad types below. None of the properties set in those types appears in the code the
+# processes map, so a denied read returns the same empty value as an allowed one.
+dontaudit {
+    hal_camera_default
+    hal_gnss_default
+    hal_graphics_allocator_default
+    hal_graphics_composer_default
+    hal_sensors_default
+    mediacodec
+    mm-qcamerad
+    netmgrd
+    qmuxd
+    rild
+    sensors
+    thermal-engine
+} default_prop:file r_file_perms;
+dontaudit { hal_gnss_default hal_graphics_composer_default } system_prop:file r_file_perms;
+dontaudit hal_audio_default audio_prop:file r_file_perms;
+dontaudit hal_camera_default persist_debug_prop:file r_file_perms;
+dontaudit qmuxd radio_prop:file r_file_perms;
+dontaudit { audioserver mediaserver } vendor_default_prop:file r_file_perms;
+dontaudit zygote bluetooth_prop:file r_file_perms;
