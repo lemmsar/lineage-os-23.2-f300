@@ -17,6 +17,10 @@
 
 $(call inherit-product-if-exists, vendor/lge/f300/f300-vendor.mk)
 
+# Security patch level of the vendor blobs
+PRODUCT_PROPERTY_OVERRIDES += \
+    ro.lineage.build.vendor_security_patch=2015-12-01
+
 # Overlays
 DEVICE_PACKAGE_OVERLAYS += \
     $(LOCAL_PATH)/overlay \
