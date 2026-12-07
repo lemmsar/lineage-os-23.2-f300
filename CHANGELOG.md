@@ -15,6 +15,18 @@
   with noop and takes 2.4 s with ROW.
 - Kernel log: the charger, vibrator, XO thermistor, watchdog and HS UART status prints are at debug
   level (about 70 lines a minute while charging).
+- netmgrd is stopped with SIGKILL at shutdown. It aborts on SIGTERM, so every reboot left a
+  netmgrd tombstone (47 of the 50 kept), which pushed app crash reports out.
+- SELinux: the denials our domains logged at every boot are gone. The device tree and the previous
+  kernel log in procfs are labeled, the camera and sensors HALs read their properties, the misc
+  partition belongs to root:system for misctrl and kcmdlinectrl, and the files TWRP leaves in
+  /cache/recovery are relabeled so system_server can remove them. What remains comes from Google
+  apps, other apps, storaged (platform policy) and an init.rc write to a queue attribute that is
+  read-only on kernel 3.4.
+- Camera wrapper: opening a camera no longer leaks the parameter slots, the camera id check no
+  longer allows one past the last camera, and an open without a camera name fails.
+- VoLTE: `sys.phhims.volte_call` returns to 0 when an IMS reconnect clears a pending hold swap; it
+  stayed 1 until the next call.
 
 ## 23.2-20261205 (security patch 2026-11-01)
 
