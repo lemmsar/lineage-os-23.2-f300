@@ -18,6 +18,12 @@ prebuilt_etc {
 }
 
 prebuilt_etc {
+    name: "init.g2.cache.rc",
+    src: "etc/init.g2.cache.rc",
+    sub_dir: "init",
+}
+
+prebuilt_etc {
     name: "init.g2.power.rc",
     src: "etc/init.g2.power.rc",
     sub_dir: "init/hw",

@@ -1,0 +1,6 @@
+# Installed in /system/etc/init: commands from /vendor run as vendor_init, which may not relabel
+# /cache.
+on post-fs
+    # TWRP writes /cache/recovery without labels, and the recursive restorecon in init.rc skips
+    # the tree while its stored hash matches; system_server then cannot remove the files.
+    restorecon --recursive --force /cache/recovery
