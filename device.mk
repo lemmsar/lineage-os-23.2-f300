@@ -203,6 +203,7 @@ PRODUCT_PACKAGES += \
 # Init
 PRODUCT_PACKAGES += \
     fstab.g2 \
+    init.g2.cache.rc \
     init.g2.rc \
     init.g2.power.rc \
     init.g2.usb.rc \
