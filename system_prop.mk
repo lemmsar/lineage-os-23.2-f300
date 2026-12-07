@@ -1,6 +1,4 @@
-#
-# System Properties for G2
-#
+# System properties that every G2 device shares; g2.mk includes this file.
 
 # Audio
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -16,18 +14,33 @@ PRODUCT_PROPERTY_OVERRIDES += \
     persist.vendor.audio.fluence.voicerec=false \
     ro.vendor.audio.sdk.fluencetype=fluence
 
-# Blur
+# The Bluetooth audio provider the audio service loads registers with servicemanager
 PRODUCT_PROPERTY_OVERRIDES += \
-    ro.surface_flinger.supports_background_blur=0
+    ro.vendor.audio.service.vndbinder=false
 
-# Graphics memory: free buffer slots as soon as a layer gets a new buffer
-# (https://source.android.com/docs/core/graphics/reduce-consumption)
+# Compress offload playback is off: it does not work.
 PRODUCT_PROPERTY_OVERRIDES += \
-    ro.surface_flinger.clear_slots_with_set_layer_buffer=true
+    audio.offload.disable=true \
+    audio.offload.buffer.size.kb=32 \
+    audio.offload.gapless.enabled=true \
+    audio.offload.video=true
 
 # Bluetooth
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.bt.bdaddr_path=/data/misc/bluetooth/bdaddr
+
+PRODUCT_PROPERTY_OVERRIDES += \
+    bluetooth.profile.a2dp.source.enabled=true \
+    bluetooth.profile.avrcp.target.enabled=true \
+    bluetooth.profile.gatt.enabled=true \
+    bluetooth.profile.hfp.ag.enabled=true \
+    bluetooth.profile.hid.device.enabled=true \
+    bluetooth.profile.hid.host.enabled=true \
+    bluetooth.profile.map.server.enabled=true \
+    bluetooth.profile.opp.enabled=true \
+    bluetooth.profile.pan.nap.enabled=true \
+    bluetooth.profile.pan.panu.enabled=true \
+    bluetooth.profile.pbap.server.enabled=true
 
 # Dalvik heap
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -44,7 +57,13 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.opengles.version=196608 \
     debug.hwui.use_buffer_age=false \
     debug.sf.disable_backpressure=1 \
-    debug.renderengine.backend=threaded
+    debug.renderengine.backend=threaded \
+    ro.surface_flinger.supports_background_blur=0
+
+# Graphics memory: free buffer slots as soon as a layer gets a new buffer
+# (https://source.android.com/docs/core/graphics/reduce-consumption)
+PRODUCT_PROPERTY_OVERRIDES += \
+    ro.surface_flinger.clear_slots_with_set_layer_buffer=true
 
 # DRM
 PRODUCT_PROPERTY_OVERRIDES += \
@@ -54,24 +73,17 @@ PRODUCT_PROPERTY_OVERRIDES += \
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.fastbootd.available=true
 
-# Media/offload
-# TODO: Re-enable when it works
-PRODUCT_PROPERTY_OVERRIDES += \
-    audio.offload.disable=true
-
+# Media codecs
 PRODUCT_PROPERTY_OVERRIDES += \
     debug.stagefright.omx_default_rank.sw-audio=1 \
-    debug.stagefright.omx_default_rank=0 \
-    audio.offload.buffer.size.kb=32 \
-    audio.offload.gapless.enabled=true \
-    audio.offload.video=true
+    debug.stagefright.omx_default_rank=0
 
 # NFC (system properties: vendor_init may not set nfc_prop)
 PRODUCT_SYSTEM_PROPERTIES += \
     nfc.app_log_level=2 \
     nfc.enable_protocol_log=0
 
-# Perf
+# Perf client library that the power HAL loads for hint sessions
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.vendor.extension_library=/vendor/lib/libqti-perfd-client.so
 
@@ -108,48 +120,31 @@ PRODUCT_PROPERTY_OVERRIDES += \
     ro.qti.sensors.vmd=false \
     ro.qti.sensors.wu=false
 
-# Sensor debugging
-# Valid settings (and presumably what they mean):
-#   0      - off
-#   1      - all the things
-#   V or v - verbose
-#   D or d - debug
-#   E or e - errors
-#   W or w - warnings
-#   I or i - info
-#
+# Sensor log levels: errors only
 PRODUCT_PROPERTY_OVERRIDES += \
     debug.qualcomm.sns.daemon=e \
-    debug.qualcomm.sns.libsensor1=e \
-    persist.sys.ssr.enable_debug=0
+    debug.qualcomm.sns.libsensor1=e
 
 # System properties: vendor_init may not set persist_debug_prop; the HALs can read it.
 PRODUCT_SYSTEM_PROPERTIES += \
     persist.debug.sensors.hal=e \
     persist.debug.ar.hal=e
 
+# Subsystem restart: init.g2.rc writes this to the enable_debug parameter of subsystem_restart.
+PRODUCT_PROPERTY_OVERRIDES += \
+    persist.sys.ssr.enable_debug=0
+
 # Vendor security patch level
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.lineage.build.vendor_security_patch=2015-12-01
 
-# Wifi
+# USB
+ifneq ($(TARGET_BUILD_VARIANT),user)
+PRODUCT_SYSTEM_PROPERTIES += \
+    persist.sys.usb.config=adb
+endif
+
+# Wifi: init.g2.rc enlarges the TCP receive window when ro.data.large_tcp_window_size is true.
 PRODUCT_PROPERTY_OVERRIDES += \
     ro.data.large_tcp_window_size=true \
     wifi.interface=wlan0
-
-# The Bluetooth audio provider the audio service loads registers with servicemanager
-PRODUCT_PROPERTY_OVERRIDES += \
-    ro.vendor.audio.service.vndbinder=false
-
-PRODUCT_PROPERTY_OVERRIDES += \
-    bluetooth.profile.a2dp.source.enabled=true \
-    bluetooth.profile.avrcp.target.enabled=true \
-    bluetooth.profile.gatt.enabled=true \
-    bluetooth.profile.hfp.ag.enabled=true \
-    bluetooth.profile.hid.device.enabled=true \
-    bluetooth.profile.hid.host.enabled=true \
-    bluetooth.profile.map.server.enabled=true \
-    bluetooth.profile.opp.enabled=true \
-    bluetooth.profile.pan.nap.enabled=true \
-    bluetooth.profile.pan.panu.enabled=true \
-    bluetooth.profile.pbap.server.enabled=true

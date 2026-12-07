@@ -69,11 +69,6 @@ PRODUCT_COMPRESSED_APEX := false
 PRODUCT_COPY_FILES += \
     $(COMMON_PATH)/configs/ld.config.txt:$(TARGET_COPY_OUT_SYSTEM)/etc/swcodec/ld.config.txt
 
-ifneq ($(TARGET_BUILD_VARIANT),user)
-PRODUCT_SYSTEM_PROPERTIES += \
-    persist.sys.usb.config=adb
-endif
-
 # Audio
 PRODUCT_PACKAGES += \
     android.hardware.audio.service \
