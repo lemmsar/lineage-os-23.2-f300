@@ -23,8 +23,8 @@ struct DeviceQuirks {
     bool rearVideoCaf = false;
 };
 
-// The fix-ups parse and flatten every string, as CameraParameters did before them: the result
-// comes back sorted by key even when no rule changes a value.
+// Both fix-ups parse and flatten the whole string with ParameterMap: the result comes back sorted
+// by key and without repeated keys even when no rule changes a value.
 
 // The parameters get_parameters returns to the app, from those of the vendor HAL.
 std::string fixGetParameters(int cameraId, const std::string &vendorParameters);
