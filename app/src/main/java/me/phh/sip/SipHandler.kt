@@ -4794,6 +4794,11 @@ fun onWfcDisabled(reason: String) {
             field = value
             refreshVolteCallState()
         }
+    private var pendingSwapHeldActiveCall: Call? = null
+        set(value) {
+            field = value
+            refreshVolteCallState()
+        }
 
     private fun hasCallInAnySlot(): Boolean =
         currentCall != null || heldForegroundCall != null || pendingSwapHeldActiveCall != null
@@ -4815,7 +4820,6 @@ fun onWfcDisabled(reason: String) {
         )
     }
 
-    private var pendingSwapHeldActiveCall: Call? = null
     private var pendingOutgoingInvite: PendingOutgoingInvite? = null
     private var pendingWaitingInvite: PendingWaitingInvite? = null
     private fun logDuplicateOutgoingConnectedOnce(callId: String, reason: String) {
