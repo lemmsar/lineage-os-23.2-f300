@@ -19,6 +19,7 @@ Path | Contents
 `system_prop.mk` | System and vendor properties; `g2.mk` includes it.
 `nfc.mk` | The Broadcom NFC controller; `g2.mk` inherits it.
 `overlay/` | Resource overlays. The device overlays come first in `DEVICE_PACKAGE_OVERLAYS` and win.
+`Android.bp` | The `libstdc++.so` link that the blobs need among the vendor libraries.
 `Android.mk` | Links in `/vendor/firmware` to the firmware images on `/firmware` and the audio calibration in `/data/misc/audio`.
 `board-info.txt`, `config.fs` | Trustzone versions the OTA package accepts; vendor AIDs and the owners of the root folders.
 `configs/`, `gps/etc/`, `nfc/`, `seccomp/` | Configuration files that `g2.mk` installs.
