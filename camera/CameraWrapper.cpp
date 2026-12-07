@@ -681,12 +681,10 @@ static int close_wrapped_device(hw_device_t *device)
         goto done;
     }
 
-    for (int i = 0; i < camera_get_number_of_cameras(); i++) {
-        if (fixed_set_params[i])
-            free(fixed_set_params[i]);
-    }
-
     wrapper_dev = (wrapper_camera_device_t*) device;
+
+    free(fixed_set_params[wrapper_dev->id]);
+    fixed_set_params[wrapper_dev->id] = NULL;
 
     {
         VendorCallScope scope("close");
@@ -741,20 +739,22 @@ static int open_wrapped_device(const hw_module_t *module, const char *name,
         cameraid = atoi(name);
         num_cameras = gVendorModule->get_number_of_cameras();
 
-        fixed_set_params = (char **) malloc(sizeof(char *) * num_cameras);
-        if (!fixed_set_params) {
-            ALOGE("parameter memory allocation fail");
-            rv = -ENOMEM;
-            goto fail;
-        }
-        memset(fixed_set_params, 0, sizeof(char *) * num_cameras);
-
-        if (cameraid > num_cameras) {
+        if (cameraid < 0 || cameraid >= num_cameras) {
             ALOGE("camera service provided cameraid out of bounds, "
                     "cameraid = %d, num supported = %d",
                     cameraid, num_cameras);
             rv = -EINVAL;
             goto fail;
+        }
+
+        // One slot per camera, kept for the life of the process; close frees the string.
+        if (!fixed_set_params) {
+            fixed_set_params = (char **) calloc(num_cameras, sizeof(char *));
+            if (!fixed_set_params) {
+                ALOGE("parameter memory allocation fail");
+                rv = -ENOMEM;
+                goto fail;
+            }
         }
 
         camera_device = (wrapper_camera_device_t*)malloc(sizeof(*camera_device));
@@ -839,6 +839,8 @@ fail:
 static int camera_device_open(const hw_module_t *module, const char *name,
         hw_device_t **device)
 {
+    if (name == NULL || device == NULL)
+        return -EINVAL;
     torch_camera_opening();
     int rv = open_wrapped_device(module, name, device);
     if (rv || *device == NULL)
