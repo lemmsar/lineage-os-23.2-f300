@@ -66,6 +66,7 @@ PRODUCT_BUILD_RECOVERY_IMAGE := true
 # Decompressed APEXes on /data need dm-verity, which kernel 3.4 lacks.
 PRODUCT_COMPRESSED_APEX := false
 
+# Linker configuration that init.g2.rc bind-mounts into the swcodec APEX
 PRODUCT_COPY_FILES += \
     $(COMMON_PATH)/configs/ld.config.txt:$(TARGET_COPY_OUT_SYSTEM)/etc/swcodec/ld.config.txt
 
