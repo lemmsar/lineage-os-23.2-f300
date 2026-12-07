@@ -29,3 +29,5 @@ ro.build.expect.trustzone       u:object_r:vendor_init_config_prop:s0
 ro.fastbootd.available          u:object_r:recovery_config_prop:s0
 # Settings and the LineageOS platform service read it with ro.vendor.build.security_patch.
 ro.lineage.build.vendor_security_patch u:object_r:vendor_security_patch_level_prop:s0
+# libbt-vendor in the Bluetooth HAL reads it; nothing sets it.
+ro.rfkilldisabled               u:object_r:exported_bluetooth_prop:s0
