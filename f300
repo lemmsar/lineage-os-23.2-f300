@@ -230,11 +230,16 @@ path = top + "/manifests/pinned.xml"
 s = open(path).read()
 def repin(m):
     tag = m.group(0)
-    branch = re.search(r' upstream="([^"]+)"', tag).group(1)
+    branch = re.search(r' upstream="([^"]+)"', tag)
+    if not branch or not re.search(r' revision="[0-9a-f]{40}"', tag):
+        sys.exit("cannot parse pin: " + tag)
+    branch = branch.group(1)
     sha = subprocess.check_output(["git", "-C", top, "rev-parse", "refs/heads/" + branch], text=True).strip()
     print("%-10s %s" % (branch, sha[:12]))
     return re.sub(r' revision="[0-9a-f]{40}"', ' revision="%s"' % sha, tag)
-s = re.sub(r'<project [^>]*remote="f300"[^>]*/>', repin, s)
+s, pins = re.subn(r'<project [^>]*remote="f300"[^>]*/?>', repin, s)
+if not pins:
+    sys.exit(path + ': no project with remote="f300"')
 open(path, "w").write(s)
 PY
   say "manifests/pinned.xml updated; commit it so the next build uses it"
