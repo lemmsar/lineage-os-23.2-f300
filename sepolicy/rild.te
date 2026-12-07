@@ -5,7 +5,10 @@ get_prop(rild, vendor_rild_libpath_prop)
 get_prop(rild, vendor_data_prop)
 get_prop(rild, vendor_qmi_prop)
 
-allow rild radio_core_data_file:file { create_file_perms open rw_file_perms getattr ioctl lock unlink };
-allow rild radio_core_data_file:dir { search open remove_name add_name rw_dir_perms };
+# libril-qc-qmi-1 keeps qcril.db (SQLite, with its journal), ril_log and
+# validation_result_sub<n>.xml in /data/misc/radio.
+allow rild radio_core_data_file:file create_file_perms;
+allow rild radio_core_data_file:dir rw_dir_perms;
 
+# qcril stats /data/misc on its way to /data/misc/radio.
 allow rild system_data_file:dir getattr;
