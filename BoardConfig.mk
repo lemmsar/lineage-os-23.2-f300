@@ -21,8 +21,6 @@ TARGET_OTA_ASSERT_DEVICE := galbi,f300,vu3
 
 G2_DTS_TARGET := msm8974-vu3-kr
 
-TARGET_SPECIFIC_HEADER_PATH := device/lge/g2-common/include
-
 # Architecture
 TARGET_ARCH := arm
 TARGET_ARCH_VARIANT := armv7-a-neon
