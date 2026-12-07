@@ -32,7 +32,6 @@
 
 // Validates the contents of the given file
 int checkAddr(char* filepath, int key) {
-	chmod(filepath,S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
 	char charbuf[17];
 	int i, notallzeroes = 0, ret = 0;
 	int checkfd = open(filepath, O_RDONLY);
@@ -72,6 +71,13 @@ int readMiscAddr(off_t offset, uint8_t* macbytes) {
 	return ret;
 }
 
+// Creates filepath anew. hwaddrs owns the new file, so it can write it and set its mode without
+// CAP_DAC_OVERRIDE or CAP_FOWNER; init hands bdaddr to the bluetooth user afterwards.
+int createAddrFile(char* filepath) {
+	unlink(filepath);
+	return open(filepath, O_WRONLY|O_CREAT|O_EXCL, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+}
+
 // Writes a file using an address from the misc partition
 // Generates a random address if the one read contains only zeroes or cannot be read
 void writeAddr(char* filepath, off_t offset, int key) {
@@ -94,7 +100,7 @@ void writeAddr(char* filepath, off_t offset, int key) {
 		macbytes[5] = (uint8_t) rand() % 256;
 	}
 
-	writefd = open(filepath, O_WRONLY|O_CREAT|O_TRUNC, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+	writefd = createAddrFile(filepath);
 	if (writefd < 0) return;
 
 	if (key == 1) write(writefd, "cur_etheraddr=", 14);
@@ -113,7 +119,7 @@ void copyAddr(char* source, char* dest) {
 
 	if (sourcefd < 0) return; // doesn't exist/error
 
-	destfd = open(dest, O_WRONLY|O_CREAT|O_TRUNC, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+	destfd = createAddrFile(dest);
 	if (destfd < 0) {
 		close(sourcefd);
 		return;
