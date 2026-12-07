@@ -1,1 +1,5 @@
 allow vendor_init sysfs_charging_control:file { getattr setattr };
+
+# vss_volte_state.rc triggers on sys.phhims.volte_call, which PhhIms sets as a system_prop. init
+# drops a trigger of a vendor init script on a property that vendor_init cannot read.
+get_prop(vendor_init, system_prop)
