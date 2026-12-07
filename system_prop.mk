@@ -119,7 +119,6 @@ PRODUCT_PROPERTY_OVERRIDES += \
 #   I or i - info
 #
 PRODUCT_PROPERTY_OVERRIDES += \
-    debug.qualcomm.sns.hal=e \
     debug.qualcomm.sns.daemon=e \
     debug.qualcomm.sns.libsensor1=e \
     persist.sys.ssr.enable_debug=0
