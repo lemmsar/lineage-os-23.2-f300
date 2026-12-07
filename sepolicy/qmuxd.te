@@ -1,4 +1,3 @@
 get_prop(qmuxd, radio_prop)
-get_prop(qmuxd, default_prop)
 # persist.data.qmi.adb_logmask
 get_prop(qmuxd, vendor_qmi_prop)

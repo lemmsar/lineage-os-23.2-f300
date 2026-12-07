@@ -1,3 +1,2 @@
-get_prop(sensors, default_prop)
 # libqmi_client_qmux reads persist.data.qmi.adb_logmask.
 get_prop(sensors, vendor_qmi_prop)

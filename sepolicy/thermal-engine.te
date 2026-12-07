@@ -1,4 +1,3 @@
-get_prop(thermal-engine, default_prop)
 # libqmi_client_qmux reads persist.data.qmi.adb_logmask.
 get_prop(thermal-engine, vendor_qmi_prop)
 allow thermal-engine power_service:service_manager find;
