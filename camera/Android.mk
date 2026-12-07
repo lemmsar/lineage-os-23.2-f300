@@ -4,7 +4,8 @@ include $(CLEAR_VARS)
 LOCAL_SRC_FILES := \
     CameraWrapper.cpp \
     ParameterFixups.cpp \
-    ParameterMap.cpp
+    ParameterMap.cpp \
+    Torch.cpp
 
 ifeq ($(TARGET_DEVICE),f300)
 LOCAL_CFLAGS += -DCAMERA_USE_VIDEO_CAF

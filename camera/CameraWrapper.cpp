@@ -30,9 +30,6 @@
 #include <hardware/hardware.h>
 #include <hardware/camera.h>
 
-#include <fcntl.h>
-#include <unistd.h>
-
 #include <chrono>
 #include <list>
 #include <mutex>
@@ -40,6 +37,7 @@
 #include <thread>
 
 #include "ParameterFixups.h"
+#include "Torch.h"
 
 static android::Mutex gCameraWrapperLock;
 static camera_module_t *gVendorModule = 0;
@@ -65,8 +63,6 @@ static int camera_device_open(const hw_module_t *module, const char *name,
         hw_device_t **device);
 static int camera_get_number_of_cameras(void);
 static int camera_get_camera_info(int camera_id, struct camera_info *info);
-static int camera_set_module_callbacks(const camera_module_callbacks_t *callbacks);
-static int camera_set_torch_mode(const char *camera_id, bool enabled);
 static int camera_device_close(hw_device_t *device);
 
 static struct hw_module_methods_t camera_module_methods = {
@@ -167,98 +163,6 @@ static int check_vendor_module()
     if (rv)
         ALOGE("failed to open vendor camera module");
     return rv;
-}
-
-// The rear flash LED is also the torch; the HAL owns it while a camera is open.
-static const char kTorchCameraId[] = "0";
-static const char kTorchBrightnessPath[] = "/sys/class/leds/torch-light/brightness";
-
-static std::mutex gTorchLock;  // guards the three variables below
-static const camera_module_callbacks_t *gModuleCallbacks = NULL;
-static bool gTorchOn = false;
-static int gOpenCameras = 0;
-
-static int write_torch_brightness(bool on)
-{
-    int fd = open(kTorchBrightnessPath, O_WRONLY | O_CLOEXEC);
-    if (fd < 0) {
-        int err = errno;
-        ALOGE("%s: cannot open %s: %s", __FUNCTION__, kTorchBrightnessPath, strerror(err));
-        return -err;
-    }
-    const char *value = on ? "255" : "0";
-    ssize_t len = write(fd, value, strlen(value));
-    int err = errno;
-    close(fd);
-    if (len < 0) {
-        ALOGE("%s: cannot write %s: %s", __FUNCTION__, kTorchBrightnessPath, strerror(err));
-        return -err;
-    }
-    return 0;
-}
-
-// Called without gTorchLock held: the provider forwards the status to cameraserver.
-static void report_torch_status(int status)
-{
-    const camera_module_callbacks_t *callbacks;
-    {
-        std::lock_guard<std::mutex> lock(gTorchLock);
-        callbacks = gModuleCallbacks;
-    }
-    if (callbacks && callbacks->torch_mode_status_change)
-        callbacks->torch_mode_status_change(callbacks, kTorchCameraId, status);
-}
-
-static int camera_set_module_callbacks(const camera_module_callbacks_t *callbacks)
-{
-    std::lock_guard<std::mutex> lock(gTorchLock);
-    gModuleCallbacks = callbacks;
-    // A torch left on by a provider that died has no owner any more.
-    write_torch_brightness(false);
-    gTorchOn = false;
-    return 0;
-}
-
-static int camera_set_torch_mode(const char *camera_id, bool enabled)
-{
-    if (!camera_id || strcmp(camera_id, kTorchCameraId))
-        return -ENOSYS;
-    {
-        std::lock_guard<std::mutex> lock(gTorchLock);
-        if (gOpenCameras > 0)
-            return -EBUSY;
-        int rv = write_torch_brightness(enabled);
-        if (rv)
-            return rv;
-        gTorchOn = enabled;
-    }
-    report_torch_status(enabled ? TORCH_MODE_STATUS_AVAILABLE_ON
-                                : TORCH_MODE_STATUS_AVAILABLE_OFF);
-    return 0;
-}
-
-static void torch_camera_opening()
-{
-    {
-        std::lock_guard<std::mutex> lock(gTorchLock);
-        gOpenCameras++;
-        if (gTorchOn) {
-            write_torch_brightness(false);
-            gTorchOn = false;
-        }
-    }
-    report_torch_status(TORCH_MODE_STATUS_NOT_AVAILABLE);
-}
-
-static void torch_camera_closed()
-{
-    bool available;
-    {
-        std::lock_guard<std::mutex> lock(gTorchLock);
-        available = --gOpenCameras == 0;
-    }
-    if (available)
-        report_torch_status(TORCH_MODE_STATUS_AVAILABLE_OFF);
 }
 
 /*******************************************************************
