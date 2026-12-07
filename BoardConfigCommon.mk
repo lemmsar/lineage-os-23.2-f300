@@ -111,6 +111,22 @@ include device/qcom/sepolicy-legacy/sepolicy.mk
 BOARD_SEPOLICY_DIRS += \
     $(COMMON_PATH)/sepolicy
 
+# The policy fails the neverallow checks, which would stop a user build (sepolicy.mk above
+# already turns them off for userdebug and eng):
+# - device/qcom/sepolicy-legacy grants most of the violations: dataservice_app,
+#   qti-testscripts, mdtp, cnd, init_shell and the app rules, and it declares property
+#   types without the system or vendor attribute (boot_animation_prop,
+#   vendor_rild_libpath_prop, debug_gralloc_prop).
+# - This policy keeps what the prebuilt blobs need: daemons and HALs reading property
+#   names that have no vendor label (default_prop, system_prop, persist_debug_prop,
+#   radio_prop, audio_prop, camera_prop) and audioserver, mediaserver and zygote reading
+#   vendor_default_prop and bluetooth_prop; files in core data directories
+#   (/data/misc/bluetooth, /data/misc/wifi, /data/misc/radio, /data/nfc, /data/system,
+#   /data/cam_socket<n>); execmod for libmmcamera_faceproc; netmgrd running ip, iptables
+#   and ndc from /system; hwaddrs reading the misc partition as root;
+#   gsm.version.baseband, which radio and set_baseband both set; com.qualcomm.qcrilmsgtunnel
+#   connecting to the rild socket; the camera HAL and the composer looking up the
+#   allocator service; init.g2.rc running toybox_vendor restorecon in vendor_init.
 SELINUX_IGNORE_NEVERALLOWS := true
 
 # Wi-Fi
