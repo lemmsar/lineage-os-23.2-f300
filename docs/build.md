@@ -95,7 +95,8 @@ This follows the branch heads, so patches may stop applying when LineageOS moves
 
 `./f300 test` runs `python3 -m unittest discover -s scripts/tests` on any host with Python 3: no
 Docker, network or phone. The tests feed synthetic data to `zip2img.py`, `twrp-image.py`,
-`repin.py` and the legacy patch list of `apply-patches.sh`, using the standard library only.
+`manifest.py`, `repin.py` and the legacy patch list of `apply-patches.sh`, using the standard
+library only.
 `./f300 test -v` names each test.
 
 ## Logs across boots

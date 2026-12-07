@@ -24,7 +24,8 @@ def heads(**commits):
 
 
 class Repin(unittest.TestCase):
-    """Runs a copy of the script, which rewrites manifests/pinned.xml next to its scripts/."""
+    """Runs a copy of the script and of the module it imports; the script rewrites
+    manifests/pinned.xml next to its scripts/."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -32,8 +33,9 @@ class Repin(unittest.TestCase):
         self.dir = tmp.name
         os.mkdir(os.path.join(self.dir, "scripts"))
         os.mkdir(os.path.join(self.dir, "manifests"))
+        for name in ("repin.py", "manifest.py"):
+            shutil.copy(os.path.join(SCRIPTS, name), os.path.join(self.dir, "scripts", name))
         self.script = os.path.join(self.dir, "scripts", "repin.py")
-        shutil.copy(os.path.join(SCRIPTS, "repin.py"), self.script)
         self.pinned = os.path.join(self.dir, "manifests", "pinned.xml")
 
     def repin(self, heads_text, pinned=PINNED.format(**PINS)):
@@ -73,6 +75,14 @@ class Repin(unittest.TestCase):
                          "0 pins changed\nnot in manifests/pinned.xml, add it by hand: external/new\n")
         self.assertEqual(text, PINNED.format(**PINS))
 
+    def test_commented_out(self):
+        tag = '<project name="LineageOS/android_art" path="art" revision="{art}"'
+        pinned = PINNED.replace(tag, "<!-- " + tag).replace('groups="pdk"/>', 'groups="pdk"/> -->')
+        p, text = self.repin(heads(**dict(PINS, art="1" * 40)), pinned.format(**PINS))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout, "0 pins changed\nnot in manifests/pinned.xml, add it by hand: art\n")
+        self.assertEqual(text, pinned.format(**PINS))
+
     def test_f300_untouched(self):
         p, text = self.repin(heads(**dict(PINS, device="9" * 40)))
         self.assertEqual(p.stdout, "0 pins changed\n")
@@ -99,6 +109,16 @@ class Repin(unittest.TestCase):
         self.assertEqual(p.stdout, "1 pins changed\n"
                          f"skipped, no revision or path attribute to pin: {misc}\n")
         self.assertEqual(text, pinned.format(**dict(PINS, art="1" * 40)))
+
+    def test_malformed_manifest(self):
+        pinned = PINNED.replace('clone-depth="1"', "clone-depth=1").format(**PINS)
+        p, text = self.repin(heads(**dict(PINS, art="1" * 40)), pinned)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(p.stdout, "")
+        self.assertEqual(p.stderr, "manifests/pinned.xml: line 9: attributes do not parse: "
+                         f'<project name="platform/prebuilts/tools" revision="{PINS["tools"]}" '
+                         "clone-depth=1/>\n")
+        self.assertEqual(text, pinned)
 
     def test_bad_commit(self):
         p, text = self.repin(heads(**dict(PINS, art="main")))
