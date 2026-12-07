@@ -13,12 +13,12 @@ by ./f300 pin) gets the commit of its path. Projects missing from the heads file
 and projects with neither a revision nor a path attribute are skipped; they and the projects only
 the heads file has are listed, to pin, add or remove by hand.
 """
-import os, re, sys
+import os, sys
+
+import manifest
 
 TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PINNED = os.path.join(TOP, "manifests", "pinned.xml")
-TAG = re.compile(r"<project\b[^>]*?/?>")
-ATTR = re.compile(r'\s([\w-]+)="([^"]*)"')
 
 
 def main(heads_path: str) -> None:
@@ -27,40 +27,29 @@ def main(heads_path: str) -> None:
         for line in f:
             if line.strip():
                 path, commit = line.split()
-                if not re.fullmatch(r"[0-9a-f]{40}", commit):
+                if not manifest.COMMIT.fullmatch(commit):
                     sys.exit(f"{heads_path}: not a commit id for {path}: {commit}")
                 heads[path] = commit
-    with open(PINNED) as f:
-        text = f.read()
-    seen, changes, missing, skipped = set(), 0, [], []
-
-    def repin(m):
-        nonlocal changes
-        tag = m.group(0)
-        attrs = dict(ATTR.findall(tag))
-        path = attrs.get("path", attrs.get("name"))
+    text = manifest.read(PINNED)
+    try:
+        projects = manifest.parse_projects(text)
+    except manifest.ManifestError as e:
+        sys.exit(f"manifests/pinned.xml: {e}")
+    seen, revisions, missing, skipped = set(), [], [], []
+    for project in projects:
+        path = project.path
         seen.add(path)
-        if attrs.get("remote") == "f300":
-            return tag
+        if project.remote == manifest.F300_REMOTE:
+            continue
         if path not in heads:
             missing.append(path)
-            return tag
-        if attrs.get("revision") == heads[path]:
-            return tag
-        if "revision" in attrs:
-            new = re.sub(r'\srevision="[^"]*"', f' revision="{heads[path]}"', tag, count=1)
-        else:
-            new = tag.replace(" path=", f' revision="{heads[path]}" path=', 1)
-        if new == tag:
-            skipped.append(path)
-        else:
-            changes += 1
-        return new
-
-    text = TAG.sub(repin, text)
-    with open(PINNED, "w") as f:
-        f.write(text)
-    print(f"{changes} pins changed")
+        elif project.revision != heads[path]:
+            if project.can_set_revision:
+                revisions.append((project, heads[path]))
+            else:
+                skipped.append(path)
+    manifest.write(PINNED, manifest.set_revisions(text, revisions))
+    print(f"{len(revisions)} pins changed")
     for path in skipped:
         print(f"skipped, no revision or path attribute to pin: {path} {heads[path]}")
     for path in missing:
