@@ -81,8 +81,14 @@
 /sys/devices/virtual/net(/.*)?                     u:object_r:sysfs_net:s0
 
 # sysfs - power_supply
+# The health HAL reads every supply that /sys/class/power_supply lists, and the platform lets it
+# read only sysfs_batteryinfo, so every supply the kernel registers needs this label. 1-002d is
+# the smb349 charger of the G2 boards that enable it; a device tree that uses the qpnp charger
+# labels its supplies.
 /sys/devices/f9923000\.i2c/i2c-1/1-002d/power_supply/battery(/.*)? u:object_r:sysfs_batteryinfo:s0
 /sys/devices/f9923000\.i2c/i2c-1/1-002d/power_supply/ac(/.*)?      u:object_r:sysfs_batteryinfo:s0
+# dwc3-msm registers the usb supply; thermal-engine also reads its type and current_max.
+/sys/devices/f9200000\.qcom,ssusb/power_supply/usb(/.*)?           u:object_r:sysfs_batteryinfo:s0
 
 # TimeKeep
 /sys/devices/qpnp-rtc-[0-9]+/rtc/rtc0(/.*)?         u:object_r:sysfs_rtc:s0
