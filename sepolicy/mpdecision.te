@@ -1,1 +1,2 @@
-get_prop(mpdecision, default_prop)
+# The blob reads ro.qualcomm.perf.cores_online.
+get_prop(mpdecision, vendor_mpdecision_prop)

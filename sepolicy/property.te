@@ -1,0 +1,3 @@
+# Properties the F300 blobs read and nothing sets
+vendor_internal_prop(vendor_mpdecision_prop)
+vendor_internal_prop(vendor_thermal_engine_prop)

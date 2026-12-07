@@ -1,3 +1,10 @@
 # Read by CameraManager in every app process
 ro.camera.legacy_camera2_shim u:object_r:config_prop:s0 exact bool
 ro.camera.legacy.fixed_fps_ranges u:object_r:config_prop:s0 exact bool
+
+# mpdecision
+ro.qualcomm.perf.cores_online u:object_r:vendor_mpdecision_prop:s0 exact string
+
+# thermal-engine
+sys.thermald_miti_off         u:object_r:vendor_thermal_engine_prop:s0 exact string
+persist.sys.thermald_miti_off u:object_r:vendor_thermal_engine_prop:s0 exact string

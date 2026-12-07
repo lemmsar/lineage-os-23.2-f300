@@ -1,1 +1,2 @@
-get_prop(thermal-engine, system_prop)
+# The blob reads sys.thermald_miti_off and persist.sys.thermald_miti_off.
+get_prop(thermal-engine, vendor_thermal_engine_prop)
