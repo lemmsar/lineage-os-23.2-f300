@@ -2,7 +2,8 @@ LOCAL_PATH := $(call my-dir)
 include $(CLEAR_VARS)
 
 LOCAL_SRC_FILES := \
-    CameraWrapper.cpp
+    CameraWrapper.cpp \
+    ParameterFixups.cpp
 
 ifeq ($(TARGET_DEVICE),f300)
 LOCAL_CFLAGS += -DCAMERA_USE_VIDEO_CAF

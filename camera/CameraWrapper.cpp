@@ -27,10 +27,8 @@
 #include <cutils/log.h>
 
 #include <utils/threads.h>
-#include <utils/String8.h>
 #include <hardware/hardware.h>
 #include <hardware/camera.h>
-#include <camera/CameraParameters.h>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -38,7 +36,10 @@
 #include <chrono>
 #include <list>
 #include <mutex>
+#include <string>
 #include <thread>
+
+#include "ParameterFixups.h"
 
 static android::Mutex gCameraWrapperLock;
 static camera_module_t *gVendorModule = 0;
@@ -157,113 +158,6 @@ static int check_vendor_module()
     if (rv)
         ALOGE("failed to open vendor camera module");
     return rv;
-}
-
-static const char *KEY_EXPOSURE_TIME = "exposure-time";
-static const char *KEY_EXPOSURE_TIME_VALUES = "exposure-time-values";
-
-static char *camera_fixup_getparams(int id, const char *settings)
-{
-    bool videoMode = false;
-    const char *exposureTimeValues = "0,1,500000,1000000,2000000,4000000,8000000,16000000,32000000,64000000";
-    const char *supportedSceneModes = "auto,asd,landscape,snow,beach,sunset,night,portrait,backlight,sports,steadyphoto,flowers,candlelight,fireworks,party,night-portrait,theatre,action,AR";
-
-    android::CameraParameters params;
-    params.unflatten(android::String8(settings));
-
-#if !LOG_NDEBUG
-    ALOGV("%s: original parameters:", __FUNCTION__);
-    params.dump();
-#endif
-
-    if (params.get(android::CameraParameters::KEY_RECORDING_HINT)) {
-        videoMode = (!strcmp(params.get(
-                android::CameraParameters::KEY_RECORDING_HINT), "true"));
-    }
-
-    if (!videoMode) {
-        /* Back camera */
-        if (id == 0) {
-            /* Set supported exposure time values */
-            params.set(KEY_EXPOSURE_TIME_VALUES, exposureTimeValues);
-        }
-
-        /* Front camera */
-        if (id == 1) {
-            /* Remove HDR scene mode */
-            params.set(android::CameraParameters::KEY_SUPPORTED_SCENE_MODES,
-                    supportedSceneModes);
-        }
-    }
-
-#if !LOG_NDEBUG
-    ALOGV("%s: fixed parameters:", __FUNCTION__);
-    params.dump();
-#endif
-
-    android::String8 strParams = params.flatten();
-    char *ret = strdup(strParams.c_str());
-
-    return ret;
-}
-
-static char *camera_fixup_setparams(int id, const char *settings)
-{
-    bool videoMode = false;
-    bool slowShutterMode = false;
-
-    android::CameraParameters params;
-    params.unflatten(android::String8(settings));
-
-#if !LOG_NDEBUG
-    ALOGV("%s: original parameters:", __FUNCTION__);
-    params.dump();
-#endif
-
-    if (params.get(android::CameraParameters::KEY_RECORDING_HINT)) {
-        videoMode = (!strcmp(params.get(
-                android::CameraParameters::KEY_RECORDING_HINT), "true"));
-    }
-
-    if (params.get(KEY_EXPOSURE_TIME)) {
-        slowShutterMode = (strcmp(params.get(KEY_EXPOSURE_TIME), "0"));
-    }
-
-#ifdef CAMERA_USE_VIDEO_CAF
-    // Camera2 a1ec04a9f uses picture/touch AF during video preview. The legacy
-    // f300 HAL never completes those scans with recording-hint=true; use its
-    // native video CAF path, including its real focus-result callback.
-    const char *focusMode = params.get(android::CameraParameters::KEY_FOCUS_MODE);
-    if (videoMode && id == 0 && focusMode &&
-            (!strcmp(focusMode, android::CameraParameters::FOCUS_MODE_AUTO) ||
-             !strcmp(focusMode, android::CameraParameters::FOCUS_MODE_CONTINUOUS_PICTURE))) {
-        params.set(android::CameraParameters::KEY_FOCUS_MODE,
-                android::CameraParameters::FOCUS_MODE_CONTINUOUS_VIDEO);
-    }
-#endif
-
-    /* Disable flash if slow shutter is enabled */
-    if (!videoMode) {
-        if (id == 0) {
-            if (slowShutterMode) {
-                params.set(android::CameraParameters::KEY_FLASH_MODE,
-                        android::CameraParameters::FLASH_MODE_OFF);
-            }
-        }
-    }
-
-#if !LOG_NDEBUG
-    ALOGV("%s: fixed parameters:", __FUNCTION__);
-    params.dump();
-#endif
-
-    android::String8 strParams = params.flatten();
-    if (fixed_set_params[id])
-        free(fixed_set_params[id]);
-    fixed_set_params[id] = strdup(strParams.c_str());
-    char *ret = fixed_set_params[id];
-
-    return ret;
 }
 
 // The rear flash LED is also the torch; the HAL owns it while a camera is open.
@@ -599,10 +493,13 @@ static int camera_set_parameters(struct camera_device *device,
     ALOGV("%s->%08X->%08X", __FUNCTION__, (uintptr_t)device,
             (uintptr_t)(((wrapper_camera_device_t*)device)->vendor));
 
-    char *tmp = NULL;
-    tmp = camera_fixup_setparams(CAMERA_ID(device), params);
+    int id = CAMERA_ID(device);
+    std::string fixed = camera_wrapper::fixSetParameters(id, params);
+    if (fixed_set_params[id])
+        free(fixed_set_params[id]);
+    fixed_set_params[id] = strdup(fixed.c_str());
 
-    int ret = VENDOR_CALL(device, set_parameters, tmp);
+    int ret = VENDOR_CALL(device, set_parameters, fixed_set_params[id]);
     return ret;
 }
 
@@ -616,7 +513,7 @@ static char *camera_get_parameters(struct camera_device *device)
 
     char *params = VENDOR_CALL(device, get_parameters);
 
-    char *tmp = camera_fixup_getparams(CAMERA_ID(device), params);
+    char *tmp = strdup(camera_wrapper::fixGetParameters(CAMERA_ID(device), params).c_str());
     VENDOR_CALL(device, put_parameters, params);
     params = tmp;
 
