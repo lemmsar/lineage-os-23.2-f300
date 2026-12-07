@@ -30,14 +30,11 @@
 #include <hardware/hardware.h>
 #include <hardware/camera.h>
 
-#include <chrono>
-#include <list>
-#include <mutex>
 #include <string>
-#include <thread>
 
 #include "ParameterFixups.h"
 #include "Torch.h"
+#include "VendorCallWatchdog.h"
 
 static android::Mutex gCameraWrapperLock;
 static camera_module_t *gVendorModule = 0;
@@ -97,50 +94,6 @@ typedef struct wrapper_camera_device {
     int id;
     camera_device_t *vendor;
 } wrapper_camera_device_t;
-
-// A vendor call can wait forever for the camera daemon; abort so init restarts both.
-struct PendingVendorCall {
-    const char *name;
-    std::chrono::steady_clock::time_point deadline;
-};
-
-static std::mutex gPendingVendorCallsLock;
-static std::list<PendingVendorCall> gPendingVendorCalls;
-
-static void vendor_call_watchdog()
-{
-    for (;;) {
-        std::this_thread::sleep_for(std::chrono::seconds(1));
-        std::lock_guard<std::mutex> lock(gPendingVendorCallsLock);
-        const auto now = std::chrono::steady_clock::now();
-        for (const PendingVendorCall &call : gPendingVendorCalls) {
-            if (now > call.deadline) {
-                LOG_ALWAYS_FATAL("vendor %s did not return; aborting to restart the camera HAL",
-                        call.name);
-            }
-        }
-    }
-}
-
-class VendorCallScope {
-  public:
-    VendorCallScope(const char *name) {
-        static std::once_flag watchdogStarted;
-        std::call_once(watchdogStarted, [] { std::thread(vendor_call_watchdog).detach(); });
-        // A low-light flash capture spends several seconds in take_picture.
-        const auto limit = std::chrono::seconds(strcmp(name, "take_picture") ? 10 : 20);
-        std::lock_guard<std::mutex> lock(gPendingVendorCallsLock);
-        mCall = gPendingVendorCalls.insert(gPendingVendorCalls.end(),
-                {name, std::chrono::steady_clock::now() + limit});
-    }
-    ~VendorCallScope() {
-        std::lock_guard<std::mutex> lock(gPendingVendorCallsLock);
-        gPendingVendorCalls.erase(mCall);
-    }
-
-  private:
-    std::list<PendingVendorCall>::iterator mCall;
-};
 
 #define VENDOR_CALL(device, func, ...) ({ \
     wrapper_camera_device_t *__wrapper_dev = (wrapper_camera_device_t*) device; \

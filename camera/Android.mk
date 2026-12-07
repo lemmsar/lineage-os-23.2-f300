@@ -5,7 +5,8 @@ LOCAL_SRC_FILES := \
     CameraWrapper.cpp \
     ParameterFixups.cpp \
     ParameterMap.cpp \
-    Torch.cpp
+    Torch.cpp \
+    VendorCallWatchdog.cpp
 
 ifeq ($(TARGET_DEVICE),f300)
 LOCAL_CFLAGS += -DCAMERA_USE_VIDEO_CAF
