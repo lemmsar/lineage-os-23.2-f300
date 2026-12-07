@@ -7,6 +7,8 @@ LOCAL_SRC_FILES := \
 ifeq ($(TARGET_DEVICE),f300)
 LOCAL_CFLAGS += -DCAMERA_USE_VIDEO_CAF
 endif
+# The HAL loader looks up HMI only; everything else stays internal to the module.
+LOCAL_CFLAGS += -fvisibility=hidden
 
 LOCAL_HEADER_LIBRARIES += \
     libnativebase_headers

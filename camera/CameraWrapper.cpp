@@ -63,6 +63,7 @@ static struct hw_module_methods_t camera_module_methods = {
     .open = camera_device_open
 };
 
+__attribute__((visibility("default")))
 camera_module_t HAL_MODULE_INFO_SYM = {
     .common = {
          .tag = HARDWARE_MODULE_TAG,
