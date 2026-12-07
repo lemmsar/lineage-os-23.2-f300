@@ -255,7 +255,7 @@ static int camera_store_meta_data_in_buffers(struct camera_device *device,
 static int camera_start_recording(struct camera_device *device)
 {
     if (!device)
-        return EINVAL;
+        return -EINVAL;
 
     TRACE_DEVICE_CALL(device, VENDOR_DEVICE(device));
 
