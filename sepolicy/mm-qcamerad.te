@@ -2,9 +2,9 @@
 # /data and labels cam_socket0 to cam_socket2 camera_socket; this covers other numbers.
 allow mm-qcamerad system_data_root_file:sock_file { create unlink };
 
-# libmmcamera_imglib loads libmmcamera_faceproc.so, which has text relocations: the linker
-# writes to its code pages before it maps them executable again.
-allow mm-qcamerad vendor_file:file execmod;
+# libmmcamera_faceproc.so and libchromaflash.so have text relocations: the linker writes to
+# their code pages before it maps them executable again.
+allow mm-qcamerad vendor_textrel_lib_file:file { r_file_perms execute map execmod };
 
 # The camera daemon reads persist.service.camera.aplus.
 get_prop(mm-qcamerad, camera_prop)

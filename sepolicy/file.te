@@ -8,3 +8,6 @@ type proc_vfs_cache_pressure, fs_type, proc_type;
 type proc_last_kmsg, fs_type, proc_type;
 
 type sysfs_camera_torch, fs_type, sysfs_type;
+
+# Vendor libraries with text relocations: a process that loads one needs execmod on it.
+type vendor_textrel_lib_file, vendor_file_type, file_type;
