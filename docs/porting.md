@@ -39,13 +39,17 @@ and in `patches/` carry the details.
 | hardware/broadcom/nfc | libc++ dropped `std::char_traits<unsigned char>` | Startup configuration in a `std::vector` |
 | hardware/lineage/interfaces | `FastCharge.cpp` prints an `int64_t` with `%ld` (32-bit build error) | `PRId64` |
 | hardware/qcom-caf/common | Both the qcwcn and the Broadcom Wi-Fi namespaces export `wpa_supplicant.conf` | qcwcn only for non-bcmdhd boards |
-| system/sepolicy | The policy tests reject the pre-Treble `device/qcom/sepolicy-legacy` labels | Skipped with `SELINUX_IGNORE_NEVERALLOWS`, as the Android.mk rules did |
+| system/sepolicy | The policy tests reject the pre-Treble `device/qcom/sepolicy-legacy` labels | Skipped with `SELINUX_IGNORE_NEVERALLOWS`; the comment above it in `BoardConfigCommon.mk` lists the remaining violations, most of them from sepolicy-legacy |
 | vendor/qcom/opensource/power | The msm8974 perf client (the mpctl socket of mpdecision) has `perf_lock_acq()` but no `perf_hint()`, which the common interaction and launch boosts call, so every boost failed | msm8974 boosts as `perf_lock_acq()` resource lists: two cores at 1.1 GHz or more while interacting, four cores at the top frequency during a launch |
 
 ## Device
 
 `device/lge/f300` (branch `device`), `device/lge/g2-common` (branch `g2-common`), `vendor/lge/f300`
 (branch `vendor`), `packages/apps/PhhIms` (branch `phhims`).
+
+g2-common holds what G2 devices share: `BoardConfigCommon.mk`, the product makefile `g2.mk` and
+`system_prop.mk`. `device/lge/f300` includes and inherits them and keeps the F300 values: partition
+sizes, defconfig, blobs, overlays, and the F300-only HALs and configuration files.
 
 | Area | Change and reason |
 |---|---|
@@ -60,7 +64,7 @@ and in `patches/` carry the details.
 | cgroups | Vendor `cgroups.json`: cpuset and memory (v1, /dev/memcg) optional; the platform layout otherwise |
 | SELinux | Enforcing. Labels and rules for the new services, the ODM policy files, the sphal libraries, properties vendor_init may not set, the TimeKeep app and thermal-engine on vndbinder |
 | Keys | Menu key: a press opens the recent apps, a long press is the menu (LineageOS settings defaults); the key above the volume rocker (LG's QuickMemo key, scan code 250 on gpio-keys) is the assist key (`config_deviceHardwareKeys` 79): its press and long-press actions are set under System > Buttons, and it does not wake the phone; the volume panel on the left by default (LineageSettings `def_volume_panel_on_left`), next to the volume keys |
-| Thermal | `device/lge/f300/configs/thermal-engine-8974.conf` (g2-common keeps the G2 values): the board temperature steps of the stock F300S firmware one degree higher (48, 50, 52, 54 °C on `xo_therm_pu2`), CPU frequency only, the screen brightness is never lowered; the stock charge currents (1300 mA down to 200 mA from 43 to 53 °C); a hot battery limits the CPU. thermal-engine needs a blank line before each section |
+| Thermal | `device/lge/f300/configs/thermal-engine-8974.conf`: the board temperature steps of the stock F300S firmware one degree higher (48, 50, 52, 54 °C on `xo_therm_pu2`), CPU frequency only, the screen brightness is never lowered; the stock charge currents (1300 mA down to 200 mA from 43 to 53 °C); a hot battery limits the CPU. thermal-engine needs a blank line before each section |
 | Audio | ACDB calibration files (`/system/etc/acdbdata`) of the stock F300S20m firmware; media volume in 30 steps (`ro.config.media_vol_steps`: the music stream is attenuated in software, so finer steps are real) |
 | Fonts | System UI font Spoqa Han Sans Neo (full "Original" fonts, SIL OFL 1.1, Light/Regular/Medium/Bold) instead of Google Sans Flex: `/product/fonts` and the device's `fonts_customization.xml` |
 | Telephony | IRadio 1.4 wrapper: PLMN and signal fields of the RIL v10 cell identities (the LTE cell had no MCC/MNC); rild restarts with the wrapper |

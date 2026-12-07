@@ -8,7 +8,7 @@ Settings > Battery > Charging control (automatic schedule, custom schedule or a 
 - `vendor.lineage.health-service.default` (hardware/lineage/interfaces/health) pauses and resumes
   charging through `/sys/devices/qpnp-charger-14/at_charge` (`0` pauses, `1` charges). The HAL
   reads soong config variables, not the older `TARGET_HEALTH_CHARGING_CONTROL_*` board variables
-  (`device/lge/f300/BoardConfig.mk`):
+  (`device/lge/g2-common/BoardConfigCommon.mk`):
 
   ```make
   $(call soong_config_set,lineage_health,charging_control_charging_path,/sys/devices/qpnp-charger-14/at_charge)
