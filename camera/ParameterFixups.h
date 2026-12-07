@@ -11,10 +11,26 @@
 
 namespace camera_wrapper {
 
+// Camera ids of the vendor HAL.
+constexpr int kRearCameraId = 0;
+constexpr int kFrontCameraId = 1;
+
+// Rules for some devices only; each field names the devices whose builds set it.
+struct DeviceQuirks {
+    // F300 (CAMERA_USE_VIDEO_CAF): while recording-hint is true, the rear camera returns no focus
+    // result for auto or continuous-picture focus, and apps that wait for one stall. Such a
+    // request gets continuous-video focus, which reports its results.
+    bool rearVideoCaf = false;
+};
+
+// The fix-ups parse and flatten every string, as CameraParameters did before them: the result
+// comes back sorted by key even when no rule changes a value.
+
 // The parameters get_parameters returns to the app, from those of the vendor HAL.
-std::string fixGetParameters(int cameraId, const char *vendorParameters);
+std::string fixGetParameters(int cameraId, const std::string &vendorParameters);
 
 // The parameters set_parameters passes to the vendor HAL, from those of the app.
-std::string fixSetParameters(int cameraId, const char *appParameters);
+std::string fixSetParameters(int cameraId, const std::string &appParameters,
+        const DeviceQuirks &quirks);
 
 }  // namespace camera_wrapper

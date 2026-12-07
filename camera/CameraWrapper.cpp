@@ -52,6 +52,15 @@ static void *gUserCameraDevice = NULL;
 
 static char **fixed_set_params = NULL;
 
+// Android.mk defines CAMERA_USE_VIDEO_CAF for F300.
+static const camera_wrapper::DeviceQuirks kDeviceQuirks = {
+#ifdef CAMERA_USE_VIDEO_CAF
+    /* rearVideoCaf */ true,
+#else
+    /* rearVideoCaf */ false,
+#endif
+};
+
 static int camera_device_open(const hw_module_t *module, const char *name,
         hw_device_t **device);
 static int camera_get_number_of_cameras(void);
@@ -494,7 +503,7 @@ static int camera_set_parameters(struct camera_device *device,
             (uintptr_t)(((wrapper_camera_device_t*)device)->vendor));
 
     int id = CAMERA_ID(device);
-    std::string fixed = camera_wrapper::fixSetParameters(id, params);
+    std::string fixed = camera_wrapper::fixSetParameters(id, params, kDeviceQuirks);
     if (fixed_set_params[id])
         free(fixed_set_params[id]);
     fixed_set_params[id] = strdup(fixed.c_str());

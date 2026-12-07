@@ -5,116 +5,70 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#define LOG_TAG "CameraWrapper"
-#include <cutils/log.h>
-
 #include "ParameterFixups.h"
 
-#include <camera/CameraParameters.h>
-#include <utils/String8.h>
-
-#include <string.h>
+#include "ParameterMap.h"
 
 namespace camera_wrapper {
+namespace {
 
-static const char *KEY_EXPOSURE_TIME = "exposure-time";
-static const char *KEY_EXPOSURE_TIME_VALUES = "exposure-time-values";
+// Keys and values as android::CameraParameters spells them.
+constexpr char kKeyRecordingHint[] = "recording-hint";
+constexpr char kKeyExposureTime[] = "exposure-time";
+constexpr char kKeyExposureTimeValues[] = "exposure-time-values";
+constexpr char kKeySupportedSceneModes[] = "scene-mode-values";
+constexpr char kKeyFocusMode[] = "focus-mode";
+constexpr char kKeyFlashMode[] = "flash-mode";
+constexpr char kFocusModeAuto[] = "auto";
+constexpr char kFocusModeContinuousPicture[] = "continuous-picture";
+constexpr char kFocusModeContinuousVideo[] = "continuous-video";
+constexpr char kFlashModeOff[] = "off";
 
-std::string fixGetParameters(int id, const char *settings)
-{
-    bool videoMode = false;
-    const char *exposureTimeValues = "0,1,500000,1000000,2000000,4000000,8000000,16000000,32000000,64000000";
-    const char *supportedSceneModes = "auto,asd,landscape,snow,beach,sunset,night,portrait,backlight,sports,steadyphoto,flowers,candlelight,fireworks,party,night-portrait,theatre,action,AR";
+// The exposure-time values the rear camera offers; 0 turns slow shutter off.
+constexpr char kRearExposureTimeValues[] =
+        "0,1,500000,1000000,2000000,4000000,8000000,16000000,32000000,64000000";
 
-    android::CameraParameters params;
-    params.unflatten(android::String8(settings));
+// The vendor HAL's front camera scene modes without hdr.
+constexpr char kFrontSceneModes[] =
+        "auto,asd,landscape,snow,beach,sunset,night,portrait,backlight,sports,steadyphoto,"
+        "flowers,candlelight,fireworks,party,night-portrait,theatre,action,AR";
 
-#if !LOG_NDEBUG
-    ALOGV("%s: original parameters:", __FUNCTION__);
-    params.dump();
-#endif
-
-    if (params.get(android::CameraParameters::KEY_RECORDING_HINT)) {
-        videoMode = (!strcmp(params.get(
-                android::CameraParameters::KEY_RECORDING_HINT), "true"));
-    }
-
-    if (!videoMode) {
-        /* Back camera */
-        if (id == 0) {
-            /* Set supported exposure time values */
-            params.set(KEY_EXPOSURE_TIME_VALUES, exposureTimeValues);
-        }
-
-        /* Front camera */
-        if (id == 1) {
-            /* Remove HDR scene mode */
-            params.set(android::CameraParameters::KEY_SUPPORTED_SCENE_MODES,
-                    supportedSceneModes);
-        }
-    }
-
-#if !LOG_NDEBUG
-    ALOGV("%s: fixed parameters:", __FUNCTION__);
-    params.dump();
-#endif
-
-    android::String8 strParams = params.flatten();
-    return strParams.c_str();
+bool isVideoMode(const ParameterMap &parameters) {
+    return parameters.get(kKeyRecordingHint) == "true";
 }
 
-std::string fixSetParameters(int id, const char *settings)
-{
-    bool videoMode = false;
-    bool slowShutterMode = false;
+}  // namespace
 
-    android::CameraParameters params;
-    params.unflatten(android::String8(settings));
+std::string fixGetParameters(int cameraId, const std::string &vendorParameters) {
+    ParameterMap parameters(vendorParameters);
 
-#if !LOG_NDEBUG
-    ALOGV("%s: original parameters:", __FUNCTION__);
-    params.dump();
-#endif
-
-    if (params.get(android::CameraParameters::KEY_RECORDING_HINT)) {
-        videoMode = (!strcmp(params.get(
-                android::CameraParameters::KEY_RECORDING_HINT), "true"));
+    if (!isVideoMode(parameters)) {
+        if (cameraId == kRearCameraId)
+            parameters.set(kKeyExposureTimeValues, kRearExposureTimeValues);
+        if (cameraId == kFrontCameraId)
+            parameters.set(kKeySupportedSceneModes, kFrontSceneModes);
     }
 
-    if (params.get(KEY_EXPOSURE_TIME)) {
-        slowShutterMode = (strcmp(params.get(KEY_EXPOSURE_TIME), "0"));
+    return parameters.flatten();
+}
+
+std::string fixSetParameters(int cameraId, const std::string &appParameters,
+        const DeviceQuirks &quirks) {
+    ParameterMap parameters(appParameters);
+    const bool videoMode = isVideoMode(parameters);
+
+    if (quirks.rearVideoCaf && videoMode && cameraId == kRearCameraId) {
+        const std::string focusMode = parameters.get(kKeyFocusMode);
+        if (focusMode == kFocusModeAuto || focusMode == kFocusModeContinuousPicture)
+            parameters.set(kKeyFocusMode, kFocusModeContinuousVideo);
     }
 
-#ifdef CAMERA_USE_VIDEO_CAF
-    // Camera2 a1ec04a9f uses picture/touch AF during video preview. The legacy
-    // f300 HAL never completes those scans with recording-hint=true; use its
-    // native video CAF path, including its real focus-result callback.
-    const char *focusMode = params.get(android::CameraParameters::KEY_FOCUS_MODE);
-    if (videoMode && id == 0 && focusMode &&
-            (!strcmp(focusMode, android::CameraParameters::FOCUS_MODE_AUTO) ||
-             !strcmp(focusMode, android::CameraParameters::FOCUS_MODE_CONTINUOUS_PICTURE))) {
-        params.set(android::CameraParameters::KEY_FOCUS_MODE,
-                android::CameraParameters::FOCUS_MODE_CONTINUOUS_VIDEO);
-    }
-#endif
+    const std::string exposureTime = parameters.get(kKeyExposureTime);
+    const bool slowShutter = !exposureTime.empty() && exposureTime != "0";
+    if (!videoMode && cameraId == kRearCameraId && slowShutter)
+        parameters.set(kKeyFlashMode, kFlashModeOff);
 
-    /* Disable flash if slow shutter is enabled */
-    if (!videoMode) {
-        if (id == 0) {
-            if (slowShutterMode) {
-                params.set(android::CameraParameters::KEY_FLASH_MODE,
-                        android::CameraParameters::FLASH_MODE_OFF);
-            }
-        }
-    }
-
-#if !LOG_NDEBUG
-    ALOGV("%s: fixed parameters:", __FUNCTION__);
-    params.dump();
-#endif
-
-    android::String8 strParams = params.flatten();
-    return strParams.c_str();
+    return parameters.flatten();
 }
 
 }  // namespace camera_wrapper

@@ -1,0 +1,22 @@
+//
+// Copyright (C) 2026 The LineageOS Project
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+
+// The parameter fix-ups of the camera wrapper on the host. The wrapper itself is built by
+// Android.mk from the same ParameterFixups.cpp and ParameterMap.cpp.
+cc_test_host {
+    name: "camera_parameter_fixups_test",
+    srcs: [
+        "ParameterFixups.cpp",
+        "ParameterMap.cpp",
+        "tests/ParameterFixupsTest.cpp",
+        "tests/ParameterMapTest.cpp",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}

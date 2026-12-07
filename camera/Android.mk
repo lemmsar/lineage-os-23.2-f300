@@ -3,7 +3,8 @@ include $(CLEAR_VARS)
 
 LOCAL_SRC_FILES := \
     CameraWrapper.cpp \
-    ParameterFixups.cpp
+    ParameterFixups.cpp \
+    ParameterMap.cpp
 
 ifeq ($(TARGET_DEVICE),f300)
 LOCAL_CFLAGS += -DCAMERA_USE_VIDEO_CAF
@@ -20,7 +21,6 @@ LOCAL_SHARED_LIBRARIES := \
     libcutils \
     libhardware \
     liblog \
-    libshim_camera_parameters \
     libutils
 
 LOCAL_C_INCLUDES += \
