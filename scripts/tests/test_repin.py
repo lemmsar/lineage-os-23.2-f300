@@ -75,6 +75,14 @@ class Repin(unittest.TestCase):
                          "0 pins changed\nnot in manifests/pinned.xml, add it by hand: external/new\n")
         self.assertEqual(text, PINNED.format(**PINS))
 
+    def test_commented_out(self):
+        tag = '<project name="LineageOS/android_art" path="art" revision="{art}"'
+        pinned = PINNED.replace(tag, "<!-- " + tag).replace('groups="pdk"/>', 'groups="pdk"/> -->')
+        p, text = self.repin(heads(**dict(PINS, art="1" * 40)), pinned.format(**PINS))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout, "0 pins changed\nnot in manifests/pinned.xml, add it by hand: art\n")
+        self.assertEqual(text, pinned.format(**PINS))
+
     def test_f300_untouched(self):
         p, text = self.repin(heads(**dict(PINS, device="9" * 40)))
         self.assertEqual(p.stdout, "0 pins changed\n")

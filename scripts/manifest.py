@@ -25,9 +25,10 @@ from dataclasses import dataclass
 
 F300_REMOTE = "f300"
 COMMIT = re.compile(r"[0-9a-f]{40}")
-# A <project> start tag up to its ">". It stops at "<", so an unterminated tag does not run into
-# the next one.
-TAG = re.compile(r"<project(?=[\s/>]|\Z)[^<>]*>?")
+# A comment, or a <project> start tag up to its ">". Comments are matched so that the projects
+# commented out in them are passed over, as repo passes them over. A tag stops at "<", so an
+# unterminated tag does not run into the next one.
+TAG_OR_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)|<project(?=[\s/>]|\Z)[^<>]*>?", re.S)
 ATTR = re.compile(r"""\s+([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 TAG_END = re.compile(r"\s*/?>")
 
@@ -89,17 +90,22 @@ def write(path: str, text: str) -> None:
 
 
 def parse_projects(text: str) -> list[Project]:
-    """The <project> start tags of a manifest, in file order.
+    """The <project> start tags of a manifest outside comments, in file order.
 
-    Raises ManifestError for a tag that is unterminated, has an attribute that is not
-    name="value" (or name='value'), repeats an attribute or has no name attribute.
+    Raises ManifestError for an unterminated comment, or a tag that is unterminated, has an
+    attribute that is not name="value" (or name='value'), repeats an attribute or has no name
+    attribute.
     """
     projects = []
     line, counted_to = 1, 0
-    for m in TAG.finditer(text):
+    for m in TAG_OR_COMMENT.finditer(text):
         line += text.count("\n", counted_to, m.start())
         counted_to = m.start()
         tag = m.group()
+        if tag.startswith("<!--"):
+            if not tag.endswith("-->"):
+                raise ManifestError(line, "unterminated comment")
+            continue
         if not tag.endswith(">"):
             raise ManifestError(line, f"unterminated <project> tag: {tag.rstrip()}")
         attrs, offsets = {}, {}

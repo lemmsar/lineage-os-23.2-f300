@@ -66,6 +66,15 @@ class Parse(unittest.TestCase):
         self.assertEqual(projects[4].tag, DEVICE_TAG)
         self.assertEqual(projects[0].attrs["groups"], "pdk")
 
+    def test_commented_out(self):
+        text = wrap('  <!-- <project name="old/one" path="one"/> -->\n'
+                    '  <!-- old/two and old/three:\n'
+                    '  <project name="old/two" path="two"/>\n'
+                    '  <project name="old/three" path="three" -->\n'
+                    '  <project name="new/four" path="four"/><!--<project name="old/five"/>-->')
+        found = [(p.line, p.name) for p in manifest.parse_projects(text)]
+        self.assertEqual(found, [(7, "new/four")])
+
     def test_malformed(self):
         cases = [
             ('<project name="a" path="a"\n  <project name="b" path="b"/>',
@@ -78,6 +87,7 @@ class Parse(unittest.TestCase):
              'attribute path given twice: <project name="a" path="a" path="b"/>'),
             ('<project path="a" revision="main"/>',
              'no name attribute: <project path="a" revision="main"/>'),
+            ('<!-- <project name="a" path="a"/>\n</manifest>', "unterminated comment"),
         ]
         for tags, reason in cases:
             with self.subTest(tags=tags):
