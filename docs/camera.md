@@ -15,7 +15,7 @@ cameraserver: CameraClient (HALv1) ── CameraHardwareInterface ── camera.
 
 - **frameworks/av**: device@1.0 cameras get a HALv1 `CameraClient` again, with the recording proxy
   and the CameraSource metadata buffers that HALv1 recording uses. The client is built when the
-  board sets the soong config `camera.legacy_hal1` (`device/lge/f300/BoardConfig.mk`).
+  board sets the soong config `camera.legacy_hal1` (`device/lge/g2-common/BoardConfigCommon.mk`).
   `ICameraService.supportsCameraApi` is back: Android 16 removed it, and the camera2 shim asks it.
 - **frameworks/base**: with `ro.camera.legacy_camera2_shim=true` (`device/lge/f300/system.prop`)
   CameraManager reports HALv1-only cameras as LEGACY camera2 devices and opens them through

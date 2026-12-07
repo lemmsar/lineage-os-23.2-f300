@@ -28,6 +28,21 @@
 - VoLTE: `sys.phhims.volte_call` returns to 0 when an IMS reconnect clears a pending hold swap; it
   stayed 1 until the next call.
 
+- Device trees: g2-common has its own board and product makefiles (`BoardConfigCommon.mk`,
+  `g2.mk`), which f300 includes and inherits; f300 keeps only the F300 values. Files no build used
+  are gone. The build output is the same file for file; only `debug.qualcomm.sns.hal`, which
+  nothing reads, is no longer set.
+- SELinux: the device policy is narrower. The health HAL reads only the labeled battery and
+  charger nodes instead of writing all of sysfs; the vendor build.prop values have labels of their
+  own, so vendor_init and the Bluetooth HAL no longer set `default_prop`; fastbootd is no longer
+  permissive; the TimeKeep app is no longer trusted for MLS; rules for types that label nothing are
+  gone. No rule or label is defined in both device trees. `SELINUX_IGNORE_NEVERALLOWS` stays; the
+  comment above it lists the remaining violations, most of them from sepolicy-legacy.
+- Camera wrapper: the parameter fix-ups are functions over strings with a host test
+  (`camera_parameter_fixups_test`); the torch, the vendor call watchdog and the plumbing are
+  separate files, and the module exports only `HMI`. `get_camera_info` fails when the vendor
+  module does not load, and `start_recording` returns `-EINVAL` for a NULL device.
+
 ## 23.2-20261205 (security patch 2026-11-01)
 
 First release: LineageOS 23.2 (Android 16) with the November 2026 Android security bulletin, and the
