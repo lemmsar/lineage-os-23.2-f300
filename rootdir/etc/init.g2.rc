@@ -310,6 +310,11 @@ service netmgrd /vendor/bin/netmgrd
     user root
     group root wifi wakelock radio inet oem_2950
 
+# netmgrd aborts on the SIGTERM that init sends at shutdown, which left a tombstone per reboot
+# and pushed app crashes out of the newest 50. stop sends SIGKILL.
+on shutdown
+    stop netmgrd
+
 # The daemon keeps a dead provider's session and flash LED until it restarts.
 on property:init.svc.vendor.camera-provider-2-4=restarting
     restart qcamerasvr
