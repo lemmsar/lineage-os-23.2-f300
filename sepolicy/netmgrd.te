@@ -4,3 +4,6 @@ get_prop(netmgrd, default_prop)
 allow netmgrd system_file:file rx_file_perms;
 
 get_prop(netmgrd, boot_status_prop)
+
+# The iptables that netmgrd runs searches /sys/fs/bpf; the rules netmgrd installs do not use BPF.
+dontaudit netmgrd fs_bpf:dir search;

@@ -4,4 +4,8 @@ genfscon proc /sys/vm/swappiness       u:object_r:proc_swappiness:s0
 genfscon proc /sys/vm/vfs_cache_pressure u:object_r:proc_vfs_cache_pressure:s0
 genfscon proc /sys/kernel/sched_min_granularity_ns u:object_r:proc_sched:s0
 
+# Kernel 3.4 keeps the device tree in procfs; newer kernels link it to /sys/firmware/devicetree.
+genfscon proc /device-tree/firmware/android u:object_r:sysfs_dt_firmware_android:s0
+genfscon proc /last_kmsg u:object_r:proc_last_kmsg:s0
+
 genfscon sysfs /devices/qcom,camera-led-flash.1/leds/torch-light/brightness u:object_r:sysfs_camera_torch:s0

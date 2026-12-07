@@ -14,8 +14,8 @@ typeattribute timekeep_app mlstrustedsubject;
 # /data/data/com.sony.timekeep only has two empty subdirs
 allow timekeep_app app_data_file:dir { getattr search };
 
-allow timekeep_app activity_service:service_manager find;
-allow timekeep_app game_service:service_manager find;
+# The app framework looks up the activity, game, netstats and content capture services.
+allow timekeep_app app_api_service:service_manager find;
 
 # Read from /data/vendor/time/ats_2
 allow timekeep_app time_data_file:dir create_dir_perms;

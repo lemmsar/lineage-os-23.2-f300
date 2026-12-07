@@ -1,0 +1,2 @@
+# SurfaceFlinger reads debug.sf.nobootanimation, which the QCOM policy labels boot_animation_prop.
+get_prop(surfaceflinger, boot_animation_prop)

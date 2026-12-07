@@ -1,2 +1,10 @@
 allow hal_camera_default sysfs_leds:dir search;
 allow hal_camera_default sysfs_camera_torch:file rw_file_perms;
+
+# The camera HAL and the libraries it loads read persist.debug.* names (fixed fps, frame stamps)
+# and names without a label of their own, such as persist.denoise.process.plates.
+get_prop(hal_camera_default, persist_debug_prop)
+get_prop(hal_camera_default, default_prop)
+
+# libui looks up the AIDL allocator before it falls back to the HIDL allocator.
+allow hal_camera_default hal_graphics_allocator_service:service_manager find;
