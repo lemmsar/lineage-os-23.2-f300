@@ -2,14 +2,10 @@
 # calculates the offset between the RTC (/sys/class/rtc/rtc0/since_epoch) and the system time
 # and stores it in persist.vendor.timeadjust. The native timekeep daemon writes
 # /data/vendor/time/ats_2; the app runs with levelFrom=all and writes no s0 file.
+# app_domain() gives it its own /data/data/com.sony.timekeep, as every app.
 type timekeep_app, domain;
 
 app_domain(timekeep_app)
-
-# Needed to get access to /data/data/com.sony.timekeep
-# Only getattr and search are requested since TimeKeep does not write to its own directory
-# /data/data/com.sony.timekeep only has two empty subdirs
-allow timekeep_app app_data_file:dir { getattr search };
 
 # The app framework looks up the activity, game, netstats and content capture services.
 allow timekeep_app app_api_service:service_manager find;
@@ -20,6 +16,3 @@ allow timekeep_app sysfs_rtc:{ file lnk_file } r_file_perms;
 
 # Set the persist.vendor.timeadjust property
 set_prop(timekeep_app, vendor_timekeep_prop)
-
-# ART's profile cache, which TimeKeep does not need
-dontaudit timekeep_app app_data_file:dir write;
