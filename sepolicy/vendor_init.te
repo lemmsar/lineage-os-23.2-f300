@@ -14,10 +14,8 @@ set_prop(vendor_init, vendor_rild_libpath_prop)
 allow vendor_init bluetooth_data_file:file { setattr };
 allow vendor_init radio_core_data_file:dir { getattr setattr };
 
-# init.g2.rc execs toybox_vendor restorecon -RF in vendor_init (exec with a seclabel) on
-# /persist, /persist-lg, /sns and /mpt. The stock ROM leaves types there that this policy
-# does not have, which the kernel reports as unlabeled.
-allow vendor_init vendor_toolbox_exec:file { entrypoint getattr open read execute map };
+# init.g2.rc relabels /persist, /persist-lg, /sns and /mpt. The stock ROM leaves types there
+# that this policy does not have, which the kernel reports as unlabeled.
 allow vendor_init unlabeled:{ dir file } { getattr relabelfrom };
 allow vendor_init unlabeled:dir search;
 
