@@ -1,7 +1,7 @@
 get_prop(mm-qcamerad, default_prop)
 
-# The daemon creates its sockets as /data/cam_socket<n>.
-allow mm-qcamerad system_data_root_file:dir w_dir_perms;
+# The daemon creates its sockets as /data/cam_socket<n>. The QCOM policy lets it write to
+# /data and labels cam_socket0 to cam_socket2 camera_socket; this covers other numbers.
 allow mm-qcamerad system_data_root_file:sock_file { create unlink };
 
 # libmmcamera_imglib loads libmmcamera_faceproc.so, which has text relocations: the linker
