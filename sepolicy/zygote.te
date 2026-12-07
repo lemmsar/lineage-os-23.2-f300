@@ -1,2 +1,2 @@
+# The framework that zygote preloads reads gsm.version.baseband.
 get_prop(zygote, baseband_prop)
-get_prop(zygote, bluetooth_prop)

@@ -1,3 +1,2 @@
-get_prop(hal_gnss_default, system_prop)
 # The QMI client library of the location HAL reads persist.data.qmi.adb_logmask.
 get_prop(hal_gnss_default, vendor_qmi_prop)
