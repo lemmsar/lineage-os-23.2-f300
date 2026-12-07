@@ -32,12 +32,19 @@
   `g2.mk`), which f300 includes and inherits; f300 keeps only the F300 values. Files no build used
   are gone. The build output is the same file for file; only `debug.qualcomm.sns.hal`, which
   nothing reads, is no longer set.
-- SELinux: the device policy is narrower. The health HAL reads only the labeled battery and
-  charger nodes instead of writing all of sysfs; the vendor build.prop values have labels of their
-  own, so vendor_init and the Bluetooth HAL no longer set `default_prop`; fastbootd is no longer
-  permissive; the TimeKeep app is no longer trusted for MLS; rules for types that label nothing are
-  gone. No rule or label is defined in both device trees. `SELINUX_IGNORE_NEVERALLOWS` stays; the
-  comment above it lists the remaining violations, most of them from sepolicy-legacy.
+- SELinux: the device policy is narrower. The health HAL reads only the labeled battery and charger
+  nodes instead of writing all of sysfs; the vendor build.prop values have labels of their own, so
+  vendor_init and the Bluetooth HAL no longer set `default_prop`; fastbootd is no longer permissive;
+  the TimeKeep app is no longer trusted for MLS; rules for types that label nothing are gone.
+  Daemons and HALs no longer read `default_prop`, `system_prop`, `persist_debug_prop`, `radio_prop`
+  or `audio_prop`, and audioserver, mediaserver and zygote no longer read `vendor_default_prop` or
+  `bluetooth_prop`: none of the properties set in those types appears in their code, and their
+  lookups of unset names are not audited. execmod covers only the two camera libraries with text
+  relocations; init.g2.rc relabels the stock ROM trees with init's `restorecon` instead of running
+  toybox in vendor_init; hwaddrs runs in the bluetooth and wifi groups instead of with
+  `CAP_DAC_OVERRIDE` and `CAP_FOWNER`. No rule or label is defined in both device trees.
+  `SELINUX_IGNORE_NEVERALLOWS` stays; the comment above it lists the remaining violations, most of
+  them from sepolicy-legacy.
 - Camera wrapper: the parameter fix-ups are functions over strings with a host test
   (`camera_parameter_fixups_test`); the torch, the vendor call watchdog and the plumbing are
   separate files, and the module exports only `HMI`. `get_camera_info` fails when the vendor
