@@ -1,13 +1,10 @@
-# Policy for the TimeKeep Java app. It listens to a BootReceiver
-# or TIME_SET event and calculates the offset between the rtc clock
-# in /sys/class/rtc0/since_epoch and the current device time and stores that
-# value in /data/vendor/time/ats_2 and as persist.vendor.timeadjust.
+# Policy for the TimeKeep Java app. On TIME_SET, TIMEZONE_CHANGED and ACTION_SHUTDOWN it
+# calculates the offset between the RTC (/sys/class/rtc/rtc0/since_epoch) and the system time
+# and stores it in persist.vendor.timeadjust. The native timekeep daemon writes
+# /data/vendor/time/ats_2; the app runs with levelFrom=all and writes no s0 file.
 type timekeep_app, domain;
 
 app_domain(timekeep_app)
-
-# levelFrom=all: trusted for MLS to reach the s0 time files shared with the native daemon
-typeattribute timekeep_app mlstrustedsubject;
 
 # Needed to get access to /data/data/com.sony.timekeep
 # Only getattr and search are requested since TimeKeep does not write to its own directory
@@ -16,10 +13,6 @@ allow timekeep_app app_data_file:dir { getattr search };
 
 # The app framework looks up the activity, game, netstats and content capture services.
 allow timekeep_app app_api_service:service_manager find;
-
-# Read from /data/vendor/time/ats_2
-allow timekeep_app time_data_file:dir create_dir_perms;
-allow timekeep_app time_data_file:file create_file_perms;
 
 # Read /sys/class/rtc/rtc0/since_epoch
 allow timekeep_app sysfs_rtc:dir { search };
