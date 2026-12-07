@@ -93,4 +93,3 @@ hotplug pinning), `NETFILTER_XT_MATCH_OWNER` (`xt_qtaguid` provides the owner ma
 - The compat cgroup2 root has no controllers and no `cgroup.events`; empty `uid_*/pid_*` groups
   stay.
 - No `statx` (HWUI logs it for font verity checks; harmless) and no fscrypt.
-- `crash_dump` cannot read registers (`PTRACE_GETREGSET` fails), so tombstones are empty.

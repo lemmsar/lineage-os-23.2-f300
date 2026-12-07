@@ -23,7 +23,6 @@ assistance, sensors, microSD, charging control, MindTheGapps 16.0.0 arm. SELinux
 - /metadata is a tmpfs (the phone has no metadata partition): feature flag overrides and the boot
   reason history are lost at reboot.
 - Skipping the setup wizard leaves mobile data and assisted GPS off.
-- Tombstones carry no registers or backtrace.
 - GPS: since the GPS week rollover the modem rejects XTRA data and the ROM injects no time, so
   without mobile data (no SUPL) the first fix is a cold start
   ([gps.md](docs/gps.md#gps-week-rollover)).
