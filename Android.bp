@@ -1,0 +1,7 @@
+// The blobs link libstdc++.so; the vendor namespace only has bionic's as libstdc++_vendor.so.
+install_symlink {
+    name: "libstdc++_vendor_link",
+    vendor: true,
+    installed_location: "lib/libstdc++.so",
+    symlink_target: "libstdc++_vendor.so",
+}
