@@ -13,3 +13,19 @@ ro.qti.sdk.sensors.         u:object_r:vendor_sensors_prop:s0
 
 # Timekeep
 persist.vendor.timeadjust   u:object_r:vendor_timekeep_prop:s0
+
+# Vendor build.prop values without a label of their own in the platform policy
+audio.offload.buffer.size.kb    u:object_r:audio_config_prop:s0
+audio.offload.disable           u:object_r:audio_config_prop:s0
+audio.offload.gapless.enabled   u:object_r:audio_config_prop:s0
+persist.hwc.mdpcomp.enable      u:object_r:vendor_hwc_prop:s0
+persist.data.qmi.adb_logmask    u:object_r:vendor_qmi_prop:s0
+persist.data.netmgrd.qos.enable u:object_r:vendor_data_prop:s0
+persist.qcril.disable_retry     u:object_r:vendor_data_prop:s0
+# Read only by init: an rc trigger, an rc write, the OTA package
+ro.data.large_tcp_window_size   u:object_r:vendor_init_config_prop:s0
+persist.sys.ssr.enable_debug    u:object_r:vendor_init_config_prop:s0
+ro.build.expect.trustzone       u:object_r:vendor_init_config_prop:s0
+ro.fastbootd.available          u:object_r:recovery_config_prop:s0
+# Settings and the LineageOS platform service read it with ro.vendor.build.security_patch.
+ro.lineage.build.vendor_security_patch u:object_r:vendor_security_patch_level_prop:s0

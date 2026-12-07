@@ -1,4 +1,7 @@
 get_prop(netmgrd, default_prop)
+# persist.data.netmgrd.qos.enable, and persist.data.qmi.adb_logmask for libqmi_client_qmux
+get_prop(netmgrd, vendor_data_prop)
+get_prop(netmgrd, vendor_qmi_prop)
 
 # netmgrd runs iptables and ndc from /system.
 allow netmgrd system_file:file rx_file_perms;
