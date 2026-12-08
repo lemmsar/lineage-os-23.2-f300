@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 23.2-20261209 (security patch 2026-12-01)
+
+LineageOS 23.2 with the December 2026 Android security bulletin, and the F300 changes below.
 
 - Power HAL: touch, scroll and app launch boosts work. On msm8974 the vendor perf client (the mpctl
   socket of mpdecision) has no `perf_hint()`, so every boost failed; they are now `perf_lock_acq()`
@@ -33,7 +35,6 @@
   (about 22 % an hour). Charging also resumes below the limit while plugged in: reading `at_charge`
   reported the charge state, which stays set while paused, so LineageOS skipped the resume and
   charging restarted only after unplugging.
-
 - Device trees: g2-common has its own board and product makefiles (`BoardConfigCommon.mk`,
   `g2.mk`), which f300 includes and inherits; f300 keeps only the F300 values. Files no build used
   are gone. The build output is the same file for file; only `debug.qualcomm.sns.hal`, which
