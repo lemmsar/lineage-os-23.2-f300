@@ -1,4 +1,4 @@
-From 25d913933cdd04925284e503521f5d6ae27b460a Mon Sep 17 00:00:00 2001
+From 27a447c4d1bce4241348a0e6c514e48c4c1f4dd6 Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sat, 26 Sep 2026 15:06:50 -0700
 Subject: [PATCH] camera: restore HALv1 recording proxy and CameraSource

@@ -1,4 +1,4 @@
-From 7cd8af6fe0f2cbfbf9039f34fc7b42fb7798de41 Mon Sep 17 00:00:00 2001
+From 79f001bbbe2792a63c00488416162aed772882a0 Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 18:20:10 -0700
 Subject: [PATCH] camera2 legacy: register the AF move callback only when the

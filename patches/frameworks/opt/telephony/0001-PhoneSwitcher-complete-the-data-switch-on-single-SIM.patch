@@ -1,4 +1,4 @@
-From 4df47e16fa5eb240ad84b87d362a4bf1067f5a7e Mon Sep 17 00:00:00 2001
+From 318cdfbab1d854079b0a315fe9e882a4a08da7fb Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 31 Oct 2026 02:47:09 +0900
 Subject: [PATCH] PhoneSwitcher: complete the data switch on single SIM legacy

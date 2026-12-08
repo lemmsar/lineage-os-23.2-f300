@@ -1,4 +1,4 @@
-From 99956e66a18ea36ac118af8f8d1bda0b5f580938 Mon Sep 17 00:00:00 2001
+From 7c9e18674906d3433ad27ee51a8076da93150efc Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 01:53:22 +0900
 Subject: [PATCH] camera2 legacy: keep configure and JPEG delivery failures

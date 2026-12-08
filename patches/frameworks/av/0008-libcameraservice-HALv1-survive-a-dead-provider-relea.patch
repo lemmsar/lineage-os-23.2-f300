@@ -1,4 +1,4 @@
-From e60cbdbddcc56c1f7657e9fff950b3c7250e639a Mon Sep 17 00:00:00 2001
+From 906087b2d8d1e9eed59f04a4cbbac399eeab14e1 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 01:53:12 +0900
 Subject: [PATCH] libcameraservice: HALv1: survive a dead provider, release

@@ -1,4 +1,4 @@
-From dd7cb9c28ff66d99eab3e846321f494af8eb732d Mon Sep 17 00:00:00 2001
+From 9d6221f697dbb4d821e3820b0b57e2145281a393 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 16:10:15 +0900
 Subject: [PATCH] common: keep qcwcn out of the namespaces of Broadcom Wi-Fi

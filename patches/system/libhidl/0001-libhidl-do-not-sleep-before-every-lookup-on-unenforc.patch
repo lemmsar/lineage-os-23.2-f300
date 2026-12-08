@@ -1,4 +1,4 @@
-From ff380796a01214fb92eb3d64753edead610c9206 Mon Sep 17 00:00:00 2001
+From b4792a8045156a404db447dd8a105a213acbc54b Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 31 Oct 2026 01:54:16 +0900
 Subject: [PATCH] libhidl: do not sleep before every lookup on unenforced

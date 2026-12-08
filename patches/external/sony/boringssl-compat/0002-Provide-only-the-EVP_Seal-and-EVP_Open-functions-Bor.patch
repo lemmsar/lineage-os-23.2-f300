@@ -1,4 +1,4 @@
-From bb8473ef5be66eb690f8e5043f5dc1659495c087 Mon Sep 17 00:00:00 2001
+From c04468ec1eed06acd3bea4b09cd69153972c220b Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 19:05:33 +0900
 Subject: [PATCH] Provide only the EVP_Seal and EVP_Open functions BoringSSL

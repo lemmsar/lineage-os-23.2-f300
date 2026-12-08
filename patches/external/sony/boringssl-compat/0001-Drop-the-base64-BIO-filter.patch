@@ -1,4 +1,4 @@
-From 386530b57a66f134f841193f005243ac0c44a125 Mon Sep 17 00:00:00 2001
+From a10e1ee5bbc8cb2f011e8da12612881762bd8052 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 19:05:33 +0900
 Subject: [PATCH] Drop the base64 BIO filter

@@ -1,4 +1,4 @@
-From a92d26e0818b52f888eca09c7ec42e457faea6c3 Mon Sep 17 00:00:00 2001
+From 84423a7f24552d1522336db96f615b16208d0bbd Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 10:50:42 -0700
 Subject: [PATCH] camera2: synthesize LEGACY characteristics for HAL1-only

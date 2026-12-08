@@ -1,4 +1,4 @@
-From 1c9601d82e700d18b5c35a1a797dd56a2cb3f244 Mon Sep 17 00:00:00 2001
+From 3a3a955637ac37ec489fb1b273689901042037ab Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 01:53:22 +0900
 Subject: [PATCH] camera2 legacy: do not block the opener when the camera1 open

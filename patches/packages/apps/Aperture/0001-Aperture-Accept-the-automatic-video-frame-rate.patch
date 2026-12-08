@@ -1,4 +1,4 @@
-From 9c619db656c90670d7f74a8070c6339a300bf26c Mon Sep 17 00:00:00 2001
+From 91fe2caaed633867cf1cd765ab545eb63c3822a5 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Mon, 2 Nov 2026 15:36:21 +0900
 Subject: [PATCH] Aperture: Accept the automatic video frame rate

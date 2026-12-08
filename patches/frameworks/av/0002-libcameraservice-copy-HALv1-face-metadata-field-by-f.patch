@@ -1,4 +1,4 @@
-From 841723761144f1474767e465936bc5d88d4f7e55 Mon Sep 17 00:00:00 2001
+From 5ca26fa2981846f5c9e4ba5d627ea9e44693a9c9 Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Wed, 23 Sep 2026 23:22:44 -0700
 Subject: [PATCH] libcameraservice: copy HALv1 face metadata field by field

@@ -1,4 +1,4 @@
-From 1c14c337b60152c7a60c123ec09a9e6c29e7b9f0 Mon Sep 17 00:00:00 2001
+From 7a23553d81742c75f50f04b50b31782cc6088b4a Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 11:25:44 -0700
 Subject: [PATCH] camera2 legacy: restore LegacyCameraDevice and the request

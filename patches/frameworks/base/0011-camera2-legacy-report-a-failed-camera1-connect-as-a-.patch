@@ -1,4 +1,4 @@
-From 79ba1d512232694c39f68accc00d97914474881e Mon Sep 17 00:00:00 2001
+From 53cd3b8d77a327a08b00754450086ad9bcf3ebec Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 01:53:22 +0900
 Subject: [PATCH] camera2 legacy: report a failed camera1 connect as a device

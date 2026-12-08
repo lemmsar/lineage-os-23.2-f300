@@ -1,4 +1,4 @@
-From b60f3d14e04a3b29024e414e6ded5eba80012ffe Mon Sep 17 00:00:00 2001
+From fdeda988e93d9df1583cb32e21f6346e5c363c21 Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Wed, 23 Sep 2026 19:22:50 -0700
 Subject: [PATCH] libcameraservice: route HIDL device@1.0 cameras to a HALv1

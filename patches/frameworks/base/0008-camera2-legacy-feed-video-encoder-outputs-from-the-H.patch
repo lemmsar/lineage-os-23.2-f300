@@ -1,4 +1,4 @@
-From bef54e4f1b817fd5ce041f33b28240e223fe79e5 Mon Sep 17 00:00:00 2001
+From 2f7b5731bae29f5e23778a8f6a7e15e4de08554e Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 22:59:32 -0700
 Subject: [PATCH] camera2 legacy: feed video encoder outputs from the HAL1
