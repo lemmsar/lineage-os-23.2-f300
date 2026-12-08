@@ -428,6 +428,9 @@ struct qpnp_chg_chip {
 	struct work_struct		adc_measure_work;
 	struct work_struct		adc_disable_work;
 	struct delayed_work		arb_stop_work;
+#ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
+	unsigned long			next_held_chg_gone_check;
+#endif
 	struct delayed_work		eoc_work;
 #ifndef CONFIG_LGE_PM
 	struct delayed_work		usbin_health_check;
@@ -1441,6 +1444,13 @@ qpnp_chg_vbatdet_lo_irq_handler(int irq, void *_chip)
 }
 
 #define ARB_STOP_WORK_MS	1000
+#ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
+/*
+ * With charging held, chg-gone has repeated every second while the charger
+ * stayed present, and each check runs the phone on the battery for a second.
+ */
+#define HELD_CHG_GONE_CHECK_INTERVAL_MS	60000
+#endif
 static irqreturn_t
 qpnp_chg_usb_chg_gone_irq_handler(int irq, void *_chip)
 {
@@ -1454,15 +1464,20 @@ qpnp_chg_usb_chg_gone_irq_handler(int irq, void *_chip)
 		pr_err("failed to read usb_chgpth_sts rc=%d\n", rc);
 
 	printk("chg_gone triggered\n");
-#ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
-	/*
-	 * at_charge pauses raise chg-gone although the charger is present;
-	 * handling it would run the phone on the battery.
-	 */
-	if (qpnp_chg_charging_held(chip))
-		return IRQ_HANDLED;
-#endif
 	if (qpnp_chg_is_usb_chg_plugged_in(chip) && (usb_sts & CHG_GONE_IRQ)) {
+#ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
+		/*
+		 * A charger that loses power while charging is held keeps usbin
+		 * valid until this check runs the phone on the battery, so the
+		 * check is spaced out rather than skipped.
+		 */
+		if (qpnp_chg_charging_held(chip)) {
+			if (time_before(jiffies, chip->next_held_chg_gone_check))
+				return IRQ_HANDLED;
+			chip->next_held_chg_gone_check = jiffies +
+				msecs_to_jiffies(HELD_CHG_GONE_CHECK_INTERVAL_MS);
+		}
+#endif
 		qpnp_chg_charge_en(chip, 0);
 		qpnp_chg_force_run_on_batt(chip, 1);
 	if (chip->chg_done)
@@ -6189,6 +6204,9 @@ qpnp_charger_probe(struct spmi_device *spmi)
 #endif
 	INIT_DELAYED_WORK(&chip->eoc_work, qpnp_eoc_work);
 	INIT_DELAYED_WORK(&chip->arb_stop_work, qpnp_arb_stop_work);
+#ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
+	chip->next_held_chg_gone_check = jiffies;
+#endif
 #ifndef CONFIG_LGE_PM
 	INIT_DELAYED_WORK(&chip->usbin_health_check,
 			qpnp_usbin_health_check_work);
