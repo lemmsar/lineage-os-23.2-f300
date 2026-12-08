@@ -27,6 +27,12 @@
   longer allows one past the last camera, and an open without a camera name fails.
 - VoLTE: `sys.phhims.volte_call` returns to 0 when an IMS reconnect clears a pending hold swap; it
   stayed 1 until the next call.
+- Charging control: a charger that loses power while the charge limit holds charging is detected.
+  The kernel ignored the PMIC's charger-gone interrupt during the hold, so after a car's engine
+  stopped with the cable attached the phone stayed "plugged in", awake on the battery at 400-600 mA
+  (about 22 % an hour). Charging also resumes below the limit while plugged in: reading `at_charge`
+  reported the charge state, which stays set while paused, so LineageOS skipped the resume and
+  charging restarted only after unplugging.
 
 - Device trees: g2-common has its own board and product makefiles (`BoardConfigCommon.mk`,
   `g2.mk`), which f300 includes and inherits; f300 keeps only the F300 values. Files no build used
