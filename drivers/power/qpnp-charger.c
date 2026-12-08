@@ -1214,15 +1214,19 @@ qpnp_chg_charge_pause(struct qpnp_chg_chip *chip, int enable)
 }
 
 static bool
-qpnp_chg_charging_held(struct qpnp_chg_chip *chip)
+qpnp_chg_charge_paused(struct qpnp_chg_chip *chip)
 {
 	u8 chg_ctrl;
 
-	if (chip->charging_disabled)
-		return true;
 	if (qpnp_chg_read(chip, &chg_ctrl, chip->chgr_base + CHGR_CHG_CTRL, 1))
 		return false;
 	return chg_ctrl & CHGR_CHG_PAUSE;
+}
+
+static bool
+qpnp_chg_charging_held(struct qpnp_chg_chip *chip)
+{
+	return chip->charging_disabled || qpnp_chg_charge_paused(chip);
 }
 #endif
 
@@ -5098,6 +5102,23 @@ module_param_call(smb349_thermal_mitigation, qpnp_set_smb349_compat_chg_current,
 #endif
 
 #ifdef CONFIG_LGE_PM
+#ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
+/*
+ * The charging control HAL reads at_charge back and skips a write that matches
+ * it, so it reports the pause state rather than whether the battery is
+ * charging, which stays true while paused.
+ */
+static ssize_t at_chg_status_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	if (!qpnp_chg) {
+		pr_err("called before init\n");
+		return -EINVAL;
+	}
+
+	return snprintf(buf, PAGE_SIZE, "%d\n", !qpnp_chg_charge_paused(qpnp_chg));
+}
+#else
 static ssize_t at_chg_status_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
@@ -5123,6 +5144,7 @@ static ssize_t at_chg_status_show(struct device *dev,
 
 	return r;
 }
+#endif
 
 static ssize_t at_chg_status_store(struct device *dev,
 				struct device_attribute *attr,
