@@ -1,4 +1,4 @@
-From 1f9b63a256a442d7cfd008cbe3aef21da27e2888 Mon Sep 17 00:00:00 2001
+From 15d73c46ba78062da10437513e1692b264e2dfbb Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 11:27:44 -0700
 Subject: [PATCH] camera2 legacy: restore the ten-method LegacyCameraDevice JNI

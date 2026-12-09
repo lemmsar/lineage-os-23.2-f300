@@ -1,4 +1,4 @@
-From 2f9a4ff8197edea6e6936c4bb6ef47ef612cc3af Mon Sep 17 00:00:00 2001
+From 3d5b777f60989ff97a9ce3548b6b3387e1da32fd Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 03:34:09 -0700
 Subject: [PATCH] CameraSource: add ro.camera.record_force_yuv to skip metadata

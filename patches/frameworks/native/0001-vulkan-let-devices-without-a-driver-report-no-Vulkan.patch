@@ -1,4 +1,4 @@
-From 139509993eb7ce5af5d01e8cfe6bfaf97fafc0e2 Mon Sep 17 00:00:00 2001
+From e75054e21cfd4eaf383a3cd75e30ef7641488200 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Fri, 6 Nov 2026 20:57:53 +0900
 Subject: [PATCH] vulkan: let devices without a driver report no Vulkan

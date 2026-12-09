@@ -1,4 +1,4 @@
-From f5df51a14e4295d3f20c87b2c395678eacaa5549 Mon Sep 17 00:00:00 2001
+From 52541d877c39460b1a381e38b828d154232db668 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 31 Oct 2026 11:03:49 +0900
 Subject: [PATCH] PhoneSwitcher: publish the data subscription when it changes

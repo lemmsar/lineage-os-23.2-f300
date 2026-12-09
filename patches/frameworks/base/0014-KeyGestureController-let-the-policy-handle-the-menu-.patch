@@ -1,4 +1,4 @@
-From 9b270febc9d7c266e62fa868dc722c94f7620fb5 Mon Sep 17 00:00:00 2001
+From bde4ff31fa5560f3321b5cf650d55ec2b5ba6f85 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Mon, 2 Nov 2026 20:36:33 +0900
 Subject: [PATCH] KeyGestureController: let the policy handle the menu key

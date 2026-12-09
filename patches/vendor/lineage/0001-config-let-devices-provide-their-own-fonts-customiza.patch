@@ -1,4 +1,4 @@
-From eb461cfe03d1da599fe8d62c0f90d08c6649d76f Mon Sep 17 00:00:00 2001
+From 4f76726e14df6503122faf6e310de88d94887c18 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Tue, 3 Nov 2026 01:31:23 +0900
 Subject: [PATCH] config: let devices provide their own fonts customization

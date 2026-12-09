@@ -1,4 +1,4 @@
-From ab9c533eafc0a8f4b988751ae5338ef8573c95eb Mon Sep 17 00:00:00 2001
+From 513caf697a503cec02cf9f94dcbee610687fe628 Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 14:56:25 -0700
 Subject: [PATCH] camera2 legacy: pass mirror mode and inverse-display to

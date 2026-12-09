@@ -1,4 +1,4 @@
-From e65e5cc0b752e8003bba7b6c2392cc241d8e693e Mon Sep 17 00:00:00 2001
+From e440db6948530fe2873cfa9f59f76af6b6c6113d Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Mon, 2 Nov 2026 15:36:12 +0900
 Subject: [PATCH] camera2 legacy: offer the fixed video frame rates of Qualcomm

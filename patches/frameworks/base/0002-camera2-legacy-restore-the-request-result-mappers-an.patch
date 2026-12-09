@@ -1,4 +1,4 @@
-From 10d4ffbccdab2d416f006554e79b128f7de113c3 Mon Sep 17 00:00:00 2001
+From 027de6ece14b358dbe8ad98d1bd18ccd6de51916 Mon Sep 17 00:00:00 2001
 From: eirikr <151315375+Oichkatzelesfrettschen@users.noreply.github.com>
 Date: Sun, 27 Sep 2026 11:19:16 -0700
 Subject: [PATCH] camera2 legacy: restore the request/result mappers and fix

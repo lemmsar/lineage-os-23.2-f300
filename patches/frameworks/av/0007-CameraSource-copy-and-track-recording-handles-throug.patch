@@ -1,4 +1,4 @@
-From b64a9b3153cec70379bdbd0e52c7141740665658 Mon Sep 17 00:00:00 2001
+From 1eb99bfbcc034c2e530177bdfd858e1fabdce880 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 31 Oct 2026 14:19:33 +0900
 Subject: [PATCH] CameraSource: copy and track recording handles through one

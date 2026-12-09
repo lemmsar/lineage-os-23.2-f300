@@ -1,4 +1,4 @@
-From 04575fe8222792ada945ee13731e5e112d6c160d Mon Sep 17 00:00:00 2001
+From 91b2a0260e135421988e79368ef019531d80702c Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Mon, 2 Nov 2026 20:07:34 +0900
 Subject: [PATCH] LineageSettingsProvider: let devices set the default menu key

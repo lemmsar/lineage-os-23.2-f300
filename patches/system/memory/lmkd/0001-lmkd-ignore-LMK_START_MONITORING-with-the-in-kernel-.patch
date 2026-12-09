@@ -1,4 +1,4 @@
-From be38bd0fb5ed4268a70ecf8ee7c3a83df70ee72b Mon Sep 17 00:00:00 2001
+From c29f127bd227681ae120fe84d5578aac3399b7f8 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 31 Oct 2026 03:02:23 +0900
 Subject: [PATCH] lmkd: ignore LMK_START_MONITORING with the in-kernel LMK

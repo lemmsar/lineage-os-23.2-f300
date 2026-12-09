@@ -1,4 +1,4 @@
-From b3fe4707b121c6e4b7b22c12e2d558465b52e244 Mon Sep 17 00:00:00 2001
+From bc581dda39c6de5f9a424403257619f8143e05e4 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sat, 31 Oct 2026 14:17:24 +0900
 Subject: [PATCH] libcameraservice: report HALv1 client active/idle through one

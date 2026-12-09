@@ -1,4 +1,4 @@
-From 9da0f35728253c2922a803b71e188eb03e4228e8 Mon Sep 17 00:00:00 2001
+From 63c25bcc816bec5213e58e710bb06146d0423cc9 Mon Sep 17 00:00:00 2001
 From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
 Date: Sun, 1 Nov 2026 01:53:12 +0900
 Subject: [PATCH] CameraClient: report the close, undo the camera ops once,
