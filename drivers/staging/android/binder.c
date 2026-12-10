@@ -2198,6 +2198,20 @@ static void binder_transaction(struct binder_proc *proc,
 		}
 	}
 
+	/*
+	 * The sizes are 64-bit in the binder ABI, but this kernel allocates and
+	 * copies with a 32-bit size_t: a larger value would be cut down for the
+	 * allocation while the scatter-gather bounds below keep the full value.
+	 */
+	if (tr->data_size > SIZE_MAX || tr->offsets_size > SIZE_MAX ||
+	    extra_buffers_size > SIZE_MAX) {
+		binder_user_error("%d:%d got transaction with too large size %lld-%lld-%lld\n",
+				  proc->pid, thread->pid, (u64)tr->data_size,
+				  (u64)tr->offsets_size, (u64)extra_buffers_size);
+		return_error = BR_FAILED_REPLY;
+		goto err_bad_extra_size;
+	}
+
 	trace_binder_transaction(reply, t, target_node);
 
 	t->buffer = binder_alloc_buf(target_proc, tr->data_size,
