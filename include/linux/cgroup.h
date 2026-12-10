@@ -219,6 +219,14 @@ struct cgroup {
 
 	/* used to store eBPF programs */
 	struct cgroup_bpf bpf;
+
+	/*
+	 * cgroup.events in the compat cgroup2 hierarchy: populated_seq is
+	 * bumped, and populated_waitq woken, whenever this cgroup or one of
+	 * its descendants gains its first or loses its last css_set.
+	 */
+	atomic_t populated_seq;
+	wait_queue_head_t populated_waitq;
 };
 
 /*
