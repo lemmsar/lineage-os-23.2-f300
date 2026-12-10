@@ -251,7 +251,11 @@ void bluesleep_sleep_wakeup(void)
 
 static void bluesleep_ext_wake_set_wq(struct work_struct *work)
 {
-	gpio_set_value(bsi->ext_wake, 0);
+	spin_lock_bh(&rw_lock);
+	/* A write since the TX timer expired asserted BT_WAKE again. */
+	if (!test_bit(BT_EXT_WAKE, &flags))
+		gpio_set_value(bsi->ext_wake, 0);
+	spin_unlock_bh(&rw_lock);
 }
 
 static void bluesleep_sleep_wakeup_wq(struct work_struct *work)
@@ -347,7 +351,21 @@ static void bluesleep_outgoing_data(void)
 	if (!test_bit(BT_EXT_WAKE, &flags)) {
 		BT_DBG("tx was sleeping");
 
-		bluesleep_sleep_wakeup();
+		if (test_bit(BT_ASLEEP, &flags)) {
+			bluesleep_sleep_wakeup();
+			return;
+		}
+		/*
+		 * The TX timer expired, but the sleep work has not run yet, so
+		 * bluesleep_sleep_wakeup() would do nothing. Without BT_WAKE the
+		 * controller sleeps with this write pending, until a host wake
+		 * or the next TX timer period.
+		 */
+		spin_lock_bh(&rw_lock);
+		mod_timer(&tx_timer, jiffies + (TX_TIMER_INTERVAL * HZ));
+		gpio_set_value(bsi->ext_wake, 1);
+		set_bit(BT_EXT_WAKE, &flags);
+		spin_unlock_bh(&rw_lock);
 	}
 }
 
