@@ -1559,6 +1559,26 @@ static void msm_hs_start_tx_locked(struct uart_port *uport )
 			msm_hs_submit_tx_locked(uport);
 }
 
+/*
+ * msm_hs_start_tx_locked() does not start while the clock is not on, which
+ * includes the time between a clock-off request and the clock going off; the
+ * data then waits in the TX buffer for the next write. Start it once the clock
+ * is on again. Called with the port lock held.
+ */
+static void msm_hs_resume_tx_locked(struct uart_port *uport)
+{
+	struct msm_hs_port *msm_uport = UARTDM_TO_MSM(uport);
+	struct tty_struct *tty = uport->state->port.tty;
+
+	if (msm_uport->clk_state != MSM_HS_CLK_ON ||
+	    uart_circ_empty(&uport->state->xmit) || !tty ||
+	    uart_tx_stopped(uport))
+		return;
+	MSM_HS_INFO("%s: starting the TX held while the clock was off\n",
+		    __func__);
+	msm_hs_start_tx_locked(uport);
+}
+
 /**
  * Callback notification from SPS driver
  *
@@ -1849,6 +1869,7 @@ static int msm_hs_check_clock_off(struct uart_port *uport)
 				msm_hs_write(uport, UART_DM_MR1, data);
 				mb();
 			}
+			msm_hs_resume_tx_locked(uport);
 		}
 		spin_unlock_irqrestore(&uport->lock, flags);
 		mutex_unlock(&msm_uport->clk_mutex);
@@ -2177,6 +2198,7 @@ void msm_hs_request_clock_on(struct uart_port *uport)
 		if (msm_uport->rx.flush == FLUSH_STOP)
 			msm_uport->rx.flush = FLUSH_IGNORE;
 
+		msm_hs_resume_tx_locked(uport);
 		break;
 	case MSM_HS_CLK_ON:
 		break;
