@@ -397,6 +397,26 @@ static struct hlist_head *css_set_hash(struct cgroup_subsys_state *css[])
 	return &css_set_table[index];
 }
 
+/*
+ * cgroup_populated_changed - report a possible change of "populated"
+ * @cgrp: cgroup that gained its first or lost its last css_set
+ *
+ * The value read from cgroup.events may change for @cgrp and for each of
+ * its ancestors, so all of them are bumped and their pollers woken. Only
+ * the compat cgroup2 hierarchy has cgroup.events. Called with
+ * css_set_lock held for writing, with @cgrp kept alive by the caller.
+ */
+static void cgroup_populated_changed(struct cgroup *cgrp)
+{
+	if (!test_bit(ROOT_CGROUP2, &cgrp->root->flags))
+		return;
+
+	for (; cgrp; cgrp = cgrp->parent) {
+		atomic_inc(&cgrp->populated_seq);
+		wake_up_interruptible(&cgrp->populated_waitq);
+	}
+}
+
 static void free_css_set_work(struct work_struct *work)
 {
 	struct css_set *cg = container_of(work, struct css_set, work);
@@ -419,6 +439,7 @@ static void free_css_set_work(struct work_struct *work)
 		if (atomic_dec_and_test(&cgrp->count)) {
 			check_for_release(cgrp);
 			cgroup_wakeup_rmdir_waiter(cgrp);
+			cgroup_populated_changed(cgrp);
 		}
 		rcu_read_unlock();
 
@@ -648,7 +669,8 @@ static void link_css_set(struct list_head *tmp_cg_links,
 				cgrp_link_list);
 	link->cg = cg;
 	link->cgrp = cgrp;
-	atomic_inc(&cgrp->count);
+	if (atomic_inc_return(&cgrp->count) == 1)
+		cgroup_populated_changed(cgrp);
 	list_move(&link->cgrp_link_list, &cgrp->css_sets);
 	/*
 	 * Always add links to the tail of the list so that the list
@@ -1426,6 +1448,7 @@ static void init_cgroup_housekeeping(struct cgroup *cgrp)
 	mutex_init(&cgrp->pidlist_mutex);
 	INIT_LIST_HEAD(&cgrp->event_list);
 	spin_lock_init(&cgrp->event_list_lock);
+	init_waitqueue_head(&cgrp->populated_waitq);
 }
 
 static void init_cgroup_root(struct cgroupfs_root *root)
@@ -2533,6 +2556,7 @@ static ssize_t cgroup_file_read(struct file *file, char __user *buf,
 struct cgroup_seqfile_state {
 	struct cftype *cft;
 	struct cgroup *cgroup;
+	int populated_seq;	/* cgroup.events: value at the last read */
 };
 
 static int cgroup_map_add(struct cgroup_map_cb *cb, const char *key, u64 value)
@@ -2562,6 +2586,67 @@ static int cgroup_seqfile_release(struct inode *inode, struct file *file)
 	return single_release(inode, file);
 }
 
+/*
+ * cgroup.events of the compat cgroup2 hierarchy. Only the "populated" key
+ * is provided: 1 while this cgroup or a descendant still holds a css_set,
+ * that is, until all of its tasks have exited or moved and it can be
+ * removed. A change is signalled to poll() with POLLPRI | POLLERR, as
+ * for the kernfs file of the unified hierarchy.
+ */
+static bool cgroup_is_populated(struct cgroup *cgrp)
+{
+	struct cgroup *pos;
+	bool populated = false;
+
+	if (atomic_read(&cgrp->count))
+		return true;
+
+	rcu_read_lock();
+	cgroup_for_each_descendant_pre(pos, cgrp) {
+		if (atomic_read(&pos->count)) {
+			populated = true;
+			break;
+		}
+	}
+	rcu_read_unlock();
+
+	return populated;
+}
+
+static int cgroup_events_show(struct cgroup *cgrp, struct cftype *cft,
+			      struct seq_file *m)
+{
+	struct cgroup_seqfile_state *state = m->private;
+
+	/* pairs with the barrier implied by the count change */
+	state->populated_seq = atomic_read(&cgrp->populated_seq);
+	smp_rmb();
+
+	seq_printf(m, "populated %d\n", cgroup_is_populated(cgrp));
+	return 0;
+}
+
+static unsigned int cgroup_events_poll(struct file *file, poll_table *pt)
+{
+	struct seq_file *seq = file->private_data;
+	struct cgroup_seqfile_state *state = seq->private;
+	struct cgroup *cgrp = state->cgroup;
+
+	poll_wait(file, &cgrp->populated_waitq, pt);
+
+	if (state->populated_seq != atomic_read(&cgrp->populated_seq))
+		return DEFAULT_POLLMASK | POLLERR | POLLPRI;
+
+	return DEFAULT_POLLMASK;
+}
+
+static const struct file_operations cgroup_events_operations = {
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.poll = cgroup_events_poll,
+	.release = cgroup_seqfile_release,
+};
+
 static const struct file_operations cgroup_seqfile_operations = {
 	.read = seq_read,
 	.write = cgroup_file_write,
@@ -2587,6 +2672,11 @@ static int cgroup_file_open(struct inode *inode, struct file *file)
 		state->cft = cft;
 		state->cgroup = __d_cgrp(file->f_dentry->d_parent);
 		file->f_op = &cgroup_seqfile_operations;
+		if (cft->read_seq_string == cgroup_events_show) {
+			file->f_op = &cgroup_events_operations;
+			state->populated_seq =
+				atomic_read(&state->cgroup->populated_seq);
+		}
 		err = single_open(file, cgroup_seqfile_show, state);
 		if (err < 0)
 			kfree(state);
@@ -3863,6 +3953,11 @@ static struct cftype cft_release_agent = {
 	.max_write_len = PATH_MAX,
 };
 
+static struct cftype cft_events = {
+	.name = CGROUP_FILE_GENERIC_PREFIX "events",
+	.read_seq_string = cgroup_events_show,
+};
+
 static int cgroup_populate_dir(struct cgroup *cgrp)
 {
 	int err;
@@ -3877,6 +3972,11 @@ static int cgroup_populate_dir(struct cgroup *cgrp)
 
 	if (cgrp == cgrp->top_cgroup) {
 		if ((err = cgroup_add_file(cgrp, NULL, &cft_release_agent)) < 0)
+			return err;
+	} else if (test_bit(ROOT_CGROUP2, &cgrp->root->flags)) {
+		/* as in the unified hierarchy, not on the root */
+		err = cgroup_add_file(cgrp, NULL, &cft_events);
+		if (err < 0)
 			return err;
 	}
 
