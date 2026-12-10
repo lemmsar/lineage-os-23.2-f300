@@ -1,0 +1,264 @@
+From d9b67ee29092842a3ea742d6eb15bcb419baeb90 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 19:21:37 +0900
+Subject: [PATCH] bluetooth: 1.0: call the stack from a thread of its own
+
+The default HAL called IBluetoothHciCallbacks from the UART reader. Each
+call is a synchronous binder transaction, and during boot some took 4 to
+5 s. The reader stopped, the tty buffer filled and the tty held the
+controller off with RTS. The BCM4334 of the LG G2 family then stopped
+answering: the next HCI command timed out and the Bluetooth stack
+restarted, in about two of three boots with Bluetooth on.
+
+The calls now go, in order, through a queue to a thread of their own,
+at the reader's SCHED_FIFO priority. The reader waits only once 1 MB is
+queued; close() drops the calls still queued.
+
+In 10 boots with Bluetooth on, the controller kept answering.
+
+Change-Id: I0c31c8b1392740365d60857bb1236475be0a2a37
+---
+ bluetooth/1.0/default/bluetooth_hci.cc | 174 ++++++++++++++++++++++---
+ bluetooth/1.0/default/bluetooth_hci.h  |   3 +
+ 2 files changed, 156 insertions(+), 21 deletions(-)
+
+diff --git a/bluetooth/1.0/default/bluetooth_hci.cc b/bluetooth/1.0/default/bluetooth_hci.cc
+index 502b088..65f37a8 100644
+--- a/bluetooth/1.0/default/bluetooth_hci.cc
++++ b/bluetooth/1.0/default/bluetooth_hci.cc
+@@ -17,7 +17,17 @@
+ #define LOG_TAG "android.hardware.bluetooth@1.0-impl"
+ #include "bluetooth_hci.h"
+ 
++#include <errno.h>
+ #include <log/log.h>
++#include <pthread.h>
++#include <sched.h>
++#include <string.h>
++#include <unistd.h>
++
++#include <condition_variable>
++#include <deque>
++#include <mutex>
++#include <thread>
+ 
+ #include "vendor_interface.h"
+ 
+@@ -31,6 +41,102 @@ static const uint8_t HCI_DATA_TYPE_COMMAND = 1;
+ static const uint8_t HCI_DATA_TYPE_ACL = 2;
+ static const uint8_t HCI_DATA_TYPE_SCO = 3;
+ 
++// Makes the calls into the Bluetooth stack, in order, on a thread of its own.
++// Each call is a synchronous binder transaction. Made from the UART reader, a
++// call the stack answers late (seconds, during boot) stops the reads; the tty
++// then holds the controller off with RTS, and a BCM4334 held off that way at
++// boot stopped responding until it was powered off.
++class CallbackQueue {
++ public:
++  static std::shared_ptr<CallbackQueue> Create() {
++    auto queue = std::make_shared<CallbackQueue>();
++    queue->thread_ = std::thread(&CallbackQueue::Run, queue);
++    return queue;
++  }
++
++  // Blocks the reader only once kMaxQueuedBytes are queued.
++  void Post(std::function<void()> call, size_t bytes) {
++    std::unique_lock<std::mutex> lock(mutex_);
++    room_.wait(lock,
++               [this] { return stopped_ || queued_bytes_ < kMaxQueuedBytes; });
++    if (stopped_) return;
++    calls_.push_back({std::move(call), bytes});
++    queued_bytes_ += bytes;
++    if (queued_bytes_ > peak_bytes_) {
++      if (peak_bytes_ < kLagLogBytes && queued_bytes_ >= kLagLogBytes)
++        ALOGW("Bluetooth stack is %zu bytes behind", queued_bytes_);
++      peak_bytes_ = queued_bytes_;
++    }
++    work_.notify_one();
++  }
++
++  // Drops the queued calls and returns at once; later Post() calls do nothing.
++  void Stop() {
++    std::lock_guard<std::mutex> lock(mutex_);
++    stopped_ = true;
++    calls_.clear();
++    queued_bytes_ = 0;
++    work_.notify_all();
++    room_.notify_all();
++  }
++
++  // Waits for the call in progress, unless called from inside it.
++  void Join() {
++    if (!thread_.joinable()) return;
++    if (thread_.get_id() == std::this_thread::get_id())
++      thread_.detach();
++    else
++      thread_.join();
++  }
++
++ private:
++  struct Call {
++    std::function<void()> fn;
++    size_t bytes;
++  };
++
++  // 1 MB is minutes of LE advertising reports.
++  static constexpr size_t kMaxQueuedBytes = 1024 * 1024;
++  // The tty would have throttled the controller at 4 KB.
++  static constexpr size_t kLagLogBytes = 16 * 1024;
++  // As the reader (BT_RT_PRIORITY in async_fd_watcher.cc).
++  static constexpr int kRtPriority = 1;
++
++  void Run() {
++    pthread_setname_np(pthread_self(), "bt_hci_cb");
++    // The calls used to come from the reader, which runs SCHED_FIFO.
++    struct sched_param rt_params = {.sched_priority = kRtPriority};
++    if (sched_setscheduler(gettid(), SCHED_FIFO, &rt_params)) {
++      ALOGE("%s: unable to set SCHED_FIFO: %s", __func__, strerror(errno));
++    }
++    std::unique_lock<std::mutex> lock(mutex_);
++    while (true) {
++      work_.wait(lock, [this] { return stopped_ || !calls_.empty(); });
++      if (stopped_) return;
++      Call call = std::move(calls_.front());
++      calls_.pop_front();
++      queued_bytes_ -= call.bytes;
++      room_.notify_all();
++      if (calls_.empty() && peak_bytes_ >= kLagLogBytes)
++        ALOGI("Bluetooth stack caught up, %zu bytes were queued at most",
++              peak_bytes_);
++      if (calls_.empty()) peak_bytes_ = 0;
++      lock.unlock();
++      call.fn();
++      lock.lock();
++    }
++  }
++
++  std::mutex mutex_;
++  std::condition_variable work_;
++  std::condition_variable room_;
++  std::deque<Call> calls_;
++  size_t queued_bytes_ = 0;
++  size_t peak_bytes_ = 0;
++  bool stopped_ = false;
++  std::thread thread_;
++};
++
+ class BluetoothDeathRecipient : public hidl_death_recipient {
+  public:
+   BluetoothDeathRecipient(const sp<IBluetoothHci> hci) : mHci(hci) {}
+@@ -73,31 +179,51 @@ Return<void> BluetoothHci::initialize(
+   death_recipient_->setHasDied(false);
+   cb->linkToDeath(death_recipient_, 0);
+ 
++  callback_queue_ = CallbackQueue::Create();
++  auto queue = callback_queue_;
+   bool rc = VendorInterface::Initialize(
+-      [cb](bool status) {
+-        auto hidl_status = cb->initializationComplete(
+-            status ? Status::SUCCESS : Status::INITIALIZATION_ERROR);
+-        if (!hidl_status.isOk()) {
+-          ALOGE("VendorInterface -> Unable to call initializationComplete()");
+-        }
++      [cb, queue](bool status) {
++        queue->Post(
++            [cb, status] {
++              auto hidl_status = cb->initializationComplete(
++                  status ? Status::SUCCESS : Status::INITIALIZATION_ERROR);
++              if (!hidl_status.isOk()) {
++                ALOGE(
++                    "VendorInterface -> Unable to call "
++                    "initializationComplete()");
++              }
++            },
++            0);
+       },
+-      [cb](const hidl_vec<uint8_t>& packet) {
+-        auto hidl_status = cb->hciEventReceived(packet);
+-        if (!hidl_status.isOk()) {
+-          ALOGE("VendorInterface -> Unable to call hciEventReceived()");
+-        }
++      [cb, queue](const hidl_vec<uint8_t>& packet) {
++        queue->Post(
++            [cb, packet] {
++              auto hidl_status = cb->hciEventReceived(packet);
++              if (!hidl_status.isOk()) {
++                ALOGE("VendorInterface -> Unable to call hciEventReceived()");
++              }
++            },
++            packet.size());
+       },
+-      [cb](const hidl_vec<uint8_t>& packet) {
+-        auto hidl_status = cb->aclDataReceived(packet);
+-        if (!hidl_status.isOk()) {
+-          ALOGE("VendorInterface -> Unable to call aclDataReceived()");
+-        }
++      [cb, queue](const hidl_vec<uint8_t>& packet) {
++        queue->Post(
++            [cb, packet] {
++              auto hidl_status = cb->aclDataReceived(packet);
++              if (!hidl_status.isOk()) {
++                ALOGE("VendorInterface -> Unable to call aclDataReceived()");
++              }
++            },
++            packet.size());
+       },
+-      [cb](const hidl_vec<uint8_t>& packet) {
+-        auto hidl_status = cb->scoDataReceived(packet);
+-        if (!hidl_status.isOk()) {
+-          ALOGE("VendorInterface -> Unable to call scoDataReceived()");
+-        }
++      [cb, queue](const hidl_vec<uint8_t>& packet) {
++        queue->Post(
++            [cb, packet] {
++              auto hidl_status = cb->scoDataReceived(packet);
++              if (!hidl_status.isOk()) {
++                ALOGE("VendorInterface -> Unable to call scoDataReceived()");
++              }
++            },
++            packet.size());
+       },
+       [cb](const hidl_vec<uint8_t>&) {
+         ALOGE("VendorInterface -> No callback for ISO packets in HAL V1_0");
+@@ -123,7 +249,13 @@ Return<void> BluetoothHci::initialize(
+ Return<void> BluetoothHci::close() {
+   ALOGI("BluetoothHci::close()");
+   unlink_cb_(death_recipient_);
++  // Before Shutdown(), which waits for the reader: the reader may wait for room.
++  if (callback_queue_ != nullptr) callback_queue_->Stop();
+   VendorInterface::Shutdown();
++  if (callback_queue_ != nullptr) {
++    callback_queue_->Join();
++    callback_queue_.reset();
++  }
+   return Void();
+ }
+ 
+diff --git a/bluetooth/1.0/default/bluetooth_hci.h b/bluetooth/1.0/default/bluetooth_hci.h
+index c966990..d61a3b9 100644
+--- a/bluetooth/1.0/default/bluetooth_hci.h
++++ b/bluetooth/1.0/default/bluetooth_hci.h
+@@ -22,6 +22,7 @@
+ #include <hidl/MQDescriptor.h>
+ 
+ #include <functional>
++#include <memory>
+ 
+ namespace android {
+ namespace hardware {
+@@ -33,6 +34,7 @@ using ::android::hardware::hidl_vec;
+ using ::android::hardware::Return;
+ 
+ class BluetoothDeathRecipient;
++class CallbackQueue;
+ 
+ class BluetoothHci : public IBluetoothHci {
+  public:
+@@ -48,6 +50,7 @@ class BluetoothHci : public IBluetoothHci {
+   void sendDataToController(const uint8_t type, const hidl_vec<uint8_t>& data);
+   ::android::sp<BluetoothDeathRecipient> death_recipient_;
+   std::function<void(sp<BluetoothDeathRecipient>&)> unlink_cb_;
++  std::shared_ptr<CallbackQueue> callback_queue_;
+ };
+ 
+ extern "C" IBluetoothHci* HIDL_FETCH_IBluetoothHci(const char* name);

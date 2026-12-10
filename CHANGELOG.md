@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Bluetooth: the stack no longer restarts with "Timed out waiting for" HCI commands, at boot or
+  during scans. Two causes, both fixed:
+  - The Bluetooth HAL read the UART and called the stack on the same thread. At boot the stack
+    answers those calls late (seconds), the reads stopped, the tty held the controller off, and the
+    BCM4334 stopped responding until it was powered off (about two of three boots with Bluetooth
+    on). The HAL now calls the stack from a thread of its own.
+  - The kernel (bluesleep) turns the UART off when it has heard of no write for 10 to 20 s, and it
+    hears of writes only from wake asserts, which the HAL sent only after a pause in the traffic. A
+    command written while the UART was off waited for the next write. The HAL now asserts wake
+    again after 5 s of writes, the HS UART driver starts a write held while its clock was off when
+    the clock comes back, and bluesleep asserts wake for a write after its TX timer expired.
+- /data and /cache mount without `journal_async_commit`. With data=ordered, the mode they mount in,
+  it may expose stale data in files after a crash or a forced reboot; ext4 refuses the combination
+  since 2014, kernel 3.4 does not. The f2fs entries for both are gone: the f2fs of kernel 3.4 does
+  not check the features the Android 16 `make_f2fs` sets and would misread such a partition.
+
 ## 23.2-20261209 (security patch 2026-12-01)
 
 LineageOS 23.2 with the December 2026 Android security bulletin, and the F300 changes below.

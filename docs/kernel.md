@@ -60,6 +60,13 @@ kernel.
   `mmap_base` lies up to 256 MB under the stack, and once a 32-bit app (ART alone reserves 1 GB)
   filled the space under it, the search returned an address below `mmap_min_addr`. SELinux refuses
   that address (`mmap_zero`, `EACCES`) although the space above `mmap_base` is free.
+- bluesleep: a write announced after the TX timer expired, before the controller is asleep, asserts
+  BT_WAKE again and restarts the timer. Before, it did nothing: the sleep work turned the UART off
+  under the write, and the deassert work could lower BT_WAKE after it. The deassert work now does
+  nothing once a write has set BT_EXT_WAKE again.
+- msm_serial_hs_lge: a write that arrives while the UART clock is off or being turned off is
+  started when the clock comes back on (or the turn-off is cancelled). Before, it waited in the
+  buffer for the next write, and the Bluetooth stack timed out waiting for the reply.
 
 ## Configuration
 

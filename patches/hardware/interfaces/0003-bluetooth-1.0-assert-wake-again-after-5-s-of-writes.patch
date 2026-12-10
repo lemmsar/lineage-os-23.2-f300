@@ -1,0 +1,78 @@
+From 7e28781155a91fcceb02c2633d78b2cd1e7a9f6a Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 19:55:25 +0900
+Subject: [PATCH] bluetooth: 1.0: assert wake again after 5 s of writes
+
+The LG G2 kernel (bluesleep) learns of writes only from wake asserts,
+which the Broadcom library writes to its btwrite node, and lets the
+controller and the UART sleep 10 to 20 s after the last one. The library
+passes on only changes of the line, and Send() asserted only after
+OnTimeout() had deasserted, which needs lpm_timeout_ms without reads.
+While the controller sent scan reports the kernel heard of no write for
+minutes and turned the UART off between reports; a command written then
+waited for the next write, and the Bluetooth stack restarted when its
+reply did not come in time.
+
+Send() now deasserts and asserts again when its last assert is 5 s old.
+In 10 minutes of device discovery the kernel was told of writes 43
+times (none after boot before) and found the UART idle 21 times instead
+of every time.
+
+Change-Id: Ieb4039cca125e83042a8aaa9685f39c8069b8506
+---
+ bluetooth/1.0/default/vendor_interface.cc | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/bluetooth/1.0/default/vendor_interface.cc b/bluetooth/1.0/default/vendor_interface.cc
+index 1d15dd6..f0f4362 100644
+--- a/bluetooth/1.0/default/vendor_interface.cc
++++ b/bluetooth/1.0/default/vendor_interface.cc
+@@ -20,6 +20,7 @@
+ #include <cutils/properties.h>
+ #include <utils/Log.h>
+ 
++#include <chrono>
+ #include <dlfcn.h>
+ #include <fcntl.h>
+ 
+@@ -51,6 +52,16 @@ struct {
+ bool lpm_wake_deasserted;
+ uint32_t lpm_timeout_ms;
+ bool recent_activity_flag;
++// When Send() last asserted wake.
++std::chrono::steady_clock::time_point lpm_wake_asserted_at;
++
++// Some kernels learn of writes only from wake asserts and let the controller
++// and the UART sleep a while after the last one (bluesleep: 10 to 20 s, from
++// the vendor library's writes to its btwrite node). The library passes on
++// only changes of the line, and OnTimeout() deasserts only after
++// lpm_timeout_ms without reads, which may not come while the controller sends
++// scan reports. Writing after that time, Send() asserts again.
++constexpr std::chrono::seconds kLpmWakeRenewal(5);
+ 
+ VendorInterface* g_vendor_interface = nullptr;
+ std::mutex wakeup_mutex_;
+@@ -317,6 +328,7 @@ size_t VendorInterface::Send(uint8_t type, const uint8_t* data, size_t length) {
+   std::unique_lock<std::mutex> lock(wakeup_mutex_);
+   recent_activity_flag = true;
+ 
++  auto now = std::chrono::steady_clock::now();
+   if (lpm_wake_deasserted == true) {
+     // Restart the timer.
+     fd_watcher_.ConfigureTimeout(std::chrono::milliseconds(lpm_timeout_ms),
+@@ -325,7 +337,15 @@ size_t VendorInterface::Send(uint8_t type, const uint8_t* data, size_t length) {
+     lpm_wake_deasserted = false;
+     bt_vendor_lpm_wake_state_t wakeState = BT_VND_LPM_WAKE_ASSERT;
+     lib_interface_->op(BT_VND_OP_LPM_WAKE_SET_STATE, &wakeState);
++    lpm_wake_asserted_at = now;
+     ALOGV("%s: Sent wake before (%02x)", __func__, data[0] | (data[1] << 8));
++  } else if (now - lpm_wake_asserted_at >= kLpmWakeRenewal) {
++    // Deassert first: the library passes on only a change.
++    bt_vendor_lpm_wake_state_t wakeState = BT_VND_LPM_WAKE_DEASSERT;
++    lib_interface_->op(BT_VND_OP_LPM_WAKE_SET_STATE, &wakeState);
++    wakeState = BT_VND_LPM_WAKE_ASSERT;
++    lib_interface_->op(BT_VND_OP_LPM_WAKE_SET_STATE, &wakeState);
++    lpm_wake_asserted_at = now;
+   }
+ 
+   return hci_->Send(type, data, length);
