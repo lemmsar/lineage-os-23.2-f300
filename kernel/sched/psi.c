@@ -507,10 +507,18 @@ static u64 window_update(struct psi_window *win, u64 now, u64 value)
 	if (elapsed > win->size)
 		window_reset(win, now, value, growth);
 	else {
-		u32 remaining;
+		u64 remaining;
 
+		/*
+		 * In microseconds for the window size and the previous growth:
+		 * in nanoseconds the product overflows 64 bits for windows
+		 * longer than about 4 s. win->size is a whole number of
+		 * microseconds.
+		 */
 		remaining = win->size - elapsed;
-		growth += div64_u64(win->prev_growth * remaining, win->size);
+		growth += div64_u64(div_u64(win->prev_growth, NSEC_PER_USEC) *
+				    remaining,
+				    div_u64(win->size, NSEC_PER_USEC));
 	}
 
 	return growth;
