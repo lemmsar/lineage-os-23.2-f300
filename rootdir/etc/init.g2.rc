@@ -146,9 +146,6 @@ on early-boot
     write /sys/module/subsystem_restart/parameters/enable_debug ${persist.sys.ssr.enable_debug}
     write /sys/kernel/boot_adsp/boot 1
 
-    # disable lmk_fast_run
-    write /sys/module/lowmemorykiller/parameters/lmk_fast_run 0
-
 on boot
     chown system system /sys/devices/qpnp-charger-14/at_charge
     chmod 0660 /sys/devices/qpnp-charger-14/at_charge
@@ -260,10 +257,6 @@ on boot
     write /sys/bus/msm_subsys/devices/subsys0/restart_level "related"
     write /sys/bus/msm_subsys/devices/subsys1/restart_level "related"
     write /sys/bus/msm_subsys/devices/subsys2/restart_level "related"
-
-    # No vmpressure-based adaptive LMK: its false positives kill apps needlessly.
-    write /sys/module/lowmemorykiller/parameters/enable_adaptive_lmk 0
-    write /sys/module/lowmemorykiller/parameters/debug_level 1
 
     # Wifi firmware reload path
     chown wifi wifi /sys/module/bcmdhd/parameters/firmware_path
@@ -379,7 +372,3 @@ on property:ro.data.large_tcp_window_size=true
 
 on property:apexd.status=ready
     mount none /system/etc/swcodec/ld.config.txt /apex/com.android.media.swcodec/etc/ld.config.txt bind
-
-on property:sys.boot_completed=1
-    # lmkd overwrites the adj levels during boot.
-    write /sys/module/lowmemorykiller/parameters/adj "0,200,500,700,900,950"
