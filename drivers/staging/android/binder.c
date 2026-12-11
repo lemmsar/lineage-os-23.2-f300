@@ -833,16 +833,16 @@ static struct binder_buffer *binder_alloc_buf(struct binder_proc *proc,
 				  proc->pid, extra_buffers_size);
 		return NULL;
 	}
-	if (is_async &&
-	    proc->free_async_space < size + sizeof(struct binder_buffer)) {
+	/* Pad 0-size buffers so they get assigned unique addresses */
+	size = max(size, sizeof(void *));
+
+	if (is_async && (size > proc->free_async_space ||
+	    sizeof(*buffer) > proc->free_async_space - size)) {
 		binder_debug(BINDER_DEBUG_BUFFER_ALLOC,
 			     "binder: %d: binder_alloc_buf size %zd"
 			     "failed, no async space left\n", proc->pid, size);
 		return NULL;
 	}
-
-	/* Pad 0-size buffers so they get assigned unique addresses */
-	size = max(size, sizeof(void *));
 
 	while (n) {
 		buffer = rb_entry(n, struct binder_buffer, rb_node);
@@ -1009,7 +1009,7 @@ static void binder_free_buf(struct binder_proc *proc,
 	BUG_ON(buffer->data > proc->buffer + proc->buffer_size);
 
 	if (buffer->async_transaction) {
-		proc->free_async_space += size + sizeof(struct binder_buffer);
+		proc->free_async_space += buffer_size + sizeof(*buffer);
 
 		binder_debug(BINDER_DEBUG_BUFFER_ALLOC_ASYNC,
 			     "binder: %d: binder_free_buf size %zd "
