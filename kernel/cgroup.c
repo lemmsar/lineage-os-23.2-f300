@@ -1225,6 +1225,16 @@ static int parse_cgroupfs_options(char *data, struct cgroup_sb_opts *opts)
 			set_bit(ROOT_NOPREFIX, &opts->flags);
 			continue;
 		}
+		if (!strcmp(token, "cpuset_v2_mode")) {
+			/*
+			 * Android mounts cpuset with this option (4.17) so that
+			 * a cpuset gets its cpus back after they are offlined
+			 * and onlined. Cpusets on this kernel always do that
+			 * ("cpuset: Make cpusets restore on hotplug"), so the
+			 * option is accepted and needs no state.
+			 */
+			continue;
+		}
 		if (!strcmp(token, "clone_children")) {
 			opts->clone_children = true;
 			continue;
