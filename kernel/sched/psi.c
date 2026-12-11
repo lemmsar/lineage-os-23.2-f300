@@ -942,29 +942,34 @@ void psi_memstall_leave(unsigned long *flags)
 static int psi_show(struct seq_file *m, struct psi_group *group,
 		    enum psi_res res)
 {
-	int full;
+	unsigned long avgs[2][3];
+	u64 totals[2];
+	int full, w;
 	u64 now;
 
 	if (static_key_false(&psi_disabled))
 		return -EOPNOTSUPP;
 
-	/* Update averages before reporting them */
+	/*
+	 * Update averages before reporting them. Copy them and the totals
+	 * while avgs_lock is held: psi_avgs_work() updates them under it,
+	 * and a 64-bit total read without it can be torn on 32-bit.
+	 */
 	mutex_lock(&group->avgs_lock);
 	now = sched_clock();
 	collect_percpu_times(group, PSI_AVGS, NULL);
 	if (now >= group->avg_next_update)
 		group->avg_next_update = update_averages(group, now);
+	for (full = 0; full < 2 - (res == PSI_CPU); full++) {
+		for (w = 0; w < 3; w++)
+			avgs[full][w] = group->avg[res * 2 + full][w];
+		totals[full] = group->total[PSI_AVGS][res * 2 + full];
+	}
 	mutex_unlock(&group->avgs_lock);
 
 	for (full = 0; full < 2 - (res == PSI_CPU); full++) {
-		unsigned long avg[3];
-		u64 total;
-		int w;
-
-		for (w = 0; w < 3; w++)
-			avg[w] = group->avg[res * 2 + full][w];
-		total = div_u64(group->total[PSI_AVGS][res * 2 + full],
-				NSEC_PER_USEC);
+		unsigned long *avg = avgs[full];
+		u64 total = div_u64(totals[full], NSEC_PER_USEC);
 
 		seq_printf(m, "%s avg10=%lu.%02lu avg60=%lu.%02lu avg300=%lu.%02lu total=%llu\n",
 			   full ? "full" : "some",
@@ -1044,8 +1049,6 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
 	t->state = state;
 	t->threshold = (u64)threshold_us * NSEC_PER_USEC;
 	t->win.size = (u64)window_us * NSEC_PER_USEC;
-	window_reset(&t->win, sched_clock(),
-			group->total[PSI_POLL][t->state], 0);
 
 	t->event = 0;
 	t->last_event_time = 0;
@@ -1053,6 +1056,14 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
 	t->pending_event = false;
 
 	mutex_lock(&group->trigger_lock);
+
+	/*
+	 * psi_poll_work() updates the PSI_POLL totals under trigger_lock;
+	 * read the starting value under it too, a 64-bit read without it can
+	 * be torn on 32-bit.
+	 */
+	window_reset(&t->win, sched_clock(),
+			group->total[PSI_POLL][t->state], 0);
 
 	if (!rcu_access_pointer(group->poll_task)) {
 		struct task_struct *task;
