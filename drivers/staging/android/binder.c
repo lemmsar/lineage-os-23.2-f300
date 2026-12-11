@@ -2240,7 +2240,7 @@ static void binder_cleanup_transaction(struct binder_transaction *t,
  */
 static size_t binder_get_object(struct binder_proc *proc,
 				struct binder_buffer *buffer,
-				unsigned long offset,
+				binder_size_t offset,
 				struct binder_object *object)
 {
 	size_t read_size;
@@ -2314,7 +2314,7 @@ static struct binder_buffer_object *binder_validate_ptr(
 {
 	size_t object_size;
 	binder_size_t object_offset;
-	unsigned long buffer_offset;
+	binder_size_t buffer_offset;
 
 	if (index >= num_valid)
 		return NULL;
@@ -2386,7 +2386,7 @@ static bool binder_validate_fixup(struct binder_proc *proc,
 	}
 
 	while (last_obj_offset != buffer_obj_offset) {
-		unsigned long buffer_offset;
+		binder_size_t buffer_offset;
 		struct binder_object last_object;
 		struct binder_buffer_object *last_bbo;
 		size_t object_size = binder_get_object(proc, b, last_obj_offset,
