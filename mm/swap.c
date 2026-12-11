@@ -386,6 +386,10 @@ static void __activate_page(struct page *page, void *arg)
 		add_page_to_lru_list(zone, page, lru);
 		__count_vm_event(PGACTIVATE);
 
+#ifdef CONFIG_WORKINGSET
+		if (file)
+			atomic_long_inc(&zone->inactive_age);
+#endif
 		update_page_reclaim_stat(zone, page, file, 1);
 	}
 }

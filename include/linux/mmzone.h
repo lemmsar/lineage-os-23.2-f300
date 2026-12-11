@@ -152,6 +152,10 @@ enum zone_stat_item {
 	NR_ANON_TRANSPARENT_HUGEPAGES,
 	NR_FREE_CMA_PAGES,
 	NR_SWAPCACHE,
+#ifdef CONFIG_WORKINGSET
+	WORKINGSET_REFAULT,
+	WORKINGSET_ACTIVATE,
+#endif
 	NR_VM_ZONE_STAT_ITEMS };
 
 /*
@@ -335,6 +339,9 @@ struct zone_reclaim_stat {
 };
 
 struct zone {
+#ifdef CONFIG_WORKINGSET
+	atomic_long_t inactive_age;
+#endif
 	/* Fields commonly accessed by the page allocator */
 
 	/* zone watermarks, access with *_wmark_pages(zone) macros */

@@ -685,6 +685,9 @@ int pagecache_write_end(struct file *, struct address_space *mapping,
 
 struct backing_dev_info;
 struct address_space {
+#ifdef CONFIG_WORKINGSET
+	u64 workingset_id;		/* protected by tree_lock */
+#endif
 	struct inode		*host;		/* owner: inode, block_device */
 	struct radix_tree_root	page_tree;	/* radix tree of all pages */
 	spinlock_t		tree_lock;	/* and lock protecting it */

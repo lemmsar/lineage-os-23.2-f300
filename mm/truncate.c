@@ -214,6 +214,7 @@ void truncate_inode_pages_range(struct address_space *mapping,
 	pgoff_t end;
 	int i;
 
+	workingset_invalidate(mapping);
 	cleancache_invalidate_inode(mapping);
 	if (mapping->nrpages == 0)
 		return;
@@ -293,6 +294,7 @@ void truncate_inode_pages_range(struct address_space *mapping,
 		mem_cgroup_uncharge_end();
 		index++;
 	}
+	workingset_invalidate(mapping);
 	cleancache_invalidate_inode(mapping);
 }
 EXPORT_SYMBOL(truncate_inode_pages_range);
@@ -446,6 +448,7 @@ int invalidate_inode_pages2_range(struct address_space *mapping,
 	int ret2 = 0;
 	int did_range_unmap = 0;
 
+	workingset_invalidate(mapping);
 	cleancache_invalidate_inode(mapping);
 	pagevec_init(&pvec, 0);
 	index = start;
@@ -502,6 +505,7 @@ int invalidate_inode_pages2_range(struct address_space *mapping,
 		cond_resched();
 		index++;
 	}
+	workingset_invalidate(mapping);
 	cleancache_invalidate_inode(mapping);
 	return ret;
 }

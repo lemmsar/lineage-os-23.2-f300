@@ -164,6 +164,9 @@ int inode_init_always(struct super_block *sb, struct inode *inode)
 
 	mapping->a_ops = &empty_aops;
 	mapping->host = inode;
+#ifdef CONFIG_WORKINGSET
+	mapping->workingset_id = 0;
+#endif
 	mapping->flags = 0;
 	mapping_set_gfp_mask(mapping, GFP_HIGHUSER_MOVABLE);
 	mapping->assoc_mapping = NULL;

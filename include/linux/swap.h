@@ -258,6 +258,22 @@ static inline void lru_cache_add_file(struct page *page)
 	__lru_cache_add(page, LRU_INACTIVE_FILE);
 }
 
+#ifdef CONFIG_WORKINGSET
+void workingset_eviction(struct address_space *mapping, struct page *page);
+bool workingset_refault(struct address_space *mapping, struct page *page,
+			gfp_t gfp_mask);
+void workingset_invalidate(struct address_space *mapping);
+#else
+static inline void workingset_eviction(struct address_space *mapping,
+				       struct page *page) {}
+static inline bool workingset_refault(struct address_space *mapping,
+				      struct page *page, gfp_t gfp_mask)
+{
+	return false;
+}
+static inline void workingset_invalidate(struct address_space *mapping) {}
+#endif
+
 /* linux/mm/vmscan.c */
 extern unsigned long try_to_free_pages(struct zonelist *zonelist, int order,
 					gfp_t gfp_mask, nodemask_t *mask);

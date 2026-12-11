@@ -17,6 +17,7 @@ obj-y			:= filemap.o mempool.o oom_kill.o fadvise.o \
 			   showmem.o vmpressure.o
 
 obj-y += init-mm.o
+obj-$(CONFIG_WORKINGSET) += workingset.o
 
 ifdef CONFIG_NO_BOOTMEM
 	obj-y		+= nobootmem.o

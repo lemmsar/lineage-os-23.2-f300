@@ -1,3 +1,10 @@
+config WORKINGSET
+	bool "File cache refault detection"
+	depends on MMU && !CGROUP_MEM_RES_CTLR && !MEMORY_HOTREMOVE
+	help
+	  Keep reclaimable eviction history for regular files, count refaults
+	  and promote recently evicted pages when they fit the active file LRU.
+
 config SELECT_MEMORY_MODEL
 	def_bool y
 	depends on EXPERIMENTAL || ARCH_SELECT_MEMORY_MODEL
