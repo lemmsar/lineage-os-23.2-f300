@@ -4820,6 +4820,55 @@ int
 dhd_process_pkt_reorder_info(dhd_pub_t *dhd, uchar *reorder_info_buf, uint reorder_info_len,
 	void **pkt, uint32 *pkt_count);
 
+/*
+ * The firmware sends its events on the SDPCM event channel. A frame with
+ * the Broadcom event ethertype that came on any other channel was not sent
+ * as an event by the firmware (it can be a data frame from the air), so it
+ * must not reach dhd_rx_frame(), which would handle it as one.
+ *
+ * pkt is a chain of *count packets, linked with PKTNEXT, that came on
+ * channel chan, with the protocol header already pulled. Frees such frames
+ * and returns the rest of the chain; *count is set to its length.
+ * The caller holds the rxq lock.
+ */
+static void *
+dhdsdio_drop_stray_events(dhd_bus_t *bus, void *pkt, uint8 chan, uint32 *count)
+{
+	osl_t *osh = bus->dhd->osh;
+	void *head = NULL, *tail = NULL, *next;
+	uint8 *data;
+
+	if (chan == SDPCM_EVENT_CHANNEL)
+		return pkt;
+
+	*count = 0;
+	for (; pkt != NULL; pkt = next) {
+		next = PKTNEXT(osh, pkt);
+		PKTSETNEXT(osh, pkt, NULL);
+
+		data = (uint8 *)PKTDATA(osh, pkt);
+		if (PKTLEN(osh, pkt) >= ETHER_HDR_LEN &&
+		    ntoh16_ua((void *)(data + ETHER_TYPE_OFFSET)) == ETHER_TYPE_BRCM) {
+			/* Anyone in radio range can send these; do not flood the log. */
+			if (net_ratelimit())
+				DHD_ERROR(("%s: dropped event frame from channel %d\n",
+				           __FUNCTION__, chan));
+			bus->dhd->rx_errors++;
+			PKTFREE(osh, pkt, FALSE);
+			continue;
+		}
+
+		if (tail == NULL)
+			head = pkt;
+		else
+			PKTSETNEXT(osh, tail, pkt);
+		tail = pkt;
+		(*count)++;
+	}
+
+	return head;
+}
+
 static uint8
 dhdsdio_rxglom(dhd_bus_t *bus, uint8 rxseq)
 {
@@ -5176,6 +5225,8 @@ dhdsdio_rxglom(dhd_bus_t *bus, uint8 rxseq)
 				/* Reordering info from the firmware */
 				dhd_process_pkt_reorder_info(bus->dhd, reorder_info_buf,
 					reorder_info_len, &ppfirst, &free_buf_count);
+				ppfirst = dhdsdio_drop_stray_events(bus, ppfirst, chan,
+					&free_buf_count);
 
 				if (free_buf_count == 0) {
 					continue;
@@ -5199,6 +5250,12 @@ dhdsdio_rxglom(dhd_bus_t *bus, uint8 rxseq)
 				num += (uint8)free_buf_count;
 			}
 			else {
+				uint32 cnt = 1;
+
+				pfirst = dhdsdio_drop_stray_events(bus, pfirst, chan, &cnt);
+				if (cnt == 0)
+					continue;
+
 				/* this packet will go up, link back into chain and count it */
 
 				if (list_tail[ifidx] == NULL) {
@@ -5966,6 +6023,12 @@ deliver:
 		}
 		else
 			pkt_count = 1;
+
+		dhd_os_sdlock_rxq(bus->dhd);
+		pkt = dhdsdio_drop_stray_events(bus, pkt, chan, &pkt_count);
+		dhd_os_sdunlock_rxq(bus->dhd);
+		if (pkt_count == 0)
+			continue;
 
 		/* Unlock during rx call */
 		dhd_os_sdunlock(bus->dhd);
