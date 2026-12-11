@@ -298,7 +298,8 @@ struct binder_buffer {
 	unsigned free:1;
 	unsigned allow_user_free:1;
 	unsigned async_transaction:1;
-	unsigned debug_id:29;
+	unsigned clear_on_free:1;
+	unsigned debug_id:28;
 
 	struct binder_transaction *transaction;
 
@@ -1007,6 +1008,9 @@ static void binder_free_buf(struct binder_proc *proc,
 	BUG_ON(buffer->transaction != NULL);
 	BUG_ON(buffer->data < proc->buffer);
 	BUG_ON(buffer->data > proc->buffer + proc->buffer_size);
+
+	if (buffer->clear_on_free)
+		memzero_explicit(buffer->data, buffer_size);
 
 	if (buffer->async_transaction) {
 		proc->free_async_space += buffer_size + sizeof(*buffer);
@@ -2221,6 +2225,7 @@ static void binder_transaction(struct binder_proc *proc,
 		return_error = BR_FAILED_REPLY;
 		goto err_binder_alloc_buf_failed;
 	}
+	t->buffer->clear_on_free = !!(t->flags & TF_CLEAR_BUF);
 	if (secctx) {
 		size_t buf_offset = ALIGN(tr->data_size, sizeof(void *)) +
 				    ALIGN(tr->offsets_size, sizeof(void *)) +
