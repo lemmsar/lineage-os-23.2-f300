@@ -108,8 +108,10 @@ rewritten.
   ```
 
   Then open a pull request against the component branch and one against `main` with the pin.
-  Merge the component pull request with a merge commit: a squash merge replaces its commits, and
-  the pin would then name a commit outside the branch history (`./f300 check` fails on that).
+  The component pull request lands as a fast-forward, its commits pushed to the branch as they
+  are (GitHub then shows it merged); the component branches have a linear history. A squash or
+  rebase merge would replace the commits, and the pin would then name a commit outside the branch
+  history (`./f300 check` fails on that).
   Pull requests against `main` may be squashed.
 - **Upstream projects (frameworks, system, …):** change `patches/<project>/` and its line in
   `manifests/trees.txt` ([build.md](docs/build.md#manifest-and-patches)).

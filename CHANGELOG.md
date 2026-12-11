@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+- Kernel: about 150 security fixes from the linux-3.10.y to 4.19.y stable trees, mainline,
+  android-common, Qualcomm and LineageOS kernels, each checked to reach this phone (#11 to #17
+  and #19). Among them:
+  - Bugs any app can reach: binder (CVE-2019-2215, CVE-2019-2181, CVE-2021-39686, sizes above
+    4 GiB), KGSL (CVE-2016-2067: GPU mappings of read-only memory were writable; CVE-2017-11092,
+    CVE-2020-3610, CVE-2021-1904, CVE-2021-1905), adsprpc (CVE-2019-2308), epoll
+    (CVE-2021-39634), IPv6 socket options (CVE-2016-3841), ping sockets, futexes, POSIX CPU timers
+    (CVE-2025-38352), mremap and stack expansion, the ARM signal page (CVE-2021-21781), and seccomp
+    running before the ptrace stop (CVE-2019-2054).
+  - Apps can no longer read the MAC addresses of the phone and of the neighbours on the network
+    (RTM_GETLINK, RTM_GETNEIGH, CVE-2022-20399).
+  - Apps can no longer open the DSP RPC device `/dev/adsprpc-smd` (now `0660 system camera`; only
+    adsprpcd uses it), so the fastrpc driver bugs left in it are out of their reach (#20).
+  - Network input: conntrack helpers no longer parse every connection to their ports (netd's
+    tethering rules attach FTP and PPTP explicitly), TCP, netfilter, Wi-Fi SSID length
+    (CVE-2019-17133) and the beacon head of a hotspot (CVE-2019-16746).
+  - USB: host-side uvc and usb-audio (CVE-2024-53104, CVE-2024-53150, CVE-2024-53197) and the USB
+    gadget functions.
+- Kernel: process groups of exited apps are removed. Without `cgroup.events`, Android 16 could not
+  tell when a group was empty, and the `pid_` directories stayed (81 after two hours).
+- Kernel: `SOCK_DESTROY` works, so Android closes the TCP connections of an app when it loses
+  network access or a network goes away, instead of leaving them to time out.
+- Kernel: strace works. Every traced process crashed after its first system call (r12 came back
+  wrong after the syscall stop, and bionic keeps r7 in it).
+
 ## 23.2-20261210 (security patch 2026-12-01)
 
 Out of band, for Bluetooth: the F300 changes below on the LineageOS 23.2 tree of 23.2-20261209.
