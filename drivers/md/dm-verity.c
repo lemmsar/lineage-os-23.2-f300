@@ -17,6 +17,7 @@
 #include "dm-bufio.h"
 
 #include <linux/module.h>
+#include <linux/reboot.h>
 #include <linux/device-mapper.h>
 #include <crypto/hash.h>
 
@@ -39,6 +40,8 @@ struct dm_verity {
 	struct dm_bufio_client *bufio;
 	char *alg_name;
 	struct crypto_shash *tfm;
+	bool restart_on_corruption;
+	u8 *zero_digest;
 	u8 *root_digest;	/* digest of the root block */
 	u8 *salt;		/* salt: its size is salt_size */
 	unsigned salt_size;
@@ -174,6 +177,41 @@ static void verity_hash_at_level(struct dm_verity *v, sector_t block, int level,
 		*offset = idx << (v->hash_dev_block_bits - v->hash_per_block_bits);
 }
 
+static int verity_hash_init(struct dm_verity *v, struct shash_desc *desc)
+{
+	int r;
+
+	desc->tfm = v->tfm;
+	desc->flags = CRYPTO_TFM_REQ_MAY_SLEEP;
+	r = crypto_shash_init(desc);
+	if (!r && v->version)
+		r = crypto_shash_update(desc, v->salt, v->salt_size);
+	return r;
+}
+
+static int verity_hash_final(struct dm_verity *v, struct shash_desc *desc,
+			     u8 *digest)
+{
+	int r;
+
+	if (!v->version) {
+		r = crypto_shash_update(desc, v->salt, v->salt_size);
+		if (r)
+			return r;
+	}
+	return crypto_shash_final(desc, digest);
+}
+
+static int verity_corruption(struct dm_verity *v, const char *type,
+			     sector_t block)
+{
+	DMERR_LIMIT("%s block %llu is corrupted", type, (unsigned long long)block);
+	v->hash_failed = 1;
+	if (v->restart_on_corruption && system_state == SYSTEM_RUNNING)
+		kernel_restart("dm-verity device corrupted");
+	return -EIO;
+}
+
 /*
  * Verify hash of a metadata block pertaining to the specified data block
  * ("block" argument) at a specified level ("level" argument).
@@ -214,47 +252,23 @@ static int verity_verify_level(struct dm_verity_io *io, sector_t block,
 		}
 
 		desc = io_hash_desc(v, io);
-		desc->tfm = v->tfm;
-		desc->flags = CRYPTO_TFM_REQ_MAY_SLEEP;
-		r = crypto_shash_init(desc);
-		if (r < 0) {
-			DMERR("crypto_shash_init failed: %d", r);
+		r = verity_hash_init(v, desc);
+		if (r)
 			goto release_ret_r;
-		}
-
-		if (likely(v->version >= 1)) {
-			r = crypto_shash_update(desc, v->salt, v->salt_size);
-			if (r < 0) {
-				DMERR("crypto_shash_update failed: %d", r);
-				goto release_ret_r;
-			}
-		}
-
 		r = crypto_shash_update(desc, data, 1 << v->hash_dev_block_bits);
 		if (r < 0) {
 			DMERR("crypto_shash_update failed: %d", r);
 			goto release_ret_r;
 		}
 
-		if (!v->version) {
-			r = crypto_shash_update(desc, v->salt, v->salt_size);
-			if (r < 0) {
-				DMERR("crypto_shash_update failed: %d", r);
-				goto release_ret_r;
-			}
-		}
-
 		result = io_real_digest(v, io);
-		r = crypto_shash_final(desc, result);
+		r = verity_hash_final(v, desc, result);
 		if (r < 0) {
 			DMERR("crypto_shash_final failed: %d", r);
 			goto release_ret_r;
 		}
 		if (unlikely(memcmp(result, io_want_digest(v, io), v->digest_size))) {
-			DMERR_LIMIT("metadata block %llu is corrupted",
-				(unsigned long long)hash_block);
-			v->hash_failed = 1;
-			r = -EIO;
+			r = verity_corruption(v, "metadata", hash_block);
 			goto release_ret_r;
 		} else
 			aux->hash_verified = 1;
@@ -288,6 +302,7 @@ static int verity_verify_io(struct dm_verity_io *io)
 		u8 *result;
 		int r;
 		unsigned todo;
+		bool zero;
 
 		if (likely(v->levels)) {
 			/*
@@ -313,23 +328,14 @@ static int verity_verify_io(struct dm_verity_io *io)
 		}
 
 test_block_hash:
+		zero = v->zero_digest &&
+			!memcmp(io_want_digest(v, io), v->zero_digest, v->digest_size);
 		desc = io_hash_desc(v, io);
-		desc->tfm = v->tfm;
-		desc->flags = CRYPTO_TFM_REQ_MAY_SLEEP;
-		r = crypto_shash_init(desc);
-		if (r < 0) {
-			DMERR("crypto_shash_init failed: %d", r);
-			return r;
-		}
-
-		if (likely(v->version >= 1)) {
-			r = crypto_shash_update(desc, v->salt, v->salt_size);
-			if (r < 0) {
-				DMERR("crypto_shash_update failed: %d", r);
+		if (!zero) {
+			r = verity_hash_init(v, desc);
+			if (r)
 				return r;
-			}
 		}
-
 		todo = 1 << v->data_dev_block_bits;
 		do {
 			struct bio_vec *bv;
@@ -342,13 +348,16 @@ test_block_hash:
 			len = bv->bv_len - offset;
 			if (likely(len >= todo))
 				len = todo;
-			r = crypto_shash_update(desc,
-					page + bv->bv_offset + offset, len);
-			kunmap_atomic(page);
-			if (r < 0) {
-				DMERR("crypto_shash_update failed: %d", r);
-				return r;
+			if (zero) {
+				memset(page + bv->bv_offset + offset, 0, len);
+				flush_dcache_page(bv->bv_page);
+			} else {
+				r = crypto_shash_update(desc, page + bv->bv_offset + offset,
+							len);
 			}
+			kunmap_atomic(page);
+			if (!zero && r)
+				return r;
 			offset += len;
 			if (likely(offset == bv->bv_len)) {
 				offset = 0;
@@ -357,26 +366,14 @@ test_block_hash:
 			todo -= len;
 		} while (todo);
 
-		if (!v->version) {
-			r = crypto_shash_update(desc, v->salt, v->salt_size);
-			if (r < 0) {
-				DMERR("crypto_shash_update failed: %d", r);
-				return r;
-			}
-		}
-
+		if (zero)
+			continue;
 		result = io_real_digest(v, io);
-		r = crypto_shash_final(desc, result);
-		if (r < 0) {
-			DMERR("crypto_shash_final failed: %d", r);
+		r = verity_hash_final(v, desc, result);
+		if (r)
 			return r;
-		}
-		if (unlikely(memcmp(result, io_want_digest(v, io), v->digest_size))) {
-			DMERR_LIMIT("data block %llu is corrupted",
-				(unsigned long long)(io->block + b));
-			v->hash_failed = 1;
-			return -EIO;
-		}
+		if (unlikely(memcmp(result, io_want_digest(v, io), v->digest_size)))
+			return verity_corruption(v, "data", io->block + b);
 	}
 	BUG_ON(vector != io->io_vec_size);
 	BUG_ON(offset);
@@ -520,6 +517,7 @@ static void verity_status(struct dm_target *ti, status_type_t type,
 	struct dm_verity *v = ti->private;
 	unsigned sz = 0;
 	unsigned x;
+	unsigned options;
 
 	switch (type) {
 	case STATUSTYPE_INFO:
@@ -544,6 +542,13 @@ static void verity_status(struct dm_target *ti, status_type_t type,
 		else
 			for (x = 0; x < v->salt_size; x++)
 				DMEMIT("%02x", v->salt[x]);
+		options = !!v->zero_digest + v->restart_on_corruption;
+		if (options)
+			DMEMIT(" %u", options);
+		if (v->zero_digest)
+			DMEMIT(" ignore_zero_blocks");
+		if (v->restart_on_corruption)
+			DMEMIT(" restart_on_corruption");
 		break;
 	}
 }
@@ -614,6 +619,7 @@ static void verity_dtr(struct dm_target *ti)
 	if (v->bufio)
 		dm_bufio_client_destroy(v->bufio);
 
+	kfree(v->zero_digest);
 	kfree(v->salt);
 	kfree(v->root_digest);
 
@@ -629,6 +635,54 @@ static void verity_dtr(struct dm_target *ti)
 		dm_put_device(ti, v->data_dev);
 
 	kfree(v);
+}
+
+static int verity_prepare_zero_digest(struct dm_verity *v)
+{
+	struct shash_desc *desc;
+	unsigned int len = 1U << v->data_dev_block_bits;
+	u8 *block;
+	int r = -ENOMEM;
+
+	v->zero_digest = kmalloc(v->digest_size, GFP_KERNEL);
+	if (!v->zero_digest)
+		return r;
+	desc = kmalloc(v->shash_descsize, GFP_KERNEL);
+	if (!desc)
+		return r;
+	block = kzalloc(len, GFP_KERNEL);
+	if (block) {
+		r = verity_hash_init(v, desc);
+		if (!r)
+			r = crypto_shash_update(desc, block, len);
+		if (!r)
+			r = verity_hash_final(v, desc, v->zero_digest);
+		kfree(block);
+	}
+	kfree(desc);
+	return r;
+}
+
+static int verity_parse_options(struct dm_verity *v, unsigned argc, char **argv)
+{
+	unsigned int count;
+	unsigned int i;
+	bool zero = false;
+
+	if (!argc)
+		return 0;
+	if (kstrtouint(argv[0], 10, &count) || count != argc - 1 || count > 2)
+		return -EINVAL;
+	for (i = 1; i < argc; i++) {
+		if (!strcasecmp(argv[i], "ignore_zero_blocks") && !zero)
+			zero = true;
+		else if (!strcasecmp(argv[i], "restart_on_corruption") &&
+			 !v->restart_on_corruption)
+			v->restart_on_corruption = true;
+		else
+			return -EINVAL;
+	}
+	return zero ? verity_prepare_zero_digest(v) : 0;
 }
 
 /*
@@ -669,8 +723,8 @@ static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 		goto bad;
 	}
 
-	if (argc != 10) {
-		ti->error = "Invalid argument count: exactly 10 arguments required";
+	if (argc < 10) {
+		ti->error = "Invalid argument count: at least 10 arguments required";
 		r = -EINVAL;
 		goto bad;
 	}
@@ -789,6 +843,12 @@ static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 			r = -EINVAL;
 			goto bad;
 		}
+	}
+
+	r = verity_parse_options(v, argc - 10, argv + 10);
+	if (r) {
+		ti->error = "Cannot configure verity options";
+		goto bad;
 	}
 
 	v->hash_per_block_bits =
