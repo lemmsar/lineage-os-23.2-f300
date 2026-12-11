@@ -227,6 +227,14 @@ struct cgroup {
 	 */
 	atomic_t populated_seq;
 	wait_queue_head_t populated_waitq;
+
+	/*
+	 * cgroup.freeze in the compat cgroup2 hierarchy, under cgroup_mutex:
+	 * freeze is the value written to this cgroup, e_freeze is set when
+	 * this cgroup or one of its ancestors is frozen.
+	 */
+	bool freeze;
+	bool e_freeze;
 };
 
 /*

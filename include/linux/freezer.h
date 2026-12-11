@@ -64,6 +64,19 @@ static inline bool cgroup_freezing(struct task_struct *task)
 }
 #endif /* !CONFIG_CGROUP_FREEZER */
 
+#ifdef CONFIG_CGROUPS
+/* @task is in a frozen cgroup of the compat cgroup2 hierarchy */
+static inline bool cgroup2_freezing(struct task_struct *task)
+{
+	return ACCESS_ONCE(task->cgroup2_frozen);
+}
+#else
+static inline bool cgroup2_freezing(struct task_struct *task)
+{
+	return false;
+}
+#endif
+
 /*
  * The PF_FREEZER_SKIP flag should be set by a vfork parent right before it
  * calls wait_for_completion(&vfork) and reset right after it returns from this

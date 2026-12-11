@@ -62,6 +62,7 @@
 #include <linux/flex_array.h> /* used in cgroup_attach_proc */
 
 #include <linux/atomic.h>
+#include <linux/freezer.h>
 #include <net/sock.h>
 
 /*
@@ -1977,6 +1978,16 @@ EXPORT_SYMBOL_GPL(cgroup_taskset_size);
  * will already exist. If not set, this function might sleep, and can fail with
  * -ENOMEM. Must be called with cgroup_mutex and threadgroup locked.
  */
+#ifdef CONFIG_FREEZER
+static void cgroup2_freeze_attach(struct cgroup *cgrp,
+				  struct task_struct *task);
+#else
+static inline void cgroup2_freeze_attach(struct cgroup *cgrp,
+					 struct task_struct *task)
+{
+}
+#endif
+
 static void cgroup_task_migrate(struct cgroup *cgrp, struct cgroup *oldcgrp,
 				struct task_struct *tsk, struct css_set *newcg)
 {
@@ -2072,6 +2083,8 @@ int cgroup_attach_task(struct cgroup *cgrp, struct task_struct *tsk)
 		if (ss->attach)
 			ss->attach(cgrp, &tset);
 	}
+	if (test_bit(ROOT_CGROUP2, &root->flags))
+		cgroup2_freeze_attach(cgrp, tsk);
 	set_bit(CGRP_RELEASABLE, &cgrp->flags);
 	/* put_css_set will not destroy cg until after an RCU grace period */
 	put_css_set(cg);
@@ -2244,6 +2257,12 @@ static int cgroup_attach_proc(struct cgroup *cgrp, struct task_struct *leader)
 	for_each_subsys(root, ss) {
 		if (ss->attach)
 			ss->attach(cgrp, &tset);
+	}
+	if (test_bit(ROOT_CGROUP2, &root->flags)) {
+		for (i = 0; i < group_size; i++) {
+			tc = flex_array_get(group, i);
+			cgroup2_freeze_attach(cgrp, tc->task);
+		}
 	}
 
 	/*
@@ -3968,6 +3987,102 @@ static struct cftype cft_events = {
 	.read_seq_string = cgroup_events_show,
 };
 
+#ifdef CONFIG_FREEZER
+/*
+ * cgroup.freeze of the compat cgroup2 hierarchy, with the semantics of
+ * the cgroup v2 freezer: writing 1 freezes the user tasks of the cgroup
+ * and of its descendants, writing 0 thaws them unless an ancestor is
+ * frozen. Tasks entering a frozen cgroup are frozen, tasks leaving it
+ * thawed. The freezing itself is the PM and v1 freezer's: each task
+ * carries cgroup2_frozen, which freezing() checks, and each cgroup whose
+ * cgroup.freeze is 1 holds one system_freezing_cnt. Unlike in the v1
+ * freezer, a fatal signal still kills a frozen task.
+ *
+ * freeze and e_freeze change under cgroup_mutex. A cgroup's tasks are
+ * walked after its e_freeze has changed, under css_set_lock, and
+ * cgroup_post_fork() reads e_freeze when it links a child under the same
+ * lock, so a forking child either is on the walked list or sees the new
+ * value.
+ */
+static void cgroup2_freeze_task(struct task_struct *task, bool freeze)
+{
+	task->cgroup2_frozen = freeze;
+	if (freeze)
+		freeze_task(task);
+	else
+		__thaw_task(task);
+}
+
+static void cgroup2_update_freeze(struct cgroup *cgrp, bool parent_frozen)
+{
+	bool freeze = cgrp->freeze || parent_frozen;
+	struct cgroup_iter it;
+	struct task_struct *task;
+	struct cgroup *child;
+
+	if (cgrp->e_freeze == freeze)
+		return;
+	cgrp->e_freeze = freeze;
+
+	cgroup_iter_start(cgrp, &it);
+	while ((task = cgroup_iter_next(cgrp, &it)))
+		cgroup2_freeze_task(task, freeze);
+	cgroup_iter_end(cgrp, &it);
+
+	list_for_each_entry(child, &cgrp->children, sibling)
+		cgroup2_update_freeze(child, freeze);
+}
+
+static u64 cgroup2_freeze_read(struct cgroup *cgrp, struct cftype *cft)
+{
+	return cgrp->freeze;
+}
+
+static int cgroup2_freeze_write(struct cgroup *cgrp, struct cftype *cft,
+				u64 val)
+{
+	if (val > 1)
+		return -ERANGE;
+	if (!cgroup_lock_live_group(cgrp))
+		return -ENODEV;
+	if (cgrp->freeze != val) {
+		cgrp->freeze = val;
+		if (val)
+			atomic_inc(&system_freezing_cnt);
+		cgroup2_update_freeze(cgrp, cgrp->parent->e_freeze);
+		if (!val)
+			atomic_dec(&system_freezing_cnt);
+	}
+	cgroup_unlock();
+	return 0;
+}
+
+/* @task has just moved to @cgrp of the compat cgroup2 hierarchy */
+static void cgroup2_freeze_attach(struct cgroup *cgrp,
+				  struct task_struct *task)
+{
+	if (task->cgroup2_frozen != cgrp->e_freeze)
+		cgroup2_freeze_task(task, cgrp->e_freeze);
+}
+
+/* @child's cgroup in the compat cgroup2 hierarchy is frozen */
+static bool cgroup2_fork_frozen(struct task_struct *child)
+{
+	struct cg_cgroup_link *link;
+
+	list_for_each_entry(link, &child->cgroups->cg_links, cg_link_list)
+		if (test_bit(ROOT_CGROUP2, &link->cgrp->root->flags))
+			return link->cgrp->e_freeze;
+	return false;
+}
+
+static struct cftype cft_freeze = {
+	.name = CGROUP_FILE_GENERIC_PREFIX "freeze",
+	.read_u64 = cgroup2_freeze_read,
+	.write_u64 = cgroup2_freeze_write,
+};
+#endif /* CONFIG_FREEZER */
+
 static int cgroup_populate_dir(struct cgroup *cgrp)
 {
 	int err;
@@ -3988,6 +4103,11 @@ static int cgroup_populate_dir(struct cgroup *cgrp)
 		err = cgroup_add_file(cgrp, NULL, &cft_events);
 		if (err < 0)
 			return err;
+#ifdef CONFIG_FREEZER
+		err = cgroup_add_file(cgrp, NULL, &cft_freeze);
+		if (err < 0)
+			return err;
+#endif
 	}
 
 	for_each_subsys(cgrp->root, ss) {
@@ -4089,6 +4209,7 @@ static long cgroup_create(struct cgroup *parent, struct dentry *dentry,
 	cgrp->parent = parent;
 	cgrp->root = parent->root;
 	cgrp->top_cgroup = parent->top_cgroup;
+	cgrp->e_freeze = parent->e_freeze;
 
 	if (notify_on_release(parent))
 		set_bit(CGRP_NOTIFY_ON_RELEASE, &cgrp->flags);
@@ -4393,6 +4514,11 @@ again:
 	}
 	spin_unlock(&cgrp->event_list_lock);
 
+#ifdef CONFIG_FREEZER
+	/* an empty cgroup: only its cgroup.freeze count is left */
+	if (cgrp->freeze)
+		atomic_dec(&system_freezing_cnt);
+#endif
 	mutex_unlock(&cgroup_mutex);
 	return 0;
 }
@@ -4866,6 +4992,14 @@ void cgroup_fork(struct task_struct *child)
 	get_css_set(child->cgroups);
 	task_unlock(current);
 	INIT_LIST_HEAD(&child->cg_list);
+#ifdef CONFIG_FREEZER
+	/*
+	 * Cleared before the child can be seen by anyone: cgroup_post_fork()
+	 * sets it under css_set_lock, and the freezing walk only finds the
+	 * child once it is linked there.
+	 */
+	child->cgroup2_frozen = false;
+#endif
 }
 
 /**
@@ -4898,8 +5032,16 @@ void cgroup_post_fork(struct task_struct *child)
 		task_lock(child);
 		if (list_empty(&child->cg_list))
 			list_add(&child->cg_list, &child->cgroups->tasks);
+#ifdef CONFIG_FREEZER
+		/* see cgroup2_update_freeze() */
+		child->cgroup2_frozen = cgroup2_fork_frozen(child);
+#endif
 		task_unlock(child);
 		write_unlock(&css_set_lock);
+#ifdef CONFIG_FREEZER
+		if (child->cgroup2_frozen)
+			freeze_task(child);
+#endif
 	}
 
 	/*

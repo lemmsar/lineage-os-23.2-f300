@@ -1573,6 +1573,10 @@ struct task_struct {
 	struct css_set __rcu *cgroups;
 	/* cg_list protected by css_set_lock and tsk->alloc_lock */
 	struct list_head cg_list;
+#ifdef CONFIG_FREEZER
+	/* in a frozen cgroup of the compat cgroup2 hierarchy */
+	bool cgroup2_frozen;
+#endif
 #endif
 #ifdef CONFIG_FUTEX
 	struct robust_list_head __user *robust_list;

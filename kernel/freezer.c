@@ -22,6 +22,18 @@ bool pm_nosig_freezing;
 /* protects freezing and frozen transitions */
 static DEFINE_SPINLOCK(freezer_lock);
 
+/* @p is to be frozen for a reason a fatal signal does not end */
+static bool freezing_unkillable(struct task_struct *p)
+{
+	if (pm_nosig_freezing || cgroup_freezing(p))
+		return true;
+
+	if (pm_freezing && !(p->flags & PF_KTHREAD))
+		return true;
+
+	return false;
+}
+
 /**
  * freezing_slow_path - slow path for testing whether a task needs to be frozen
  * @p: task to be tested
@@ -39,10 +51,21 @@ bool freezing_slow_path(struct task_struct *p)
 	if (test_thread_flag(TIF_MEMDIE))
 		return false;
 
-	if (pm_nosig_freezing || cgroup_freezing(p))
+	if (freezing_unkillable(p))
 		return true;
 
-	if (pm_freezing && !(p->flags & PF_KTHREAD))
+	/*
+	 * As in the cgroup v2 freezer, cgroup.freeze freezes only user
+	 * tasks, and they can still be killed: a fatal signal ends their
+	 * freezing, and __refrigerator() lets it wake them up. A task that
+	 * has started to exit is never frozen again, nor is one whose thread
+	 * group is exiting: it may already have dequeued its SIGKILL (for
+	 * example to stop for a PTRACE_EVENT_EXIT tracer), and later SIGKILLs
+	 * no longer reach its private pending set.
+	 */
+	if (cgroup2_freezing(p) && !(p->flags & (PF_KTHREAD | PF_EXITING)) &&
+	    !fatal_signal_pending(p) &&
+	    !(p->signal->flags & SIGNAL_GROUP_EXIT))
 		return true;
 
 	return false;
@@ -67,6 +90,9 @@ bool __refrigerator(bool check_kthr_stop)
 		if (!freezing(current) ||
 		    (check_kthr_stop && kthread_should_stop()))
 			current->flags &= ~PF_FROZEN;
+		else if (!freezing_unkillable(current))
+			/* only cgroup.freeze holds us: let SIGKILL wake us */
+			set_current_state(TASK_KILLABLE);
 		spin_unlock_irq(&freezer_lock);
 
 		if (!(current->flags & PF_FROZEN))
