@@ -274,7 +274,7 @@ on boot
 service adsprpcd /vendor/bin/adsprpcd
     class main
     user media
-    group media
+    group media camera
 
 service conn_init /vendor/bin/hwaddrs
     class core
