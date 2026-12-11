@@ -26,6 +26,10 @@
   network access or a network goes away, instead of leaving them to time out.
 - Kernel: strace works. Every traced process crashed after its first system call (r12 came back
   wrong after the syscall stop, and bionic keeps r7 in it).
+- Kernel: two requeue-PI futex bugs any app could trigger (CVE-2026-43499): a thread was left
+  pointing at a freed lock waiter, or uninitialised stack memory was unlinked from a lock's wait
+  list. Also fixed: a page lock that a futex on a packet ring left held, page dirtying in KGSL user
+  memory (CVE-2019-10529), and unaligned robust futex lists (#23).
 
 ## 23.2-20261210 (security patch 2026-12-01)
 
