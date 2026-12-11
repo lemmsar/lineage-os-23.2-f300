@@ -799,6 +799,12 @@ const char * const vmstat_text[] = {
 	"thp_split",
 #endif
 
+	/* Sums of the per-zone counters above, see vmstat_total_base */
+	"pgrefill",
+	"pgsteal_kswapd",
+	"pgsteal_direct",
+	"pgscan_kswapd",
+	"pgscan_direct",
 #endif /* CONFIG_VM_EVENTS_COUNTERS */
 };
 #endif /* CONFIG_PROC_FS || CONFIG_SYSFS || CONFIG_NUMA */
@@ -1073,10 +1079,34 @@ enum writeback_stat_item {
 	NR_VM_WRITEBACK_STAT_ITEMS,
 };
 
+#ifdef CONFIG_VM_EVENT_COUNTERS
+/*
+ * From 4.8 on reclaim is counted per node, and /proc/vmstat has a single
+ * line for each of these counters, which userspace such as lmkd reads.
+ * Show the sums of the per-zone counters under those names.
+ */
+static const int vmstat_total_base[] = {
+	PGREFILL_NORMAL - ZONE_NORMAL,
+	PGSTEAL_KSWAPD_NORMAL - ZONE_NORMAL,
+	PGSTEAL_DIRECT_NORMAL - ZONE_NORMAL,
+	PGSCAN_KSWAPD_NORMAL - ZONE_NORMAL,
+	PGSCAN_DIRECT_NORMAL - ZONE_NORMAL,
+};
+#define NR_VMSTAT_TOTALS ARRAY_SIZE(vmstat_total_base)
+#else
+#define NR_VMSTAT_TOTALS 0
+#endif
+
 static void *vmstat_start(struct seq_file *m, loff_t *pos)
 {
 	unsigned long *v;
 	int i, stat_items_size;
+
+#ifdef CONFIG_VM_EVENT_COUNTERS
+	BUILD_BUG_ON(ARRAY_SIZE(vmstat_text) != NR_VM_ZONE_STAT_ITEMS +
+		     NR_VM_WRITEBACK_STAT_ITEMS + NR_VM_EVENT_ITEMS +
+		     NR_VMSTAT_TOTALS);
+#endif
 
 	if (*pos >= ARRAY_SIZE(vmstat_text))
 		return NULL;
@@ -1084,7 +1114,8 @@ static void *vmstat_start(struct seq_file *m, loff_t *pos)
 			  NR_VM_WRITEBACK_STAT_ITEMS * sizeof(unsigned long);
 
 #ifdef CONFIG_VM_EVENT_COUNTERS
-	stat_items_size += sizeof(struct vm_event_state);
+	stat_items_size += sizeof(struct vm_event_state) +
+			   NR_VMSTAT_TOTALS * sizeof(unsigned long);
 #endif
 
 	v = kmalloc(stat_items_size, GFP_KERNEL);
@@ -1103,6 +1134,14 @@ static void *vmstat_start(struct seq_file *m, loff_t *pos)
 	all_vm_events(v);
 	v[PGPGIN] /= 2;		/* sectors -> kbytes */
 	v[PGPGOUT] /= 2;
+	for (i = 0; i < NR_VMSTAT_TOTALS; i++) {
+		unsigned long *total = v + NR_VM_EVENT_ITEMS + i;
+		int z;
+
+		*total = 0;
+		for (z = 0; z < MAX_NR_ZONES; z++)
+			*total += v[vmstat_total_base[i] + z];
+	}
 #endif
 	return (unsigned long *)m->private + *pos;
 }
