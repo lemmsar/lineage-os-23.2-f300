@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 23.2-20261210 (security patch 2026-12-01)
+
+Out of band, for Bluetooth: the F300 changes below on the LineageOS 23.2 tree of 23.2-20261209.
 
 - Bluetooth: the stack no longer restarts with "Timed out waiting for" HCI commands, at boot or
   during scans. Two causes, both fixed:
