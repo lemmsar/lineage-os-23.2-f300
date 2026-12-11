@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Kernel: Binder restores the async buffer quota after empty parcels and clears transaction
+  buffers when libbinder requests it. The dm-verity target accepts the two options used by apexd.
+- Kernel: file cache reclaim tracks refaults for recently evicted pages, ARMv7 processes get a
+  vDSO for time queries, and zRAM stores repeated-word pages without compression.
+
 - Kernel: about 150 security fixes from the linux-3.10.y to 4.19.y stable trees, mainline,
   android-common, Qualcomm and LineageOS kernels, each checked to reach this phone (#11 to #17
   and #19). Among them:

@@ -94,9 +94,27 @@ Kept off on purpose: `MODULES` (and with it `KPROBES`: no kprobe or tracepoint B
 optional platform programs such as `time_in_state` and `gpu_mem` need them), `CPUSETS` (mpdecision
 hotplug pinning), `NETFILTER_XT_MATCH_OWNER` (`xt_qtaguid` provides the owner match).
 
+## File cache, time queries and zRAM
+
+File reclaim records recent evictions of regular-file pages. The shadow cache uses up to one
+page per 512 RAM pages, allocated on demand and reclaimable under pressure. The counters
+`workingset_refault` and `workingset_activate` in /proc/vmstat report cache returns and
+promotions. The F300 defconfig continues to use the in-kernel low-memory killer.
+
+The ARMv7 vDSO exposes `__vdso_clock_gettime` and `__vdso_gettimeofday`. On F300 it reads
+the same CP15 physical counter as the timekeeper. Other clocks fall back to a system call.
+
+zRAM's `same_pages` sysfs attribute counts pages filled with a single repeated word, including
+zero. The older `zero_pages` attribute counts just zero-filled pages.
+
+## APEX verification
+
+The built-in dm-verity target supports `ignore_zero_blocks` and `restart_on_corruption`.
+APEXes in the system image remain uncompressed. Activation and rollback of a signed APEX
+from /data still need device testing.
+
 ## Limits
 
-- No dm-verity target: updated APEXes on /data cannot be mounted ([porting.md](porting.md), APEX).
 - The compat cgroup2 root has no controllers and no `cgroup.events`; empty `uid_*/pid_*` groups
   stay.
 - No `statx` (HWUI logs it for font verity checks; harmless) and no fscrypt.

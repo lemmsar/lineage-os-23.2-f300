@@ -55,7 +55,7 @@ sizes, defconfig, blobs, overlays, and the F300-only HALs and configuration file
 | Area | Change and reason |
 |---|---|
 | Build | Krait CPU variant (`-mcpu=krait`, as hammerhead); non-A/B (`AB_OTA_UPDATER := false`, as hammerhead); `PRODUCT_NOT_DEBUGGABLE_IN_USERDEBUG` cleared so userdebug is debuggable and adb runs from the first boot; recovery pixel format unquoted; build description through `BuildDesc`; packages without source in 23.2 dropped; `RemovePackages` as an ETC override module |
-| APEX | `PRODUCT_COMPRESSED_APEX := false`: compressed APEXes are decompressed to /data and mounted with dm-verity, which kernel 3.4 does not have; without the tethering APEX (NetBpfLoad) init reboots |
+| APEX | `PRODUCT_COMPRESSED_APEX := false`: the system image ships uncompressed APEXes, including tethering (NetBpfLoad) for early boot. The kernel includes the dm-verity options used by apexd; activation from /data needs device testing |
 | /metadata | No metadata partition: a tmpfs is mounted on /metadata at early-init, so aconfigd can build the flag storage (without it flag-guarded permissions are missing and system_server dies at boot) |
 | Storage | /data and /cache ext4 only, without `journal_async_commit` (unsafe with data=ordered; kernel 3.4 does not refuse it) and without the f2fs fallback entries (the kernel 3.4 f2fs knows only the encrypt feature and does not check the others the Android 16 `make_f2fs` sets) |
 | BPF | `ro.bpf.kver_override=5.4.300` for netd; the kernel reports 4.9.337 to every task and 5.4.300 to the BPF loaders ([kernel.md](kernel.md)) |
