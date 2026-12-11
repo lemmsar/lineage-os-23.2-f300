@@ -1,0 +1,370 @@
+From cc7f569347bb113be94a38e5fa546113abea9b0c Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sat, 12 Dec 2026 03:44:36 +0900
+Subject: [PATCH 60/60] selftests/vm: exercise the ARM32 memfd, reclaim and PSI
+ backports
+
+Run the opt-in f300-memory target as root in an isolated ARMv7 guest with PSI, procfs and swap. Cover fd passing, write seals, inode reuse, page integrity and permissions, partial iovecs, multi-threaded exit, and live CLONE_VM users.
+---
+ tools/testing/selftests/vm/Makefile      |   4 +-
+ tools/testing/selftests/vm/f300-memory.c | 332 +++++++++++++++++++++++
+ 2 files changed, 335 insertions(+), 1 deletion(-)
+ create mode 100644 tools/testing/selftests/vm/f300-memory.c
+
+diff --git a/tools/testing/selftests/vm/Makefile b/tools/testing/selftests/vm/Makefile
+index b336b24aa6c0f6b4011315d20a7227afacf20e49..e9307085a0e9030818f2682c106146b42c575576 100644
+--- a/tools/testing/selftests/vm/Makefile
++++ b/tools/testing/selftests/vm/Makefile
+@@ -4,6 +4,8 @@ CC = $(CROSS_COMPILE)gcc
+ CFLAGS = -Wall -Wextra
+ 
+ all: hugepage-mmap hugepage-shm  map_hugetlb
++f300-memory: CFLAGS += -pthread
++
+ %: %.c
+ 	$(CC) $(CFLAGS) -o $@ $^
+ 
+@@ -11,4 +13,4 @@ run_tests: all
+ 	/bin/sh ./run_vmtests
+ 
+ clean:
+-	$(RM) hugepage-mmap hugepage-shm  map_hugetlb
++	$(RM) hugepage-mmap hugepage-shm  map_hugetlb f300-memory
+diff --git a/tools/testing/selftests/vm/f300-memory.c b/tools/testing/selftests/vm/f300-memory.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..808b66197eff0b90fad443d5edd7fc558a8d8694
+--- /dev/null
++++ b/tools/testing/selftests/vm/f300-memory.c
+@@ -0,0 +1,332 @@
++/* Run as root in an isolated ARMv7 guest with procfs, PSI and swap. */
++#ifdef NDEBUG
++#error These functional checks must be built with assertions enabled.
++#endif
++#define _GNU_SOURCE
++#include <assert.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <pthread.h>
++#include <sched.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <sys/prctl.h>
++#include <sys/socket.h>
++#include <sys/syscall.h>
++#include <sys/uio.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++#ifndef __arm__
++#error This test uses ARM EABI syscall numbers.
++#endif
++/* ARM EABI numbers; the production Android and test musl headers differ. */
++#define PIDFD_OPEN 434
++#define PIDFD_SEND_SIGNAL 424
++#define PROCESS_MADVISE 440
++#define PROCESS_MRELEASE 448
++#define MEMFD_CREATE 385
++#define ADD_SEALS 1033
++#define GET_SEALS 1034
++#define SEAL_SEAL 1
++#define SEAL_SHRINK 2
++#define SEAL_GROW 4
++#define SEAL_WRITE 8
++#define SEAL_FUTURE_WRITE 16
++#define COLD 20
++#define PAGEOUT 21
++#define PAGE 4096
++#define SIZE (256 * PAGE)
++#define FAILS(call, expected) do { errno = 0; assert((call) == -1 && errno == (expected)); } while (0)
++
++static void wait_ok(pid_t pid)
++{
++	int status;
++	assert(waitpid(pid, &status, 0) == pid);
++	assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
++}
++
++static void pass_fd(int sock, int fd)
++{
++	char payload = 'S';
++	struct iovec iov = { &payload, 1 };
++	union {
++		struct cmsghdr align;
++		char data[CMSG_SPACE(sizeof(int))];
++	} control = { 0 };
++	struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1,
++		.msg_control = control.data, .msg_controllen = sizeof(control) };
++	struct cmsghdr *header = CMSG_FIRSTHDR(&msg);
++
++	header->cmsg_level = SOL_SOCKET;
++	header->cmsg_type = SCM_RIGHTS;
++	header->cmsg_len = CMSG_LEN(sizeof(fd));
++	memcpy(CMSG_DATA(header), &fd, sizeof(fd));
++	assert(sendmsg(sock, &msg, 0) == 1);
++}
++
++static int receive_fd(int sock)
++{
++	int fd;
++	char payload;
++	struct iovec iov = { &payload, 1 };
++	union {
++		struct cmsghdr align;
++		char data[CMSG_SPACE(sizeof(int))];
++	} control;
++	struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1,
++		.msg_control = control.data, .msg_controllen = sizeof(control) };
++	struct cmsghdr *header;
++
++	assert(recvmsg(sock, &msg, 0) == 1 && payload == 'S');
++	header = CMSG_FIRSTHDR(&msg);
++	assert(header && header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_RIGHTS);
++	memcpy(&fd, CMSG_DATA(header), sizeof(fd));
++	return fd;
++}
++
++static void test_seals(void)
++{
++	int fd, inherited, sockets[2], i;
++	pid_t child;
++	char *old, *ro, *cow;
++	char name[256];
++	struct iovec vec;
++	char procfd[64];
++
++	fd = syscall(MEMFD_CREATE, "android", 3);
++	assert(fd >= 0 && fcntl(fd, GET_SEALS) == 0);
++	assert(!ftruncate(fd, PAGE));
++	old = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++	assert(old != MAP_FAILED);
++	FAILS(fcntl(fd, ADD_SEALS, SEAL_WRITE), EBUSY);
++	assert(!fcntl(fd, ADD_SEALS, SEAL_FUTURE_WRITE));
++	assert(!ftruncate(fd, PAGE * 2));
++	assert(ioctl(fd, _IO(0x77, 4)) == PAGE * 2);
++	assert(!ioctl(fd, _IOR(0x77, 2, char[256]), name) && !strcmp(name, "android"));
++	assert(!(ioctl(fd, _IO(0x77, 6)) & PROT_WRITE));
++	old[0] = 'A';
++	FAILS(pwrite(fd, "B", 1, 0), EPERM);
++	assert(mmap(NULL, PAGE, PROT_WRITE, MAP_SHARED, fd, 0) == MAP_FAILED && errno == EPERM);
++	ro = mmap(NULL, PAGE, PROT_READ, MAP_SHARED, fd, 0);
++	assert(ro != MAP_FAILED);
++	FAILS(mprotect(ro, PAGE, PROT_READ | PROT_WRITE), EACCES);
++	cow = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
++	assert(cow != MAP_FAILED);
++	cow[0] = 'C';
++	assert(ro[0] == 'A');
++	assert(!fcntl(fd, ADD_SEALS, SEAL_GROW | SEAL_SHRINK));
++	FAILS(ftruncate(fd, PAGE), EPERM);
++	FAILS(ftruncate(fd, PAGE * 3), EPERM);
++	snprintf(procfd, sizeof(procfd), "/proc/self/fd/%d", fd);
++	inherited = open(procfd, O_RDONLY);
++	assert(inherited >= 0);
++	FAILS(fcntl(inherited, ADD_SEALS, SEAL_WRITE), EPERM);
++	assert(!socketpair(AF_UNIX, SOCK_STREAM, 0, sockets));
++	child = fork();
++	assert(child >= 0);
++	if (!child) {
++		int received;
++		close(sockets[0]);
++		close(fd);
++		received = receive_fd(sockets[1]);
++		FAILS(pwrite(received, "B", 1, 0), EPERM);
++		assert(ioctl(received, _IO(0x77, 4)) == PAGE * 2);
++		old[0] = 'D';
++		assert(fcntl(inherited, GET_SEALS) == (SEAL_GROW | SEAL_SHRINK | SEAL_FUTURE_WRITE));
++		_exit(0);
++	}
++	close(sockets[1]);
++	pass_fd(sockets[0], fd);
++	close(sockets[0]);
++	wait_ok(child);
++	assert(ro[0] == 'D' && cow[0] == 'C');
++	assert(!munmap(old, PAGE));
++	assert(!fcntl(fd, ADD_SEALS, SEAL_WRITE | SEAL_SEAL));
++	FAILS(fcntl(fd, ADD_SEALS, 0), EPERM);
++	assert(!munmap(ro, PAGE) && !munmap(cow, PAGE));
++	close(inherited);
++	close(fd);
++
++	/* An old negative mapping count must never reach a reused shmem inode. */
++	for (i = 0; i < 40; i++) {
++		fd = syscall(MEMFD_CREATE, "reuse", 2);
++		assert(fd >= 0 && !ftruncate(fd, PAGE));
++		old = mmap(NULL, PAGE, PROT_WRITE, MAP_SHARED, fd, 0);
++		assert(old != MAP_FAILED && !munmap(old, PAGE));
++		assert(!fcntl(fd, ADD_SEALS, SEAL_WRITE));
++		close(fd);
++	}
++	fd = syscall(MEMFD_CREATE, "default", 0);
++	assert(fd >= 0 && fcntl(fd, GET_SEALS) == SEAL_SEAL);
++	FAILS(fcntl(fd, ADD_SEALS, SEAL_GROW), EPERM);
++	vec.iov_base = name;
++	vec.iov_len = 0;
++	FAILS(syscall(PROCESS_MADVISE, fd, &vec, 1, COLD, 0), EINVAL);
++	close(fd);
++	puts("PASS memfd seals, inherited mappings, private COW, inode reuse and ashmem ioctls");
++}
++
++static void test_advice(void)
++{
++	int fd, signal_fd[2], done[2], i;
++	char *p, ack;
++	struct iovec vec[2];
++	pid_t child;
++
++	p = mmap(NULL, SIZE, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
++	assert(p != MAP_FAILED);
++	memset(p, 0x65, SIZE);
++	assert(!madvise(p, SIZE, COLD) && !madvise(p, SIZE, PAGEOUT));
++	for (i = 0; i < SIZE; i++)
++		assert(p[i] == 0x65);
++	assert(!pipe(signal_fd) && !pipe(done));
++	child = fork();
++	assert(child >= 0);
++	if (!child) {
++		memset(p, 0x37, SIZE);
++		assert(write(signal_fd[1], "x", 1) == 1 && read(done[0], &ack, 1) == 1);
++		for (i = 0; i < SIZE; i++)
++			assert(p[i] == 0x37);
++		_exit(0);
++	}
++	assert(read(signal_fd[0], &ack, 1) == 1);
++	fd = syscall(PIDFD_OPEN, child, 0);
++	assert(fd >= 0);
++	vec[0].iov_base = p;
++	vec[0].iov_len = SIZE;
++	vec[1].iov_base = p + 1;
++	vec[1].iov_len = PAGE;
++	FAILS(syscall(PROCESS_MRELEASE, fd, 0), EINVAL);
++	FAILS(syscall(PROCESS_MADVISE, fd, vec, 1, PAGEOUT, 1), EINVAL);
++	FAILS(syscall(PROCESS_MADVISE, fd, vec + 1, 1, COLD, 0), EINVAL);
++	assert(syscall(PROCESS_MADVISE, fd, vec, 2, PAGEOUT, 0) == SIZE);
++	assert(p[0] == 0x65);
++	assert(write(done[1], "x", 1) == 1);
++	wait_ok(child);
++	FAILS(syscall(PROCESS_MRELEASE, fd, 0), ESRCH);
++	FAILS(syscall(PROCESS_MADVISE, fd, vec, 1, PAGEOUT, 0), ESRCH);
++	close(fd);
++	child = fork();
++	assert(child >= 0);
++	if (!child) {
++		int target, restricted;
++		pid_t grandchild;
++
++		assert(!setgid(1000) && !setuid(1000));
++		grandchild = fork();
++		assert(grandchild >= 0);
++		if (!grandchild) {
++			assert(!prctl(PR_SET_DUMPABLE, 1));
++			assert(write(signal_fd[1], "x", 1) == 1);
++			assert(read(done[0], &ack, 1) == 1);
++			_exit(0);
++		}
++		assert(read(signal_fd[0], &ack, 1) == 1);
++		target = syscall(PIDFD_OPEN, grandchild, 0);
++		assert(target >= 0);
++		restricted = syscall(PROCESS_MADVISE, target, vec, 1, COLD, 0);
++		assert(restricted == -1 && errno == EPERM);
++		assert(write(done[1], "x", 1) == 1);
++		wait_ok(grandchild);
++		_exit(0);
++	}
++	wait_ok(child);
++	close(done[0]);
++	close(done[1]);
++	close(signal_fd[0]);
++	close(signal_fd[1]);
++	assert(!munmap(p, SIZE));
++	puts("PASS cold/pageout data integrity, pidfd advice, short iovec and remote permission");
++}
++
++static int shared_child(void *unused)
++{
++	(void)unused;
++	for (;;)
++		pause();
++	return 0;
++}
++
++static void *wait_thread(void *unused)
++{
++	(void)unused;
++	for (;;)
++		pause();
++	return NULL;
++}
++
++static void test_release(void)
++{
++	int i, successes = 0, done[2], status;
++	char ready;
++	char *stack = mmap(NULL, 64 * 1024, PROT_READ | PROT_WRITE,
++			   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++	pid_t shared;
++	int fd;
++	assert(stack != MAP_FAILED);
++	shared = clone(shared_child, stack + 64 * 1024, CLONE_VM | SIGCHLD, NULL);
++	assert(shared > 0);
++	fd = syscall(PIDFD_OPEN, shared, 0);
++	assert(fd >= 0 && !syscall(PIDFD_SEND_SIGNAL, fd, SIGKILL, NULL, 0));
++	assert(syscall(PROCESS_MRELEASE, fd, 0) == -1);
++	assert(errno == EINVAL || errno == ESRCH || errno == EAGAIN);
++	assert(waitpid(shared, &status, 0) == shared);
++	close(fd);
++	assert(!munmap(stack, 64 * 1024));
++
++	assert(!pipe(done));
++	for (i = 0; i < 40 && successes < 3; i++) {
++		pid_t child = fork();
++		assert(child >= 0);
++		if (!child) {
++			pthread_t worker;
++			char *buf = mmap(NULL, 8 * SIZE, PROT_READ | PROT_WRITE,
++					 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++			assert(buf != MAP_FAILED);
++			memset(buf, 0x12, 8 * SIZE);
++			assert(!pthread_create(&worker, NULL, wait_thread, NULL));
++			assert(write(done[1], "x", 1) == 1);
++			for (;;)
++				pause();
++		}
++		assert(read(done[0], &ready, 1) == 1);
++		fd = syscall(PIDFD_OPEN, child, 0);
++		assert(fd >= 0 && !syscall(PIDFD_SEND_SIGNAL, fd, SIGKILL, NULL, 0));
++		if (!syscall(PROCESS_MRELEASE, fd, 0))
++			successes++;
++		else
++			assert(errno == EAGAIN || errno == ESRCH || errno == EINVAL);
++		assert(waitpid(child, &status, 0) == child && WIFSIGNALED(status));
++		close(fd);
++	}
++	close(done[0]);
++	close(done[1]);
++	assert(successes > 0);
++	printf("PASS pidfd release after SIGKILL (%d successes), shared-mm exclusion\n", successes);
++}
++
++int main(void)
++{
++	int fd;
++	const char trigger[] = "some 50000 1000000";
++	char pressure[256];
++	setvbuf(stdout, NULL, _IONBF, 0);
++	alarm(40);
++	fd = open("/proc/pressure/memory", O_RDWR);
++	assert(fd >= 0 && read(fd, pressure, sizeof(pressure)) > 0);
++	assert(write(fd, trigger, sizeof(trigger) - 1) > 0);
++	FAILS(write(fd, trigger, sizeof(trigger)), EBUSY);
++	close(fd);
++	FAILS(syscall(PROCESS_MRELEASE, -1, 0), EBADF);
++	FAILS(syscall(PROCESS_MRELEASE, -1, 1), EINVAL);
++	test_seals();
++	test_advice();
++	test_release();
++	puts("PASS PSI trigger registration and teardown");
++	return 0;
++}

@@ -1,0 +1,27 @@
+From 5ee3ef73bed02eee04ec4b392bd2336ba71097a2 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:41:30 +0900
+Subject: [PATCH 46/60] lineageos_f300_defconfig: enable PSI
+
+Pressure stall information gives /proc/pressure/{cpu,memory,io} and
+the trigger interface that lmkd uses to decide when to kill in its PSI
+mode. It stays enabled by default (no CONFIG_PSI_DEFAULT_DISABLED);
+psi=0 on the kernel command line turns it off.
+
+(cherry picked from commit 8464acf8b2c6934c8e88436a5711ce6d214daf76)
+---
+ arch/arm/configs/lineageos_f300_defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm/configs/lineageos_f300_defconfig b/arch/arm/configs/lineageos_f300_defconfig
+index 2a253116b0878532c20c367ad538d82f1dacac8b..dac4698c4a0a3b1523ddcb2ca10252917376a4aa 100644
+--- a/arch/arm/configs/lineageos_f300_defconfig
++++ b/arch/arm/configs/lineageos_f300_defconfig
+@@ -63,6 +63,7 @@ CONFIG_WORKINGSET=y
+ # CONFIG_BSD_PROCESS_ACCT is not set
+ # CONFIG_FHANDLE is not set
+ # CONFIG_TASKSTATS is not set
++CONFIG_PSI=y
+ CONFIG_DEFAULT_ROOTWAIT_POLL=10
+ CONFIG_AUDIT=y
+ CONFIG_AUDITSYSCALL=y

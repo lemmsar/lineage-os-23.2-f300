@@ -1,0 +1,33 @@
+From 5fee96205e2b2d8cda94c64d5d0f11510cfc356b Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 17:23:48 +0900
+Subject: [PATCH 53/60] psi: compute trigger thresholds and windows in 64 bits
+
+threshold_us and window_us are u32 and NSEC_PER_USEC is a long, so on
+a 32-bit kernel their product is computed in 32 bits and wraps above
+about 4.29 seconds. Windows may be up to 10 seconds: a trigger with
+"some 500000 5000000" gets a window of about 705 ms instead of 5 s,
+and a large enough threshold wraps below the window.
+
+Widen the multiplications to 64 bits; threshold and win.size are u64.
+
+(cherry picked from commit eb49f92fbc95c5b76d43bc95581dae89af88991c)
+---
+ kernel/sched/psi.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index 452fde60e3635f8363fb850f5e762f4eeded3a62..c9612c87a2982b420b7453f28765feb101e62d3c 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -1042,8 +1042,8 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
+ 
+ 	t->group = group;
+ 	t->state = state;
+-	t->threshold = threshold_us * NSEC_PER_USEC;
+-	t->win.size = window_us * NSEC_PER_USEC;
++	t->threshold = (u64)threshold_us * NSEC_PER_USEC;
++	t->win.size = (u64)window_us * NSEC_PER_USEC;
+ 	window_reset(&t->win, sched_clock(),
+ 			group->total[PSI_POLL][t->state], 0);
+ 

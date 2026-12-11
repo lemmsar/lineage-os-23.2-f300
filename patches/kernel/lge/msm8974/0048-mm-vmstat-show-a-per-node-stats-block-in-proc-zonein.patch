@@ -1,0 +1,93 @@
+From 2b7270f435ecd0fcf451d9d6aaa60de6307649cd Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 17:06:16 +0900
+Subject: [PATCH 48/60] mm: vmstat: show a per-node stats block in
+ /proc/zoneinfo
+
+Since 4.8 (599d0c954f91 "mm, vmscan: move LRU lists to node") the LRU
+lists are kept per node, and /proc/zoneinfo shows them in a
+"per-node stats" block between the "Node N, zone X" line and the zone's
+own fields, for the first populated zone of each node (with
+e2ecc8a79ed4 "mm, vmstat: print node-based stats in zoneinfo file").
+
+lmkd's zoneinfo parser expects that block: it skips every zone that is
+not preceded by it, finds no node and fails, and without the in-kernel
+low memory killer it then gives up on every memory pressure event with
+"Failed to get free memory!".
+
+Print the block on 3.4 too, with the sums of the per-zone LRU counters
+(nr_inactive_anon to nr_unevictable, nr_isolated_anon/file) of the
+node, in the 4.8 layout. The zone fields that follow are unchanged.
+
+(cherry picked from commit 5de8853022ae930a41d9716730c8cf9aa4378a99)
+---
+ mm/vmstat.c | 51 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 51 insertions(+)
+
+diff --git a/mm/vmstat.c b/mm/vmstat.c
+index 05ac6bdb89280b7b4bf773e793649b7fe2d61b9b..372730da9c9196cf9f2280874ce8d9520df3e391 100644
+--- a/mm/vmstat.c
++++ b/mm/vmstat.c
+@@ -986,11 +986,62 @@ static const struct file_operations pagetypeinfo_file_ops = {
+ 	.release	= seq_release,
+ };
+ 
++static bool is_zone_first_populated(pg_data_t *pgdat, struct zone *zone)
++{
++	int zid;
++
++	for (zid = 0; zid < MAX_NR_ZONES; zid++) {
++		struct zone *compare = &pgdat->node_zones[zid];
++
++		if (populated_zone(compare))
++			return zone == compare;
++	}
++	return false;
++}
++
++static unsigned long node_zones_page_state(pg_data_t *pgdat,
++					   enum zone_stat_item item)
++{
++	unsigned long sum = 0;
++	int zid;
++
++	for (zid = 0; zid < MAX_NR_ZONES; zid++)
++		sum += zone_page_state(&pgdat->node_zones[zid], item);
++	return sum;
++}
++
++/*
++ * From 4.8 on the LRU lists are kept per node, and /proc/zoneinfo shows
++ * them in a "per-node stats" block before the first populated zone of
++ * each node. Userspace such as lmkd needs that block to parse the file.
++ * Show the sums of the per-zone LRU counters there.
++ */
++static void zoneinfo_show_node_stats(struct seq_file *m, pg_data_t *pgdat)
++{
++	static const enum zone_stat_item items[] = {
++		NR_INACTIVE_ANON,
++		NR_ACTIVE_ANON,
++		NR_INACTIVE_FILE,
++		NR_ACTIVE_FILE,
++		NR_UNEVICTABLE,
++		NR_ISOLATED_ANON,
++		NR_ISOLATED_FILE,
++	};
++	int i;
++
++	seq_printf(m, "\n  per-node stats");
++	for (i = 0; i < ARRAY_SIZE(items); i++)
++		seq_printf(m, "\n      %-12s %lu", vmstat_text[items[i]],
++			   node_zones_page_state(pgdat, items[i]));
++}
++
+ static void zoneinfo_show_print(struct seq_file *m, pg_data_t *pgdat,
+ 							struct zone *zone)
+ {
+ 	int i;
+ 	seq_printf(m, "Node %d, zone %8s", pgdat->node_id, zone->name);
++	if (is_zone_first_populated(pgdat, zone))
++		zoneinfo_show_node_stats(m, pgdat);
+ 	seq_printf(m,
+ 		   "\n  pages free     %lu"
+ 		   "\n        min      %lu"

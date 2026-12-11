@@ -1,0 +1,46 @@
+From 13b00503fe5cc2f5743664923d902857a811380a Mon Sep 17 00:00:00 2001
+From: Wang Long <w@laoqinren.net>
+Date: Wed, 18 Dec 2019 20:38:18 +0800
+Subject: [PATCH 34/60] sched/psi: create /proc/pressure and
+ /proc/pressure/{io|memory|cpu} only when psi enabled
+
+commit 3d817689a62cf71bbb290af18cd26cf9764f38fe upstream.
+
+when CONFIG_PSI_DEFAULT_DISABLED set to N or the command line set psi=0,
+I think we should not create /proc/pressure and
+/proc/pressure/{io|memory|cpu}.
+
+In the future, user maybe determine whether the psi feature is enabled by
+checking the existence of the /proc/pressure dir or
+/proc/pressure/{io|memory|cpu} files.
+
+Signed-off-by: Wang Long <w@laoqinren.net>
+Signed-off-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+Acked-by: Johannes Weiner <hannes@cmpxchg.org>
+Link: https://lkml.kernel.org/r/1576672698-32504-1-git-send-email-w@laoqinren.net
+(cherry picked from commit a91b6c09bfd425d45b1293b208ce2c6c39424f51)
+---
+ kernel/sched/psi.c | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index b6a09e8fef4a3f9ad9e01ed219f9ca65a418daec..d17b95e6009e3983b54bb1438093fe4ce2b6a4ff 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -1195,10 +1195,12 @@ static const struct file_operations psi_cpu_fops = {
+ 
+ static int __init psi_proc_init(void)
+ {
+-	proc_mkdir("pressure", NULL);
+-	proc_create("pressure/io", 0, NULL, &psi_io_fops);
+-	proc_create("pressure/memory", 0, NULL, &psi_memory_fops);
+-	proc_create("pressure/cpu", 0, NULL, &psi_cpu_fops);
++	if (psi_enable) {
++		proc_mkdir("pressure", NULL);
++		proc_create("pressure/io", 0, NULL, &psi_io_fops);
++		proc_create("pressure/memory", 0, NULL, &psi_memory_fops);
++		proc_create("pressure/cpu", 0, NULL, &psi_cpu_fops);
++	}
+ 	return 0;
+ }
+ module_init(psi_proc_init);

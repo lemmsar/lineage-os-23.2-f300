@@ -1,0 +1,207 @@
+From d333bd28f044dff8c5948f6732b53b506252e730 Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sat, 12 Dec 2026 02:37:35 +0900
+Subject: [PATCH 03/60] zram: store same-filled pages as a single word
+
+Adapt upstream 8e19d540d107 to the table lock and legacy statistics. Keep zero_pages specific to zeros, count all repeated words in same_pages and distinguish inline data from handles during discard and reset.
+---
+ drivers/block/zram/zram_drv.c | 80 +++++++++++++++++++++--------------
+ drivers/block/zram/zram_drv.h | 10 +++--
+ 2 files changed, 55 insertions(+), 35 deletions(-)
+
+diff --git a/drivers/block/zram/zram_drv.c b/drivers/block/zram/zram_drv.c
+index 0cbc58947962c438b5def56768917b4d4b24edc4..c1beacbe52a9e75e28611b0f9de130a1c2735fdb 100644
+--- a/drivers/block/zram/zram_drv.c
++++ b/drivers/block/zram/zram_drv.c
+@@ -274,19 +274,31 @@ static void update_position(u32 *index, int *offset, struct bio_vec *bvec)
+ 	*offset = (*offset + bvec->bv_len) % PAGE_SIZE;
+ }
+ 
+-static int page_zero_filled(void *ptr)
++static bool page_same_filled(const unsigned long *page, unsigned long *element)
+ {
+-	unsigned int pos;
+-	unsigned long *page;
++	unsigned int i;
++	unsigned long value = page[0];
++
++	if (page[PAGE_SIZE / sizeof(*page) - 1] != value)
++		return false;
++	for (i = 1; i < PAGE_SIZE / sizeof(*page) - 1; i++)
++		if (page[i] != value)
++			return false;
++	*element = value;
++	return true;
++}
+ 
+-	page = (unsigned long *)ptr;
++static void zram_fill_page(void *mem, unsigned long value)
++{
++	unsigned long *page = mem;
++	unsigned int i;
+ 
+-	for (pos = 0; pos != PAGE_SIZE / sizeof(*page); pos++) {
+-		if (page[pos])
+-			return 0;
++	if (!value) {
++		clear_page(mem);
++		return;
+ 	}
+-
+-	return 1;
++	for (i = 0; i < PAGE_SIZE / sizeof(*page); i++)
++		page[i] = value;
+ }
+ 
+ static void handle_zero_page(struct bio_vec *bvec)
+@@ -310,17 +322,18 @@ static void zram_free_page(struct zram *zram, size_t index)
+ 	struct zram_meta *meta = zram->meta;
+ 	unsigned long handle = meta->table[index].handle;
+ 
+-	if (unlikely(!handle)) {
+-		/*
+-		 * No memory is allocated for zero filled pages.
+-		 * Simply clear zero page flag.
+-		 */
+-		if (zram_test_flag(meta, index, ZRAM_ZERO)) {
+-			zram_clear_flag(meta, index, ZRAM_ZERO);
++	if (zram_test_flag(meta, index, ZRAM_SAME)) {
++		zram_clear_flag(meta, index, ZRAM_SAME);
++		atomic64_dec(&zram->stats.same_pages);
++		if (!meta->table[index].element)
+ 			atomic64_dec(&zram->stats.zero_pages);
+-		}
++		else
++			atomic64_dec(&zram->stats.pages_stored);
++		meta->table[index].element = 0;
+ 		return;
+ 	}
++	if (!handle)
++		return;
+ 
+ 	zs_free(meta->mem_pool, handle);
+ 
+@@ -343,9 +356,11 @@ static int zram_decompress_page(struct zram *zram, char *mem, u32 index)
+ 	handle = meta->table[index].handle;
+ 	size = meta->table[index].size;
+ 
+-	if (!handle || zram_test_flag(meta, index, ZRAM_ZERO)) {
++	if (!handle || zram_test_flag(meta, index, ZRAM_SAME)) {
++		unsigned long element = meta->table[index].element;
++
+ 		read_unlock(&meta->tb_lock);
+-		clear_page(mem);
++		zram_fill_page(mem, element);
+ 		return 0;
+ 	}
+ 
+@@ -377,8 +392,7 @@ static int zram_bvec_read(struct zram *zram, struct bio_vec *bvec,
+ 	page = bvec->bv_page;
+ 
+ 	read_lock(&meta->tb_lock);
+-	if (unlikely(!meta->table[index].handle) ||
+-			zram_test_flag(meta, index, ZRAM_ZERO)) {
++	if (unlikely(!meta->table[index].handle)) {
+ 		read_unlock(&meta->tb_lock);
+ 		handle_zero_page(bvec);
+ 		return 0;
+@@ -428,6 +442,7 @@ static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec, u32 index,
+ 	struct zram_meta *meta = zram->meta;
+ 	struct zcomp_strm *zstrm;
+ 	bool locked = false;
++	unsigned long element;
+ 
+ 	page = bvec->bv_page;
+ 	if (is_partial_io(bvec)) {
+@@ -458,16 +473,20 @@ static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec, u32 index,
+ 		uncmem = user_mem;
+ 	}
+ 
+-	if (page_zero_filled(uncmem)) {
++	if (page_same_filled((unsigned long *)uncmem, &element)) {
+ 		if (user_mem)
+ 			kunmap_atomic(user_mem);
+ 		/* Free memory associated with this sector now. */
+ 		write_lock(&zram->meta->tb_lock);
+ 		zram_free_page(zram, index);
+-		zram_set_flag(meta, index, ZRAM_ZERO);
++		meta->table[index].element = element;
++		zram_set_flag(meta, index, ZRAM_SAME);
++		atomic64_inc(&zram->stats.same_pages);
++		if (!element)
++			atomic64_inc(&zram->stats.zero_pages);
++		else
++			atomic64_inc(&zram->stats.pages_stored);
+ 		write_unlock(&zram->meta->tb_lock);
+-
+-		atomic64_inc(&zram->stats.zero_pages);
+ 		ret = 0;
+ 		goto out;
+ 	}
+@@ -606,13 +625,8 @@ static void zram_reset_device(struct zram *zram, bool reset_capacity)
+ 
+ 	meta = zram->meta;
+ 	/* Free all pages that are still in this zram device */
+-	for (index = 0; index < zram->disksize >> PAGE_SHIFT; index++) {
+-		unsigned long handle = meta->table[index].handle;
+-		if (!handle)
+-			continue;
+-
+-		zs_free(meta->mem_pool, handle);
+-	}
++	for (index = 0; index < zram->disksize >> PAGE_SHIFT; index++)
++		zram_free_page(zram, index);
+ 
+ 	zcomp_destroy(zram->comp);
+ 	zram->max_comp_streams = 1;
+@@ -833,6 +847,7 @@ ZRAM_ATTR_RO(failed_writes);
+ ZRAM_ATTR_RO(invalid_io);
+ ZRAM_ATTR_RO(notify_free);
+ ZRAM_ATTR_RO(zero_pages);
++ZRAM_ATTR_RO(same_pages);
+ ZRAM_ATTR_RO(compr_data_size);
+ 
+ static struct attribute *zram_disk_attrs[] = {
+@@ -846,6 +861,7 @@ static struct attribute *zram_disk_attrs[] = {
+ 	&dev_attr_invalid_io.attr,
+ 	&dev_attr_notify_free.attr,
+ 	&dev_attr_zero_pages.attr,
++	&dev_attr_same_pages.attr,
+ 	&dev_attr_orig_data_size.attr,
+ 	&dev_attr_compr_data_size.attr,
+ 	&dev_attr_mem_used_total.attr,
+diff --git a/drivers/block/zram/zram_drv.h b/drivers/block/zram/zram_drv.h
+index 7f21c145e317f49e785eafeb1aea78097109e158..7ba343b373bec553882af6e9fe7dc83f6ca42626 100644
+--- a/drivers/block/zram/zram_drv.h
++++ b/drivers/block/zram/zram_drv.h
+@@ -53,8 +53,8 @@ static const size_t max_zpage_size = PAGE_SIZE / 4 * 3;
+ 
+ /* Flags for zram pages (table[page_no].flags) */
+ enum zram_pageflags {
+-	/* Page consists entirely of zeros */
+-	ZRAM_ZERO,
++	/* The slot stores a repeated word instead of a zsmalloc handle */
++	ZRAM_SAME,
+ 
+ 	__NR_ZRAM_PAGEFLAGS,
+ };
+@@ -63,7 +63,10 @@ enum zram_pageflags {
+ 
+ /* Allocated for each disk page */
+ struct table {
+-	unsigned long handle;
++	union {
++		unsigned long handle;
++		unsigned long element;
++	};
+ 	u16 size;	/* object size (excluding header) */
+ 	u8 flags;
+ } __aligned(4);
+@@ -76,6 +79,7 @@ struct zram_stats {
+ 	atomic64_t failed_writes;	/* can happen when memory is too low */
+ 	atomic64_t invalid_io;	/* non-page-aligned I/O requests */
+ 	atomic64_t notify_free;	/* no. of swap slot free notifications */
++	atomic64_t same_pages;		/* includes zero-filled pages */
+ 	atomic64_t zero_pages;		/* no. of zero filled pages */
+ 	atomic64_t pages_stored;	/* no. of pages currently stored */
+ };

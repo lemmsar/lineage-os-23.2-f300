@@ -1,0 +1,133 @@
+From af36930371dbf85474a157e1cefc21e5a48d2ef9 Mon Sep 17 00:00:00 2001
+From: F300 qualification <qualification@localhost>
+Date: Sat, 12 Dec 2026 03:17:06 +0900
+Subject: [PATCH 11/60] slub: qualify freelist encoding and follow-up address
+ mixing on ARM32
+
+---
+ arch/arm/configs/lineageos_f300_defconfig |  1 +
+ include/linux/slub_def.h                  |  3 ++
+ init/Kconfig                              |  7 +++++
+ mm/slub.c                                 | 35 +++++++++++++++++++++--
+ 4 files changed, 43 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/configs/lineageos_f300_defconfig b/arch/arm/configs/lineageos_f300_defconfig
+index 280b55c7602b1b343e56f8af90635eccbbda7033..2a253116b0878532c20c367ad538d82f1dacac8b 100644
+--- a/arch/arm/configs/lineageos_f300_defconfig
++++ b/arch/arm/configs/lineageos_f300_defconfig
+@@ -170,6 +170,7 @@ CONFIG_SLUB_DEBUG=y
+ CONFIG_COMPAT_BRK=y
+ # CONFIG_SLAB is not set
+ CONFIG_SLUB=y
++CONFIG_SLAB_FREELIST_HARDENED=y
+ # CONFIG_SLOB is not set
+ CONFIG_PROFILING=y
+ CONFIG_TRACEPOINTS=y
+diff --git a/include/linux/slub_def.h b/include/linux/slub_def.h
+index c2f8c8bc56edd08183dd0dd22b4f7d3b39f1c63d..cbe27b73601a8560af96b57f03af3ad53f62d079 100644
+--- a/include/linux/slub_def.h
++++ b/include/linux/slub_def.h
+@@ -85,6 +85,9 @@ struct kmem_cache {
+ 	int size;		/* The size of an object including meta data */
+ 	int objsize;		/* The size of an object without meta data */
+ 	int offset;		/* Free pointer offset. */
++#ifdef CONFIG_SLAB_FREELIST_HARDENED
++	unsigned long random;
++#endif
+ 	int cpu_partial;	/* Number of per cpu partial objects to keep around */
+ 	struct kmem_cache_order_objects oo;
+ 
+diff --git a/init/Kconfig b/init/Kconfig
+index 0a8b4c453316732d7b1d0d57d50ae35e0dcd4b99..23b9678afffc5baf70d5571c7cda4f4c4ab206bd 100644
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -1387,6 +1387,13 @@ config SLOB
+ 
+ endchoice
+ 
++config SLAB_FREELIST_HARDENED
++	bool "Harden slab freelist metadata"
++	depends on SLUB
++	help
++	  Encode the embedded free pointer using a per-cache random word
++	  and the address of the pointer.
++
+ config MMAP_ALLOW_UNINITIALIZED
+ 	bool "Allow mmapped anonymous memory to be uninitialized"
+ 	depends on EXPERT && !MMU
+diff --git a/mm/slub.c b/mm/slub.c
+index c1cfc3c9bdc3ef88998717e4e2839f8fde2b3893..64d25bd37ed7490bd87c20ce37560b9002f5edee 100644
+--- a/mm/slub.c
++++ b/mm/slub.c
+@@ -30,6 +30,8 @@
+ #include <linux/fault-inject.h>
+ #include <linux/stacktrace.h>
+ #include <linux/prefetch.h>
++#include <linux/random.h>
++#include <linux/swab.h>
+ 
+ #include <trace/events/kmem.h>
+ 
+@@ -265,9 +267,27 @@ static inline int check_valid_pointer(struct kmem_cache *s,
+ 	return 1;
+ }
+ 
++static inline void *freelist_ptr(struct kmem_cache *s, void *ptr, void *slot)
++{
++#ifdef CONFIG_SLAB_FREELIST_HARDENED
++	unsigned long address = (unsigned long)slot;
++
++#if BITS_PER_LONG == 64
++	address = __swab64(address);
++#else
++	address = __swab32(address);
++#endif
++	return (void *)((unsigned long)ptr ^ s->random ^ address);
++#else
++	return ptr;
++#endif
++}
++
+ static inline void *get_freepointer(struct kmem_cache *s, void *object)
+ {
+-	return *(void **)(object + s->offset);
++	void *slot = object + s->offset;
++
++	return freelist_ptr(s, *(void **)slot, slot);
+ }
+ 
+ static void prefetch_freepointer(const struct kmem_cache *s, void *object)
+@@ -280,7 +300,11 @@ static inline void *get_freepointer_safe(struct kmem_cache *s, void *object)
+ 	void *p;
+ 
+ #ifdef CONFIG_DEBUG_PAGEALLOC
+-	probe_kernel_read(&p, (void **)(object + s->offset), sizeof(p));
++	void *slot = object + s->offset;
++
++	if (probe_kernel_read(&p, slot, sizeof(p)))
++		return NULL;
++	p = freelist_ptr(s, p, slot);
+ #else
+ 	p = get_freepointer(s, object);
+ #endif
+@@ -289,7 +313,9 @@ static inline void *get_freepointer_safe(struct kmem_cache *s, void *object)
+ 
+ static inline void set_freepointer(struct kmem_cache *s, void *object, void *fp)
+ {
+-	*(void **)(object + s->offset) = fp;
++	void *slot = object + s->offset;
++
++	*(void **)slot = freelist_ptr(s, fp, slot);
+ }
+ 
+ /* Loop over all objects in a slab */
+@@ -3017,6 +3043,9 @@ static int kmem_cache_open(struct kmem_cache *s,
+ 	s->align = align;
+ 	s->flags = kmem_cache_flags(size, flags, name, ctor);
+ 	s->reserved = 0;
++#ifdef CONFIG_SLAB_FREELIST_HARDENED
++	get_random_bytes(&s->random, sizeof(s->random));
++#endif
+ 
+ 	if (need_reserve_slab_rcu && (s->flags & SLAB_DESTROY_BY_RCU))
+ 		s->reserved = sizeof(struct rcu_head);

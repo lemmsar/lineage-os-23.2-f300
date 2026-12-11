@@ -1,0 +1,111 @@
+From d99c811e937a7ff67edfeff6f440d7f3a24b5bec Mon Sep 17 00:00:00 2001
+From: Zhaoyang Huang <zhaoyang.huang@unisoc.com>
+Date: Fri, 11 Jun 2021 08:29:34 +0800
+Subject: [PATCH 37/60] psi: Fix race between psi_trigger_create/destroy
+
+commit 8f91efd870ea5d8bc10b0fcc9740db51cd4c0c83 upstream.
+
+Race detected between psi_trigger_destroy/create as shown below, which
+cause panic by accessing invalid psi_system->poll_wait->wait_queue_entry
+and psi_system->poll_timer->entry->next. Under this modification, the
+race window is removed by initialising poll_wait and poll_timer in
+group_init which are executed only once at beginning.
+
+  psi_trigger_destroy()                   psi_trigger_create()
+
+  mutex_lock(trigger_lock);
+  rcu_assign_pointer(poll_task, NULL);
+  mutex_unlock(trigger_lock);
+					  mutex_lock(trigger_lock);
+					  if (!rcu_access_pointer(group->poll_task)) {
+					    timer_setup(poll_timer, poll_timer_fn, 0);
+					    rcu_assign_pointer(poll_task, task);
+					  }
+					  mutex_unlock(trigger_lock);
+
+  synchronize_rcu();
+  del_timer_sync(poll_timer); <-- poll_timer has been reinitialized by
+                                  psi_trigger_create()
+
+So, trigger_lock/RCU correctly protects destruction of
+group->poll_task but misses this race affecting poll_timer and
+poll_wait.
+
+Fixes: 461daba06bdc ("psi: eliminate kthread_worker from psi trigger scheduling mechanism")
+Co-developed-by: ziwei.dai <ziwei.dai@unisoc.com>
+Signed-off-by: ziwei.dai <ziwei.dai@unisoc.com>
+Co-developed-by: ke.wang <ke.wang@unisoc.com>
+Signed-off-by: ke.wang <ke.wang@unisoc.com>
+Signed-off-by: Zhaoyang Huang <zhaoyang.huang@unisoc.com>
+Signed-off-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+Reviewed-by: Suren Baghdasaryan <surenb@google.com>
+Acked-by: Johannes Weiner <hannes@cmpxchg.org>
+Link: https://lkml.kernel.org/r/1623371374-15664-1-git-send-email-huangzhaoyang@gmail.com
+
+[Adapted to 3.4: setup_timer() for timer_setup().]
+
+(cherry picked from commit 1ee53581ff963251c4072465ae3dce1441710b93)
+---
+ kernel/sched/psi.c | 13 ++++++-------
+ 1 file changed, 6 insertions(+), 7 deletions(-)
+
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index 132ff0c70d199bd7aa2358e8d7673a77a69f8c08..559930d21db83a491fd2952392edcf5f10250e0f 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -179,6 +179,8 @@ static struct psi_group psi_system = {
+ 
+ static void psi_avgs_work(struct work_struct *work);
+ 
++static void poll_timer_fn(unsigned long data);
++
+ static void group_init(struct psi_group *group)
+ {
+ 	int cpu;
+@@ -198,6 +200,8 @@ static void group_init(struct psi_group *group)
+ 	memset(group->polling_total, 0, sizeof(group->polling_total));
+ 	group->polling_next_update = ULLONG_MAX;
+ 	group->polling_until = 0;
++	init_waitqueue_head(&group->poll_wait);
++	setup_timer(&group->poll_timer, poll_timer_fn, (unsigned long)group);
+ 	rcu_assign_pointer(group->poll_task, NULL);
+ }
+ 
+@@ -979,10 +983,7 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
+ 			return ERR_CAST(task);
+ 		}
+ 		atomic_set(&group->poll_wakeup, 0);
+-		init_waitqueue_head(&group->poll_wait);
+ 		wake_up_process(task);
+-		setup_timer(&group->poll_timer, poll_timer_fn,
+-			    (unsigned long)group);
+ 		rcu_assign_pointer(group->poll_task, task);
+ 	}
+ 
+@@ -1034,6 +1035,7 @@ static void psi_trigger_destroy(struct kref *ref)
+ 					group->poll_task,
+ 					lockdep_is_held(&group->trigger_lock));
+ 			rcu_assign_pointer(group->poll_task, NULL);
++			del_timer(&group->poll_timer);
+ 		}
+ 	}
+ 
+@@ -1046,17 +1048,14 @@ static void psi_trigger_destroy(struct kref *ref)
+ 	 */
+ 	synchronize_rcu();
+ 	/*
+-	 * Destroy the kworker after releasing trigger_lock to prevent a
++	 * Stop kthread 'psimon' after releasing trigger_lock to prevent a
+ 	 * deadlock while waiting for psi_poll_work to acquire trigger_lock
+ 	 */
+ 	if (task_to_destroy) {
+ 		/*
+ 		 * After the RCU grace period has expired, the worker
+ 		 * can no longer be found through group->poll_task.
+-		 * But it might have been already scheduled before
+-		 * that - deschedule it cleanly before destroying it.
+ 		 */
+-		del_timer_sync(&group->poll_timer);
+ 		kthread_stop(task_to_destroy);
+ 	}
+ 	kfree(t);

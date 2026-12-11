@@ -1,0 +1,258 @@
+From 97d5775ea563163377697a5a4d8a6c63562d2c02 Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sat, 12 Dec 2026 03:44:35 +0900
+Subject: [PATCH 57/60] mm: backport process_mrelease for the Android lmkd
+ reaper
+
+Adapt Linux 884a7e5964e0 to the 3.4 exit path. Hold an mm_users reference across the VMA walk to exclude exit_mmap and free_pgtables, serialize reapers with mmap_sem, and defer the final put to process context. Only reap dying address spaces whose other thread groups are also exiting. Return EAGAIN for lock contention or devices with MMU notifiers.
+---
+ arch/arm/include/asm/unistd.h |  3 +-
+ arch/arm/kernel/calls.S       |  7 +++
+ include/linux/pid.h           |  1 +
+ include/linux/sched.h         |  2 +
+ include/linux/syscalls.h      |  1 +
+ kernel/pid.c                  | 18 +++++++
+ kernel/sys_ni.c               |  1 +
+ mm/memory.c                   |  3 ++
+ mm/oom_kill.c                 | 90 +++++++++++++++++++++++++++++++++++
+ 9 files changed, 125 insertions(+), 1 deletion(-)
+
+diff --git a/arch/arm/include/asm/unistd.h b/arch/arm/include/asm/unistd.h
+index cf9824e4dde4743dcde1cc7713aac09a7243cbee..666f64ce1a746be5b5500fb462ce095c4f14de41 100644
+--- a/arch/arm/include/asm/unistd.h
++++ b/arch/arm/include/asm/unistd.h
+@@ -416,6 +416,7 @@
+ #define __NR_pidfd_send_signal			(__NR_SYSCALL_BASE+424)
+ #define __NR_pidfd_open				(__NR_SYSCALL_BASE+434)
+ #define __NR_close_range				(__NR_SYSCALL_BASE+436)
++#define __NR_process_mrelease			(__NR_SYSCALL_BASE+448)
+ #define __NR_epoll_pwait2				(__NR_SYSCALL_BASE+441)
+ 
+ /*
+@@ -433,7 +434,7 @@
+  * account for the padding in the syscall table
+  */
+ #ifdef __KERNEL__
+-#define __NR_syscalls  (442)
++#define __NR_syscalls  (449)
+ #endif
+ 
+ /*
+diff --git a/arch/arm/kernel/calls.S b/arch/arm/kernel/calls.S
+index f186dc05872af767443ee431506588f9a052bf47..e44b287b046fc269316bd7a02a4dc98472e73d7b 100644
+--- a/arch/arm/kernel/calls.S
++++ b/arch/arm/kernel/calls.S
+@@ -453,6 +453,13 @@
+ 		CALL(sys_ni_syscall)
+ /* 440 */	CALL(sys_ni_syscall)
+ 		CALL(sys_epoll_pwait2)
++		CALL(sys_ni_syscall)
++		CALL(sys_ni_syscall)
++		CALL(sys_ni_syscall)
++/* 445 */	CALL(sys_ni_syscall)
++		CALL(sys_ni_syscall)
++		CALL(sys_ni_syscall)
++		CALL(sys_process_mrelease)
+ 
+ #ifndef syscalls_counted
+ .equ syscalls_padding, ((NR_syscalls + 3) & ~3) - NR_syscalls
+diff --git a/include/linux/pid.h b/include/linux/pid.h
+index d8fa8a6db9b21d51d54b346092ca549be7c441f8..11751fd5a33f9cf82fea75fe16f3023cda31aa67 100644
+--- a/include/linux/pid.h
++++ b/include/linux/pid.h
+@@ -88,6 +88,7 @@ extern void put_pid(struct pid *pid);
+ 
+ extern const struct file_operations pidfd_fops;
+ extern struct task_struct *pid_task(struct pid *pid, enum pid_type);
++extern struct task_struct *pidfd_get_task(int fd);
+ extern struct task_struct *get_pid_task(struct pid *pid, enum pid_type);
+ 
+ extern struct pid *get_task_pid(struct task_struct *task, enum pid_type type);
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index ce116581a72a919eea6a2f1a8b08d286b375b072..4ce63178a91b172e96ce435b76b6a5ee17fd61e4 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -459,6 +459,8 @@ extern int get_dumpable(struct mm_struct *mm);
+ #define MMF_VM_MERGEABLE	16	/* KSM may merge identical pages */
+ #define MMF_VM_HUGEPAGE		17	/* set when VM_HUGEPAGE is set on vma */
+ 
++#define MMF_REAPED		18	/* dying address space was reaped */
++
+ #define MMF_INIT_MASK		(MMF_DUMPABLE_MASK | MMF_DUMP_FILTER_MASK)
+ 
+ struct sighand_struct {
+diff --git a/include/linux/syscalls.h b/include/linux/syscalls.h
+index 45d949395dc2f5992e85a0ff922eb483ee49f333..5d931d7a5861affc149184e95e7b2231e0d00fce 100644
+--- a/include/linux/syscalls.h
++++ b/include/linux/syscalls.h
+@@ -527,6 +527,7 @@ asmlinkage long sys_close_range(unsigned int fd, unsigned int max_fd,
+ asmlinkage long sys_pidfd_send_signal(int pidfd, int sig,
+ 				       siginfo_t __user *info,
+ 				       unsigned int flags);
++asmlinkage long sys_process_mrelease(int pidfd, unsigned int flags);
+ asmlinkage long sys_pidfd_open(pid_t pid, unsigned int flags);
+ asmlinkage long sys_access(const char __user *filename, int mode);
+ asmlinkage long sys_vhangup(void);
+diff --git a/kernel/pid.c b/kernel/pid.c
+index d7d77f25817f5b6cce2e5470631867d2b175a775..5536214c279a2e7e7c882b3262aedca3215e465a 100644
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -653,6 +653,24 @@ SYSCALL_DEFINE2(pidfd_open, pid_t, pid, unsigned int, flags)
+ 	return fd;
+ }
+ 
++struct task_struct *pidfd_get_task(int fd)
++{
++	struct task_struct *task;
++	struct file *file = fget_raw(fd);
++
++	if (!file)
++		return ERR_PTR(-EBADF);
++	if (file->f_op != &pidfd_fops)
++		task = ERR_PTR(-EINVAL);
++	else {
++		task = get_pid_task(file->private_data, PIDTYPE_PID);
++		if (!task)
++			task = ERR_PTR(-ESRCH);
++	}
++	fput(file);
++	return task;
++}
++
+ void __init pidhash_init(void)
+ {
+ 	unsigned int i, pidhash_size;
+diff --git a/kernel/sys_ni.c b/kernel/sys_ni.c
+index a1b996f964b3891eb2fb7fa1f855c6aa7efd49a4..d45aa066862afcde4c42b7cdaf2587fd3aa0289c 100644
+--- a/kernel/sys_ni.c
++++ b/kernel/sys_ni.c
+@@ -169,6 +169,7 @@ cond_syscall(sys_mlockall);
+ cond_syscall(sys_munlockall);
+ cond_syscall(sys_mincore);
+ cond_syscall(sys_madvise);
++cond_syscall(sys_process_mrelease);
+ cond_syscall(sys_mremap);
+ cond_syscall(sys_remap_file_pages);
+ cond_syscall(compat_sys_move_pages);
+diff --git a/mm/memory.c b/mm/memory.c
+index 51df64afb7d1da2921ca710193b9172a20a5c789..2120a24944851032ed76bda0c5ace778bacdc21e 100644
+--- a/mm/memory.c
++++ b/mm/memory.c
+@@ -3574,6 +3574,9 @@ int handle_mm_fault(struct mm_struct *mm, struct vm_area_struct *vma,
+ 
+ 	__set_current_state(TASK_RUNNING);
+ 
++	if (unlikely(test_bit(MMF_REAPED, &mm->flags)))
++		return VM_FAULT_SIGBUS;
++
+ 	count_vm_event(PGFAULT);
+ 	mem_cgroup_count_vm_event(mm, PGFAULT);
+ 
+diff --git a/mm/oom_kill.c b/mm/oom_kill.c
+index 30e014c3cd1eab87b8fa052172dcc88898111d12..c211010c74c6d61ada2a058d019d7b5bc0723b2b 100644
+--- a/mm/oom_kill.c
++++ b/mm/oom_kill.c
+@@ -18,6 +18,8 @@
+  */
+ 
+ #include <linux/oom.h>
++#include <linux/syscalls.h>
++#include <linux/mmu_notifier.h>
+ #include <linux/mm.h>
+ #include <linux/err.h>
+ #include <linux/gfp.h>
+@@ -151,6 +153,94 @@ struct task_struct *find_lock_task_mm(struct task_struct *p)
+ 	return NULL;
+ }
+ 
++#ifdef CONFIG_MMU
++/* tasklist_lock stabilizes thread membership while checking CLONE_VM users. */
++static bool mm_users_exiting(struct task_struct *target, struct mm_struct *mm)
++{
++	struct task_struct *group, *thread;
++
++	if (mm->core_state || (!(target->signal->flags & SIGNAL_GROUP_EXIT) &&
++	    !(thread_group_empty(target) && (target->flags & PF_EXITING))))
++		return false;
++
++	/* One task and the reaper's own mm_users pin. */
++	if (atomic_read(&mm->mm_users) == 2 && target->mm == mm)
++		return true;
++
++	for_each_process_thread(group, thread) {
++		if (thread->mm != mm || same_thread_group(thread, target))
++			continue;
++		if (!(thread->signal->flags & SIGNAL_GROUP_EXIT) &&
++		    !(thread_group_empty(thread) && (thread->flags & PF_EXITING)))
++			return false;
++	}
++	return true;
++}
++
++SYSCALL_DEFINE2(process_mrelease, int, pidfd, unsigned int, flags)
++{
++	struct task_struct *task, *thread;
++	struct mm_struct *mm = NULL;
++	struct vm_area_struct *vma;
++	int err = -ESRCH;
++
++	if (flags)
++		return -EINVAL;
++	task = pidfd_get_task(pidfd);
++	if (IS_ERR(task))
++		return PTR_ERR(task);
++
++	read_lock(&tasklist_lock);
++	thread = find_lock_task_mm(task);
++	if (thread) {
++		mm = thread->mm;
++		atomic_inc(&mm->mm_users);
++		task_unlock(thread);
++	}
++	read_unlock(&tasklist_lock);
++	if (!mm)
++		goto put_task;
++
++	/* The mm_users reference excludes exit_mmap (including free_pgtables).
++	 * A nonblocking writer lock also serializes reapers, coredump setup
++	 * and page faults while private mappings are being emptied.
++	 */
++	err = -EAGAIN;
++	if (!down_write_trylock(&mm->mmap_sem))
++		goto put_mm;
++	read_lock(&tasklist_lock);
++	if (test_bit(MMF_REAPED, &mm->flags))
++		err = 0;
++	else if (!mm_users_exiting(task, mm))
++		err = -EINVAL;
++	read_unlock(&tasklist_lock);
++	if (err != -EAGAIN)
++		goto unlock;
++#ifdef CONFIG_MMU_NOTIFIER
++	if (mm_has_notifiers(mm))
++		goto unlock;
++#endif
++	set_bit(MMF_REAPED, &mm->flags);
++	for (vma = mm->mmap; vma; vma = vma->vm_next) {
++		if (vma->vm_flags & (VM_SHARED | VM_HUGETLB | VM_PFNMAP |
++				     VM_MIXEDMAP | VM_IO))
++			continue;
++		zap_page_range(vma, vma->vm_start, vma->vm_end - vma->vm_start,
++			       NULL);
++		cond_resched();
++	}
++	err = 0;
++unlock:
++	up_write(&mm->mmap_sem);
++put_mm:
++	mmput_async(mm);
++put_task:
++	put_task_struct(task);
++	return err;
++}
++
++#endif /* CONFIG_MMU */
++
+ /* return true if the task is not adequate as candidate victim task. */
+ static bool oom_unkillable_task(struct task_struct *p,
+ 		const struct mem_cgroup *memcg, const nodemask_t *nodemask)

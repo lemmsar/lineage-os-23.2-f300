@@ -1,0 +1,43 @@
+From 77029a811219af48de069f6652f49f1753ee353c Mon Sep 17 00:00:00 2001
+From: Peter Zijlstra <peterz@infradead.org>
+Date: Thu, 1 Aug 2019 12:41:31 +0200
+Subject: [PATCH 29/60] sched/psi: Reduce psimon FIFO priority
+
+commit 14f5c7b46a41a595fc61db37f55721714729e59e upstream.
+
+PSI defaults to a FIFO-99 thread, reduce this to FIFO-1.
+
+FIFO-99 is the very highest priority available to SCHED_FIFO and
+it not a suitable default; it would indicate the psi work is the
+most important work on the machine.
+
+Since Real-Time tasks will have pre-allocated memory and locked it in
+place, Real-Time tasks do not care about PSI. All it needs is to be
+above OTHER.
+
+Signed-off-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+Acked-by: Johannes Weiner <hannes@cmpxchg.org>
+Tested-by: Suren Baghdasaryan <surenb@google.com>
+Cc: Thomas Gleixner <tglx@linutronix.de>
+
+[Adapted to 3.4: the priority is set by the psimon kthread itself here,
+in psi_poll_worker().]
+
+(cherry picked from commit ef6cd67dae5bc831b770bba15e862a498b0be0e1)
+---
+ kernel/sched/psi.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index aca6695c6fc1251f274f513d36adcd65257ffd50..977c48ffebf70af0522f13044dcdd1c292184152 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -616,7 +616,7 @@ static int psi_poll_worker(void *data)
+ {
+ 	struct psi_group *group = (struct psi_group *)data;
+ 	struct sched_param param = {
+-		.sched_priority = MAX_RT_PRIO - 1,
++		.sched_priority = 1,
+ 	};
+ 
+ 	sched_setscheduler(current, SCHED_FIFO, &param);

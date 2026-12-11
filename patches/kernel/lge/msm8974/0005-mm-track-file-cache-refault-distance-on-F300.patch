@@ -1,0 +1,449 @@
+From b1d3001725221571f107109bbd6f227a32c8c914 Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sat, 12 Dec 2026 02:43:09 +0900
+Subject: [PATCH 05/60] mm: track file cache refault distance on F300
+
+Use the eviction age and active-file distance rule from a528910e12ec. Keep shadows out of the 3.4 vendor page radix trees: an exact generation/index match identifies a refault, and colliding entries simply lose history. Bucket pages are allocated without reclaim and freed by a shrinker; the cache is bounded to 1/512 of RAM. Invalidate the generation on inode reuse and truncation. Export the refault and activation counters for lmkd.
+---
+ arch/arm/configs/lineageos_f300_defconfig |   1 +
+ fs/inode.c                                |   3 +
+ include/linux/fs.h                        |   3 +
+ include/linux/mmzone.h                    |   7 +
+ include/linux/swap.h                      |  16 ++
+ mm/Kconfig                                |   7 +
+ mm/Makefile                               |   1 +
+ mm/filemap.c                              |   8 +-
+ mm/swap.c                                 |   4 +
+ mm/truncate.c                             |   4 +
+ mm/vmscan.c                               |   9 +-
+ mm/vmstat.c                               |   4 +
+ mm/workingset.c                           | 175 ++++++++++++++++++++++
+ 13 files changed, 237 insertions(+), 5 deletions(-)
+ create mode 100644 mm/workingset.c
+
+diff --git a/arch/arm/configs/lineageos_f300_defconfig b/arch/arm/configs/lineageos_f300_defconfig
+index 2838580b9b07b53e53db5606dc9540d76ca9d273..90f636975261f05149d4ee86a48e28bc87e4c72b 100644
+--- a/arch/arm/configs/lineageos_f300_defconfig
++++ b/arch/arm/configs/lineageos_f300_defconfig
+@@ -56,6 +56,7 @@ CONFIG_KERNEL_XZ=y
+ # CONFIG_KERNEL_LZ4 is not set
+ CONFIG_DEFAULT_HOSTNAME="(none)"
+ CONFIG_SWAP=y
++CONFIG_WORKINGSET=y
+ # CONFIG_SYSVIPC is not set
+ # CONFIG_POSIX_MQUEUE is not set
+ # CONFIG_BSD_PROCESS_ACCT is not set
+diff --git a/fs/inode.c b/fs/inode.c
+index dc267cf75a627da1fd0655f6108da443ac323976..796363680bcb93d2893edd833fe72003fd8c4e2a 100644
+--- a/fs/inode.c
++++ b/fs/inode.c
+@@ -164,6 +164,9 @@ int inode_init_always(struct super_block *sb, struct inode *inode)
+ 
+ 	mapping->a_ops = &empty_aops;
+ 	mapping->host = inode;
++#ifdef CONFIG_WORKINGSET
++	mapping->workingset_id = 0;
++#endif
+ 	mapping->flags = 0;
+ 	mapping_set_gfp_mask(mapping, GFP_HIGHUSER_MOVABLE);
+ 	mapping->assoc_mapping = NULL;
+diff --git a/include/linux/fs.h b/include/linux/fs.h
+index 92a1aba77ce03aa8198c4acfd59bb294176c04f8..11acacbe6bdfeb01040166638a0298109c98ced4 100644
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -685,6 +685,9 @@ int pagecache_write_end(struct file *, struct address_space *mapping,
+ 
+ struct backing_dev_info;
+ struct address_space {
++#ifdef CONFIG_WORKINGSET
++	u64 workingset_id;		/* protected by tree_lock */
++#endif
+ 	struct inode		*host;		/* owner: inode, block_device */
+ 	struct radix_tree_root	page_tree;	/* radix tree of all pages */
+ 	spinlock_t		tree_lock;	/* and lock protecting it */
+diff --git a/include/linux/mmzone.h b/include/linux/mmzone.h
+index 53b654f1d2d0da51b6af5fe6756da8b2ba80c93f..4ef2b3c42f66d34970c3fcce38f7fa399e0421d3 100644
+--- a/include/linux/mmzone.h
++++ b/include/linux/mmzone.h
+@@ -152,6 +152,10 @@ enum zone_stat_item {
+ 	NR_ANON_TRANSPARENT_HUGEPAGES,
+ 	NR_FREE_CMA_PAGES,
+ 	NR_SWAPCACHE,
++#ifdef CONFIG_WORKINGSET
++	WORKINGSET_REFAULT,
++	WORKINGSET_ACTIVATE,
++#endif
+ 	NR_VM_ZONE_STAT_ITEMS };
+ 
+ /*
+@@ -335,6 +339,9 @@ struct zone_reclaim_stat {
+ };
+ 
+ struct zone {
++#ifdef CONFIG_WORKINGSET
++	atomic_long_t inactive_age;
++#endif
+ 	/* Fields commonly accessed by the page allocator */
+ 
+ 	/* zone watermarks, access with *_wmark_pages(zone) macros */
+diff --git a/include/linux/swap.h b/include/linux/swap.h
+index f6458aa30990f8f7559dae8eeefa2f4425be32ca..375f8167c71322fef06ae8553965984936a47712 100644
+--- a/include/linux/swap.h
++++ b/include/linux/swap.h
+@@ -258,6 +258,22 @@ static inline void lru_cache_add_file(struct page *page)
+ 	__lru_cache_add(page, LRU_INACTIVE_FILE);
+ }
+ 
++#ifdef CONFIG_WORKINGSET
++void workingset_eviction(struct address_space *mapping, struct page *page);
++bool workingset_refault(struct address_space *mapping, struct page *page,
++			gfp_t gfp_mask);
++void workingset_invalidate(struct address_space *mapping);
++#else
++static inline void workingset_eviction(struct address_space *mapping,
++				       struct page *page) {}
++static inline bool workingset_refault(struct address_space *mapping,
++				      struct page *page, gfp_t gfp_mask)
++{
++	return false;
++}
++static inline void workingset_invalidate(struct address_space *mapping) {}
++#endif
++
+ /* linux/mm/vmscan.c */
+ extern unsigned long try_to_free_pages(struct zonelist *zonelist, int order,
+ 					gfp_t gfp_mask, nodemask_t *mask);
+diff --git a/mm/Kconfig b/mm/Kconfig
+index 2f981ba890de10650065798c286d9443a72318c5..50e8dee09625b543883e1632419cec57f0a8c252 100644
+--- a/mm/Kconfig
++++ b/mm/Kconfig
+@@ -1,3 +1,10 @@
++config WORKINGSET
++	bool "File cache refault detection"
++	depends on MMU && !CGROUP_MEM_RES_CTLR && !MEMORY_HOTREMOVE
++	help
++	  Keep reclaimable eviction history for regular files, count refaults
++	  and promote recently evicted pages when they fit the active file LRU.
++
+ config SELECT_MEMORY_MODEL
+ 	def_bool y
+ 	depends on EXPERIMENTAL || ARCH_SELECT_MEMORY_MODEL
+diff --git a/mm/Makefile b/mm/Makefile
+index 92c6903d1af320cef4a2588d5e3e942b9c931317..78ad23067c15126829b7dc2564a51db0824333b9 100644
+--- a/mm/Makefile
++++ b/mm/Makefile
+@@ -17,6 +17,7 @@ obj-y			:= filemap.o mempool.o oom_kill.o fadvise.o \
+ 			   showmem.o vmpressure.o
+ 
+ obj-y += init-mm.o
++obj-$(CONFIG_WORKINGSET) += workingset.o
+ 
+ ifdef CONFIG_NO_BOOTMEM
+ 	obj-y		+= nobootmem.o
+diff --git a/mm/filemap.c b/mm/filemap.c
+index 4a9dd550d60633c7772e34fe537a0be1a79023a9..f3a48e38ba7d7bad2499100a7fa6f7760d67a933 100755
+--- a/mm/filemap.c
++++ b/mm/filemap.c
+@@ -487,8 +487,12 @@ int add_to_page_cache_lru(struct page *page, struct address_space *mapping,
+ 	int ret;
+ 
+ 	ret = add_to_page_cache(page, mapping, offset, gfp_mask);
+-	if (ret == 0)
+-		lru_cache_add_file(page);
++	if (ret == 0) {
++		if (workingset_refault(mapping, page, gfp_mask))
++			__lru_cache_add(page, LRU_ACTIVE_FILE);
++		else
++			lru_cache_add_file(page);
++	}
+ 	return ret;
+ }
+ EXPORT_SYMBOL_GPL(add_to_page_cache_lru);
+diff --git a/mm/swap.c b/mm/swap.c
+index a8feea68a6064db67da0535e76b9152865a688f0..ac93bfdfbffd612404c98cfbb9787be7e0669ace 100644
+--- a/mm/swap.c
++++ b/mm/swap.c
+@@ -386,6 +386,10 @@ static void __activate_page(struct page *page, void *arg)
+ 		add_page_to_lru_list(zone, page, lru);
+ 		__count_vm_event(PGACTIVATE);
+ 
++#ifdef CONFIG_WORKINGSET
++		if (file)
++			atomic_long_inc(&zone->inactive_age);
++#endif
+ 		update_page_reclaim_stat(zone, page, file, 1);
+ 	}
+ }
+diff --git a/mm/truncate.c b/mm/truncate.c
+index 57625f7ed8e16458b674f3662c535b9d1abf0ad2..50cacb33c84d6233cac90e04996ae62b776a3443 100644
+--- a/mm/truncate.c
++++ b/mm/truncate.c
+@@ -214,6 +214,7 @@ void truncate_inode_pages_range(struct address_space *mapping,
+ 	pgoff_t end;
+ 	int i;
+ 
++	workingset_invalidate(mapping);
+ 	cleancache_invalidate_inode(mapping);
+ 	if (mapping->nrpages == 0)
+ 		return;
+@@ -293,6 +294,7 @@ void truncate_inode_pages_range(struct address_space *mapping,
+ 		mem_cgroup_uncharge_end();
+ 		index++;
+ 	}
++	workingset_invalidate(mapping);
+ 	cleancache_invalidate_inode(mapping);
+ }
+ EXPORT_SYMBOL(truncate_inode_pages_range);
+@@ -446,6 +448,7 @@ int invalidate_inode_pages2_range(struct address_space *mapping,
+ 	int ret2 = 0;
+ 	int did_range_unmap = 0;
+ 
++	workingset_invalidate(mapping);
+ 	cleancache_invalidate_inode(mapping);
+ 	pagevec_init(&pvec, 0);
+ 	index = start;
+@@ -502,6 +505,7 @@ int invalidate_inode_pages2_range(struct address_space *mapping,
+ 		cond_resched();
+ 		index++;
+ 	}
++	workingset_invalidate(mapping);
+ 	cleancache_invalidate_inode(mapping);
+ 	return ret;
+ }
+diff --git a/mm/vmscan.c b/mm/vmscan.c
+index 92543f35438e95eea9cde7ac3a254ed72785761e..cd7d34eb753b86f7690b7bda8c6a7cd47a86bf3e 100644
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -500,7 +500,8 @@ static pageout_t pageout(struct page *page, struct address_space *mapping,
+  * Same as remove_mapping, but if the page is removed from the mapping, it
+  * gets returned with a refcount of 0.
+  */
+-static int __remove_mapping(struct address_space *mapping, struct page *page)
++static int __remove_mapping(struct address_space *mapping, struct page *page,
++			    bool reclaimed)
+ {
+ 	BUG_ON(!PageLocked(page));
+ 	BUG_ON(mapping != page_mapping(page));
+@@ -549,6 +550,8 @@ static int __remove_mapping(struct address_space *mapping, struct page *page)
+ 
+ 		freepage = mapping->a_ops->freepage;
+ 
++		if (reclaimed)
++			workingset_eviction(mapping, page);
+ 		__delete_from_page_cache(page);
+ 		spin_unlock_irq(&mapping->tree_lock);
+ 		mem_cgroup_uncharge_cache_page(page);
+@@ -572,7 +575,7 @@ cannot_free:
+  */
+ int remove_mapping(struct address_space *mapping, struct page *page)
+ {
+-	if (__remove_mapping(mapping, page)) {
++	if (__remove_mapping(mapping, page, false)) {
+ 		/*
+ 		 * Unfreezing the refcount with 1 rather than 2 effectively
+ 		 * drops the pagecache ref for us without requiring another
+@@ -921,7 +924,7 @@ static unsigned long shrink_page_list(struct list_head *page_list,
+ 			}
+ 		}
+ 
+-		if (!mapping || !__remove_mapping(mapping, page))
++		if (!mapping || !__remove_mapping(mapping, page, true))
+ 			goto keep_locked;
+ 
+ 		/*
+diff --git a/mm/vmstat.c b/mm/vmstat.c
+index a68bfb768382ad8bd7c6bae327f8af2389099ba7..8efb9c3818e5e3098f157afbd4c77b939bc1d6b0 100644
+--- a/mm/vmstat.c
++++ b/mm/vmstat.c
+@@ -727,6 +727,10 @@ const char * const vmstat_text[] = {
+ 	"nr_anon_transparent_hugepages",
+ 	"nr_free_cma",
+ 	"nr_swapcache",
++#ifdef CONFIG_WORKINGSET
++	"workingset_refault",
++	"workingset_activate",
++#endif
+ 	"nr_dirty_threshold",
+ 	"nr_dirty_background_threshold",
+ 
+diff --git a/mm/workingset.c b/mm/workingset.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..0bb0829ceb339e8013b6e30649d545b792fdf569
+--- /dev/null
++++ b/mm/workingset.c
+@@ -0,0 +1,175 @@
++/*
++ * File cache refault detection, adapted from Linux 3.15 (a528910e12ec).
++ * The refault distance is the number of evictions and activations on the
++ * eviction zone's file LRU since the file offset was last reclaimed.
++ *
++ * This tree has page-only radix-tree walkers in vendor drivers. Keep shadows
++ * outside the page cache. A hash collision discards history, never file data.
++ * The mapping generation also prevents a recycled inode from matching.
++ */
++#include <linux/fs.h>
++#include <linux/hash.h>
++#include <linux/init.h>
++#include <linux/log2.h>
++#include <linux/mm.h>
++#include <linux/shrinker.h>
++#include <linux/slab.h>
++#include <linux/swap.h>
++#include <linux/vmstat.h>
++
++struct shadow {
++	u64 generation;
++	pgoff_t index;
++	unsigned long age;
++	struct zone *zone;
++};
++
++struct shadow_bucket {
++	spinlock_t lock;
++	struct shadow *slots;
++};
++
++static struct shadow_bucket *buckets;
++static unsigned int bucket_count;
++static atomic_t allocated = ATOMIC_INIT(0);
++static atomic_t scan_cursor = ATOMIC_INIT(0);
++static atomic64_t generation = ATOMIC64_INIT(0);
++
++static struct shadow_bucket *shadow_bucket(u64 id, pgoff_t index,
++					    unsigned int *slot)
++{
++	u32 hash = hash_32((u32)id ^ (u32)(id >> 32), 32) + index;
++	unsigned int slots = rounddown_pow_of_two(PAGE_SIZE / sizeof(struct shadow));
++
++	hash = hash_long(hash, 32);
++	*slot = hash & (slots - 1);
++	return &buckets[(hash / slots) & (bucket_count - 1)];
++}
++
++/* Called with the page locked and mapping->tree_lock held. */
++void workingset_eviction(struct address_space *mapping, struct page *page)
++{
++	struct shadow_bucket *bucket;
++	struct shadow *entry;
++	unsigned int slot;
++	struct zone *zone = page_zone(page);
++	unsigned long age = atomic_long_inc_return(&zone->inactive_age);
++
++	if (!smp_load_acquire(&buckets) || !mapping->host || mapping != &mapping->host->i_data ||
++	    !S_ISREG(mapping->host->i_mode) || PageSwapBacked(page))
++		return;
++	if (!mapping->workingset_id)
++		mapping->workingset_id = atomic64_inc_return(&generation);
++	bucket = shadow_bucket(mapping->workingset_id, page->index, &slot);
++	spin_lock(&bucket->lock);
++	if (!bucket->slots) {
++		bucket->slots = (void *)get_zeroed_page(GFP_NOWAIT | __GFP_NOWARN |
++							 __GFP_NOMEMALLOC);
++		if (!bucket->slots)
++			goto out;
++		atomic_inc(&allocated);
++	}
++	entry = &bucket->slots[slot];
++	entry->generation = mapping->workingset_id;
++	entry->index = page->index;
++	entry->age = age;
++	entry->zone = zone;
++out:
++	spin_unlock(&bucket->lock);
++}
++
++bool workingset_refault(struct address_space *mapping, struct page *page,
++			gfp_t gfp_mask)
++{
++	struct shadow_bucket *bucket;
++	struct shadow *entry;
++	unsigned int slot;
++	unsigned long distance;
++	bool activate = false;
++	u64 id;
++
++	if (!smp_load_acquire(&buckets))
++		return false;
++	spin_lock_irq(&mapping->tree_lock);
++	id = mapping->workingset_id;
++	if (!id)
++		goto out;
++	bucket = shadow_bucket(id, page->index, &slot);
++	spin_lock(&bucket->lock);
++	if (bucket->slots) {
++		entry = &bucket->slots[slot];
++		if (entry->generation == id && entry->index == page->index) {
++			struct zone *zone = entry->zone;
++
++			entry->generation = 0;
++			if (!(gfp_mask & __GFP_WRITE)) {
++				__inc_zone_state(zone, WORKINGSET_REFAULT);
++				distance = atomic_long_read(&zone->inactive_age) - entry->age;
++				activate = distance <= zone_page_state(zone, NR_ACTIVE_FILE);
++				if (activate) {
++					__inc_zone_page_state(page, WORKINGSET_ACTIVATE);
++					atomic_long_inc(&page_zone(page)->inactive_age);
++				}
++			}
++		}
++	}
++	spin_unlock(&bucket->lock);
++out:
++	spin_unlock_irq(&mapping->tree_lock);
++	return activate;
++}
++
++/* A truncate or filesystem invalidation can change the meaning of an offset. */
++void workingset_invalidate(struct address_space *mapping)
++{
++	spin_lock_irq(&mapping->tree_lock);
++	mapping->workingset_id = 0;
++	spin_unlock_irq(&mapping->tree_lock);
++}
++
++static int shrink_shadows(struct shrinker *shrinker, struct shrink_control *sc)
++{
++	unsigned long scanned = 0, freed = 0;
++
++	while (freed < sc->nr_to_scan && scanned++ < bucket_count) {
++		unsigned int index = (unsigned int)atomic_inc_return(&scan_cursor);
++		struct shadow_bucket *bucket = &buckets[index & (bucket_count - 1)];
++		struct shadow *slots;
++		unsigned long flags;
++
++		spin_lock_irqsave(&bucket->lock, flags);
++		slots = bucket->slots;
++		bucket->slots = NULL;
++		if (slots)
++			atomic_dec(&allocated);
++		spin_unlock_irqrestore(&bucket->lock, flags);
++		if (slots) {
++			free_page((unsigned long)slots);
++			freed++;
++		}
++	}
++	return atomic_read(&allocated);
++}
++
++static struct shrinker shadow_shrinker = {
++	.shrink = shrink_shadows,
++	.seeks = DEFAULT_SEEKS,
++};
++
++static int __init workingset_init(void)
++{
++	struct shadow_bucket *table;
++	unsigned int i;
++
++	/* At most one page of history per 512 RAM pages, rounded down. */
++	bucket_count = rounddown_pow_of_two(clamp(totalram_pages / 512, 1UL, 16384UL));
++	table = kcalloc(bucket_count, sizeof(*table), GFP_KERNEL);
++	if (!table)
++		return -ENOMEM;
++	for (i = 0; i < bucket_count; i++)
++		spin_lock_init(&table[i].lock);
++	smp_store_release(&buckets, table);
++	register_shrinker(&shadow_shrinker);
++	return 0;
++}
++subsys_initcall(workingset_init);

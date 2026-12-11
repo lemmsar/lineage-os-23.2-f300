@@ -1,0 +1,226 @@
+From 44e75cbc74415814315d945d415cc235b3a29d8b Mon Sep 17 00:00:00 2001
+From: Johannes Weiner <hannes@cmpxchg.org>
+Date: Fri, 30 Nov 2018 14:09:58 -0800
+Subject: [PATCH 20/60] psi: make disabling/enabling easier for vendor kernels
+
+commit e0c274472d5d27f277af722e017525e0b33784cd upstream.
+
+Mel Gorman reports a hackbench regression with psi that would prohibit
+shipping the suse kernel with it default-enabled, but he'd still like
+users to be able to opt in at little to no cost to others.
+
+With the current combination of CONFIG_PSI and the psi_disabled bool set
+from the commandline, this is a challenge.  Do the following things to
+make it easier:
+
+1. Add a config option CONFIG_PSI_DEFAULT_DISABLED that allows distros
+   to enable CONFIG_PSI in their kernel but leave the feature disabled
+   unless a user requests it at boot-time.
+
+   To avoid double negatives, rename psi_disabled= to psi=.
+
+2. Make psi_disabled a static branch to eliminate any branch costs
+   when the feature is disabled.
+
+In terms of numbers before and after this patch, Mel says:
+
+: The following is a comparision using CONFIG_PSI=n as a baseline against
+: your patch and a vanilla kernel
+:
+:                          4.20.0-rc4             4.20.0-rc4             4.20.0-rc4
+:                 kconfigdisable-v1r1                vanilla        psidisable-v1r1
+: Amean     1       1.3100 (   0.00%)      1.3923 (  -6.28%)      1.3427 (  -2.49%)
+: Amean     3       3.8860 (   0.00%)      4.1230 *  -6.10%*      3.8860 (  -0.00%)
+: Amean     5       6.8847 (   0.00%)      8.0390 * -16.77%*      6.7727 (   1.63%)
+: Amean     7       9.9310 (   0.00%)     10.8367 *  -9.12%*      9.9910 (  -0.60%)
+: Amean     12     16.6577 (   0.00%)     18.2363 *  -9.48%*     17.1083 (  -2.71%)
+: Amean     18     26.5133 (   0.00%)     27.8833 *  -5.17%*     25.7663 (   2.82%)
+: Amean     24     34.3003 (   0.00%)     34.6830 (  -1.12%)     32.0450 (   6.58%)
+: Amean     30     40.0063 (   0.00%)     40.5800 (  -1.43%)     41.5087 (  -3.76%)
+: Amean     32     40.1407 (   0.00%)     41.2273 (  -2.71%)     39.9417 (   0.50%)
+:
+: It's showing that the vanilla kernel takes a hit (as the bisection
+: indicated it would) and that disabling PSI by default is reasonably
+: close in terms of performance for this particular workload on this
+: particular machine so;
+
+Link: http://lkml.kernel.org/r/20181127165329.GA29728@cmpxchg.org
+Signed-off-by: Johannes Weiner <hannes@cmpxchg.org>
+Tested-by: Mel Gorman <mgorman@techsingularity.net>
+Reported-by: Mel Gorman <mgorman@techsingularity.net>
+Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
+Signed-off-by: Linus Torvalds <torvalds@linux-foundation.org>
+
+[Adapted to 3.4: 3.4 has struct static_key, static_key_false() and
+static_key_slow_inc() instead of the static_branch API, and strtobool()
+instead of kstrtobool(). psi= is parsed before jump_label_init() and
+sched_init(), as upstream. The Kconfig help names psi=1, the actual
+parameter.]
+
+(cherry picked from commit 3c1ce18428c7c80f74ff0084dce77811ed454995)
+---
+ Documentation/kernel-parameters.txt |  4 ++++
+ include/linux/psi.h                 |  3 ++-
+ init/Kconfig                        |  9 +++++++++
+ kernel/sched/psi.c                  | 24 ++++++++++++++++++------
+ kernel/sched/stats.h                |  8 ++++----
+ 5 files changed, 37 insertions(+), 11 deletions(-)
+
+diff --git a/Documentation/kernel-parameters.txt b/Documentation/kernel-parameters.txt
+index 36c91368b4e8427a7637e8913df3dcf636374d2c..7003475c102287c19fa404133cb176552da6afe2 100644
+--- a/Documentation/kernel-parameters.txt
++++ b/Documentation/kernel-parameters.txt
+@@ -2330,6 +2330,10 @@ bytes respectively. Such letter suffixes can also be entirely omitted.
+ 			before loading.
+ 			See Documentation/blockdev/ramdisk.txt.
+ 
++	psi=		[KNL] Enable or disable pressure stall information
++			tracking.
++			Format: <bool>
++
+ 	psmouse.proto=	[HW,MOUSE] Highest PS2 mouse protocol extension to
+ 			probe for; one of (bare|imps|exps|lifebook|any).
+ 	psmouse.rate=	[HW,MOUSE] Set desired mouse report rate, in reports
+diff --git a/include/linux/psi.h b/include/linux/psi.h
+index b0daf050de58f33f0d6a4156d636eb3a334722b3..73d273d8660fb333834ca5ba36b0fb3729348874 100644
+--- a/include/linux/psi.h
++++ b/include/linux/psi.h
+@@ -1,12 +1,13 @@
+ #ifndef _LINUX_PSI_H
+ #define _LINUX_PSI_H
+ 
++#include <linux/jump_label.h>
+ #include <linux/psi_types.h>
+ #include <linux/sched.h>
+ 
+ #ifdef CONFIG_PSI
+ 
+-extern bool psi_disabled;
++extern struct static_key psi_disabled;
+ 
+ void psi_init(void);
+ 
+diff --git a/init/Kconfig b/init/Kconfig
+index 635879a92cb92eee81e30548ee6c5b16a0d4484b..287e86b0a9ea52853a70829ba18db314eca61140 100644
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -374,6 +374,15 @@ config PSI
+ 
+ 	  Say N if unsure.
+ 
++config PSI_DEFAULT_DISABLED
++	bool "Require boot parameter to enable pressure stall information tracking"
++	default n
++	depends on PSI
++	help
++	  If set, pressure stall information tracking will be disabled
++	  per default but can be enabled through passing psi=1 on the
++	  kernel commandline during boot.
++
+ config AUDIT
+ 	bool "Auditing support"
+ 	depends on NET
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index 6177fcfc566452102d6c61d2e39fca2b55d117a3..66161d88191f68021e2ebc73e0a88ec6880f4d8c 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -135,8 +135,18 @@
+ 
+ static int psi_bug __read_mostly;
+ 
+-bool psi_disabled __read_mostly;
+-core_param(psi_disabled, psi_disabled, bool, 0644);
++struct static_key psi_disabled = STATIC_KEY_INIT_FALSE;
++
++#ifdef CONFIG_PSI_DEFAULT_DISABLED
++bool psi_enable;
++#else
++bool psi_enable = true;
++#endif
++static int __init setup_psi(char *str)
++{
++	return strtobool(str, &psi_enable) == 0;
++}
++__setup("psi=", setup_psi);
+ 
+ /* Running averages - we need to be higher-res than loadavg */
+ #define PSI_FREQ	(2*HZ+1)	/* 2 sec intervals */
+@@ -168,8 +178,10 @@ static void group_init(struct psi_group *group)
+ 
+ void __init psi_init(void)
+ {
+-	if (psi_disabled)
++	if (!psi_enable) {
++		static_key_slow_inc(&psi_disabled);
+ 		return;
++	}
+ 
+ 	psi_period = jiffies_to_nsecs(PSI_FREQ);
+ 	group_init(&psi_system);
+@@ -521,7 +533,7 @@ void psi_memstall_enter(unsigned long *flags)
+ {
+ 	struct rq *rq;
+ 
+-	if (psi_disabled)
++	if (static_key_false(&psi_disabled))
+ 		return;
+ 
+ 	*flags = current->flags & PF_MEMSTALL;
+@@ -550,7 +562,7 @@ void psi_memstall_leave(unsigned long *flags)
+ {
+ 	struct rq *rq;
+ 
+-	if (psi_disabled)
++	if (static_key_false(&psi_disabled))
+ 		return;
+ 
+ 	if (*flags)
+@@ -573,7 +585,7 @@ static int psi_show(struct seq_file *m, struct psi_group *group,
+ {
+ 	int full;
+ 
+-	if (psi_disabled)
++	if (static_key_false(&psi_disabled))
+ 		return -EOPNOTSUPP;
+ 
+ 	update_stats(group);
+diff --git a/kernel/sched/stats.h b/kernel/sched/stats.h
+index d871d2f9da5f2d0aeb52551bb813bb702f415524..4355a87639daa85fba67195981c03ee77d0fa8e8 100644
+--- a/kernel/sched/stats.h
++++ b/kernel/sched/stats.h
+@@ -58,7 +58,7 @@ static inline void psi_enqueue(struct task_struct *p, bool wakeup)
+ {
+ 	int clear = 0, set = TSK_RUNNING;
+ 
+-	if (psi_disabled)
++	if (static_key_false(&psi_disabled))
+ 		return;
+ 
+ 	if (!wakeup || p->sched_psi_wake_requeue) {
+@@ -78,7 +78,7 @@ static inline void psi_dequeue(struct task_struct *p, bool sleep)
+ {
+ 	int clear = TSK_RUNNING, set = 0;
+ 
+-	if (psi_disabled)
++	if (static_key_false(&psi_disabled))
+ 		return;
+ 
+ 	if (!sleep) {
+@@ -94,7 +94,7 @@ static inline void psi_dequeue(struct task_struct *p, bool sleep)
+ 
+ static inline void psi_ttwu_dequeue(struct task_struct *p)
+ {
+-	if (psi_disabled)
++	if (static_key_false(&psi_disabled))
+ 		return;
+ 	/*
+ 	 * Is the task being migrated during a wakeup? Make sure to
+@@ -119,7 +119,7 @@ static inline void psi_ttwu_dequeue(struct task_struct *p)
+ 
+ static inline void psi_task_tick(struct rq *rq)
+ {
+-	if (psi_disabled)
++	if (static_key_false(&psi_disabled))
+ 		return;
+ 
+ 	if (unlikely(rq->curr->flags & PF_MEMSTALL))

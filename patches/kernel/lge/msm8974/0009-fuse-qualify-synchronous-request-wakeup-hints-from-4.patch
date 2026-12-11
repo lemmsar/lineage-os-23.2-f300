@@ -1,0 +1,62 @@
+From 3080d600e0a592466bbd800ccb7f7e39998d9841 Mon Sep 17 00:00:00 2001
+From: F300 qualification <qualification@localhost>
+Date: Sat, 12 Dec 2026 03:17:06 +0900
+Subject: [PATCH 09/60] fuse: qualify synchronous request wakeup hints from
+ 4332cf75e4da
+
+---
+ fs/fuse/dev.c | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/fs/fuse/dev.c b/fs/fuse/dev.c
+index 5c9060934c337cadd07c4e69ea542636bc58c6a7..4c945938ddfb719dc11020f5cc3c849c4ce2f667 100644
+--- a/fs/fuse/dev.c
++++ b/fs/fuse/dev.c
+@@ -239,7 +239,7 @@ static u64 fuse_get_unique(struct fuse_conn *fc)
+ 	return fc->reqctr;
+ }
+ 
+-static void queue_request(struct fuse_conn *fc, struct fuse_req *req)
++static void queue_request(struct fuse_conn *fc, struct fuse_req *req, bool sync)
+ {
+ 	req->in.h.len = sizeof(struct fuse_in_header) +
+ 		len_args(req->in.numargs, (struct fuse_arg *) req->in.args);
+@@ -249,7 +249,10 @@ static void queue_request(struct fuse_conn *fc, struct fuse_req *req)
+ 		req->waiting = 1;
+ 		atomic_inc(&fc->num_waiting);
+ 	}
+-	wake_up(&fc->waitq);
++	if (sync)
++		__wake_up_sync(&fc->waitq, TASK_NORMAL, 1);
++	else
++		wake_up(&fc->waitq);
+ 	kill_fasync(&fc->fasync, SIGIO, POLL_IN);
+ }
+ 
+@@ -281,7 +284,7 @@ static void flush_bg_queue(struct fuse_conn *fc)
+ 		list_del(&req->list);
+ 		fc->active_background++;
+ 		req->in.h.unique = fuse_get_unique(fc);
+-		queue_request(fc, req);
++		queue_request(fc, req, false);
+ 	}
+ }
+ 
+@@ -422,7 +425,7 @@ void fuse_request_send(struct fuse_conn *fc, struct fuse_req *req)
+ 		req->out.h.error = -ECONNREFUSED;
+ 	else {
+ 		req->in.h.unique = fuse_get_unique(fc);
+-		queue_request(fc, req);
++		queue_request(fc, req, true);
+ 		/* acquire extra reference, since request is still needed
+ 		   after request_end() */
+ 		__fuse_get_request(req);
+@@ -477,7 +480,7 @@ static int fuse_request_send_notify_reply(struct fuse_conn *fc,
+ 	req->in.h.unique = unique;
+ 	spin_lock(&fc->lock);
+ 	if (fc->connected) {
+-		queue_request(fc, req);
++		queue_request(fc, req, false);
+ 		err = 0;
+ 	}
+ 	spin_unlock(&fc->lock);

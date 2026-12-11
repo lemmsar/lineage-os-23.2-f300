@@ -1,0 +1,56 @@
+From db3096a6496f87232a05cb0c5eac9f49eadf171e Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sat, 12 Dec 2026 02:37:03 +0900
+Subject: [PATCH 02/60] binder: honor TF_CLEAR_BUF when releasing a transaction
+ buffer
+
+Backport 0f966cba95c7. This allocator has a contiguous kernel mapping. Wipe the reserved interval before unmapping it or returning it to the free tree, including on copy failure and process teardown.
+---
+ drivers/staging/android/binder.c      | 7 ++++++-
+ drivers/staging/android/uapi/binder.h | 1 +
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/staging/android/binder.c b/drivers/staging/android/binder.c
+index 962d10feb7e5d081a09ca10cd3369fc3fa840a52..c421696048f1325269bd5f72cfc5d9e553f320cc 100644
+--- a/drivers/staging/android/binder.c
++++ b/drivers/staging/android/binder.c
+@@ -298,7 +298,8 @@ struct binder_buffer {
+ 	unsigned free:1;
+ 	unsigned allow_user_free:1;
+ 	unsigned async_transaction:1;
+-	unsigned debug_id:29;
++	unsigned clear_on_free:1;
++	unsigned debug_id:28;
+ 
+ 	struct binder_transaction *transaction;
+ 
+@@ -1008,6 +1009,9 @@ static void binder_free_buf(struct binder_proc *proc,
+ 	BUG_ON(buffer->data < proc->buffer);
+ 	BUG_ON(buffer->data > proc->buffer + proc->buffer_size);
+ 
++	if (buffer->clear_on_free)
++		memzero_explicit(buffer->data, buffer_size);
++
+ 	if (buffer->async_transaction) {
+ 		proc->free_async_space += buffer_size + sizeof(*buffer);
+ 
+@@ -2221,6 +2225,7 @@ static void binder_transaction(struct binder_proc *proc,
+ 		return_error = BR_FAILED_REPLY;
+ 		goto err_binder_alloc_buf_failed;
+ 	}
++	t->buffer->clear_on_free = !!(t->flags & TF_CLEAR_BUF);
+ 	if (secctx) {
+ 		size_t buf_offset = ALIGN(tr->data_size, sizeof(void *)) +
+ 				    ALIGN(tr->offsets_size, sizeof(void *)) +
+diff --git a/drivers/staging/android/uapi/binder.h b/drivers/staging/android/uapi/binder.h
+index fb6f1d73e2e718108c148a7d115822bb44c3f5c1..5176471a3f8f8809c421dd94dfee8b6c3187d0f9 100644
+--- a/drivers/staging/android/uapi/binder.h
++++ b/drivers/staging/android/uapi/binder.h
+@@ -220,6 +220,7 @@ enum transaction_flags {
+ 	TF_ROOT_OBJECT	= 0x04,	/* contents are the component's root object */
+ 	TF_STATUS_CODE	= 0x08,	/* contents are a 32-bit status code */
+ 	TF_ACCEPT_FDS	= 0x10,	/* allow replies with file descriptors */
++	TF_CLEAR_BUF	= 0x20,	/* clear buffer on transaction completion */
+ };
+ 
+ struct binder_transaction_data {

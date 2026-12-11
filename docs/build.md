@@ -73,6 +73,11 @@ git commit -am "pin: …" && git push
    system/sepolicy, system/tools/mkbootimg.
 2. **patches/<project path>/**: this port's changes, `git format-patch` series on top of step 1.
 
+The kernel series in step 2 starts at the pinned public kernel commit. Kernel and
+companion Android changes can therefore be reviewed and built together on `main`.
+When advancing that kernel pin, reapply the series and refresh its entry in
+`manifests/trees.txt`.
+
 Changes to upstream projects: commit in `WORK_DIR/src/<project>` on top of the applied series, then
 `git format-patch -N --binary --no-signature -o <clone>/patches/<project> <first commit>^..HEAD`
 (remove the old files first; numbering restarts at 0001), and update the project's line in

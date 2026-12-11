@@ -1,7 +1,9 @@
 # Kernel
 
-Branch `kernel` (`kernel/lge/msm8974`, defconfig `lineageos_f300_defconfig`): gyu9907's
-lineage-19.1 kernel (LG 3.4) with this port's changes on top.
+The F300 build starts from the pinned `kernel` branch of this repository, based on gyu9907's
+lineage-19.1 LG 3.4 kernel. It applies the numbered series in
+`patches/kernel/lge/msm8974/` and builds `lineageos_f300_defconfig`. The resulting Git tree
+is recorded under `kernel/lge/msm8974` in `manifests/trees.txt`.
 
 Android 16 needs eBPF (netd, the tethering and connectivity BPF programs, traffic accounting),
 cgroup-bpf, and a kernel version it accepts. Kernel 3.4 has none of that. The port follows
@@ -99,13 +101,47 @@ hotplug pinning), `NETFILTER_XT_MATCH_OWNER` (`xt_qtaguid` provides the owner ma
 File reclaim records recent evictions of regular-file pages. The shadow cache uses up to one
 page per 512 RAM pages, allocated on demand and reclaimable under pressure. The counters
 `workingset_refault` and `workingset_activate` in /proc/vmstat report cache returns and
-promotions. The F300 defconfig continues to use the in-kernel low-memory killer.
+promotions. Android lmkd reads the refault and reclaim counters alongside memory PSI.
 
 The ARMv7 vDSO exposes `__vdso_clock_gettime` and `__vdso_gettimeofday`. On F300 it reads
 the same CP15 physical counter as the timekeeper. Other clocks fall back to a system call.
 
 zRAM's `same_pages` sysfs attribute counts pages filled with a single repeated word, including
 zero. The older `zero_pages` attribute counts just zero-filled pages.
+
+## Android memory management
+
+The F300 defconfig enables PSI and turns off the vendor low-memory killer. Android lmkd
+registers triggers on `/proc/pressure/memory`. The kernel provides pidfd open, poll and
+signal delivery, plus `process_mrelease()` for private mappings of dying processes. The
+ARM backport pins the address space while unmapping, serializes concurrent reapers and
+defers the last reference release. It returns `EAGAIN` on mmap lock contention or when
+a device has registered MMU notifiers.
+
+CachedAppOptimizer can request `MADV_COLD` or `MADV_PAGEOUT` through `process_madvise()`.
+Remote advice checks filesystem credentials through ptrace and the LSM, requires
+`CAP_SYS_NICE`, and restricts reclaim of file pages by write permission or ownership.
+The JNI profile cache accepts the combined file and anonymous flags. See the
+[upstream memory advice implementation](https://github.com/torvalds/linux/blob/v6.12/mm/madvise.c).
+
+Memfd supports shrink, grow, write, future-write and seal-the-seals operations. Future-write
+preserves existing writable mappings and restricts new shared mappings and writes.
+The ashmem compatibility ioctls support size, name, protection and pin queries on memfds.
+Enabling libcutils' `sys.use_memfd` migration requires testing the stock HALs on the phone.
+The opt-in `tools/testing/selftests/vm/f300-memory` target exercises the kernel APIs as
+root in an ARMv7 test guest with procfs, PSI and swap.
+
+## ext4, FUSE and SLUB
+
+ext4 validates xattr entry and value bounds and uses the updated directory hash conversion.
+FUSE supplies synchronous wakeup hints and copies splice replies into destination pages.
+SLUB encodes free pointers with a per-cache random value and the byte-swapped storage
+address. Initial hardware entropy and the latency of these paths remain device measurements.
+[ext4 bounds](https://github.com/gregkh/linux/commit/9873ed598a2dae5682ce0b8685a1307416d3fc28) ·
+[ext4 hashing](https://github.com/torvalds/linux/commit/3ca1d19c1971ac4f25478eafb741e726bf2d5954) ·
+[FUSE wakeup](https://github.com/torvalds/linux/commit/4332cf75e4dafbe0981356d1b898d23104acd5db) ·
+[FUSE splice](https://github.com/torvalds/linux/commit/80beb226de50b859913a55be0d6bff9046662294) ·
+[SLUB address mixing](https://github.com/torvalds/linux/commit/1ad53d9fa3f6168ebcf48a50e08b170432da2257).
 
 ## APEX verification
 

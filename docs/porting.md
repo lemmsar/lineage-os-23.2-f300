@@ -80,7 +80,7 @@ Ported from the hammerhead 23.2 tree, for 2 GB of RAM:
 
 | hammerhead | F300 |
 |---|---|
-| legacy lowmemorykiller configuration | adaptive LMK off, adj `0,200,500,700,900,950`, written again at boot completion (lmkd overwrites them during boot) |
+| Memory pressure | Userspace lmkd with PSI and pidfd-based memory release. The F300 defconfig disables the vendor lowmemorykiller and init drops its sysfs settings. |
 | VM tuning | `vfs_cache_pressure` 50, `sched_min_granularity_ns` 3 ms; `extra_free_kbytes` 57344 instead of `watermark_scale_factor` (not in kernel 3.4) |
 | graphics memory | `ro.surface_flinger.clear_slots_with_set_layer_buffer=true` |
 | multiuser | off (one user) |
