@@ -322,7 +322,7 @@ static inline void __clocksource_updatefreq_khz(struct clocksource *cs, u32 khz)
 	__clocksource_updatefreq_scale(cs, 1000, khz);
 }
 
-#ifdef CONFIG_GENERIC_TIME_VSYSCALL
+#if defined(CONFIG_GENERIC_TIME_VSYSCALL) || (defined(CONFIG_ARM) && defined(CONFIG_VDSO))
 extern void
 update_vsyscall(struct timespec *ts, struct timespec *wtm,
 			struct clocksource *c, u32 mult);

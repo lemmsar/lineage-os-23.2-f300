@@ -11,6 +11,7 @@
 #include <stdarg.h>
 
 #include <linux/export.h>
+#include <asm/vdso.h>
 #include <linux/sched.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
@@ -703,6 +704,14 @@ int in_gate_area_no_mm(unsigned long addr)
 
 const char *arch_vma_name(struct vm_area_struct *vma)
 {
+#ifdef CONFIG_VDSO
+	if (vma->vm_mm && vma->vm_mm->context.vdso) {
+		if (vma->vm_start == vma->vm_mm->context.vdso)
+			return "[vdso]";
+		if (vma->vm_start + PAGE_SIZE == vma->vm_mm->context.vdso)
+			return "[vvar]";
+	}
+#endif
 	if (is_gate_vma(vma))
 		return "[vectors]";
 	else if (vma->vm_mm && vma->vm_start == vma->vm_mm->context.sigpage)
@@ -728,7 +737,7 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
 		return -ENOMEM;
 
 	down_write(&mm->mmap_sem);
-	addr = get_unmapped_area(NULL, 0, PAGE_SIZE, 0, 0);
+	addr = get_unmapped_area(NULL, 0, (1 + vdso_total_pages) * PAGE_SIZE, 0, 0);
 	if (IS_ERR_VALUE(addr)) {
 		ret = addr;
 		goto up_fail;
@@ -738,8 +747,10 @@ int arch_setup_additional_pages(struct linux_binprm *bprm, int uses_interp)
 		VM_READ | VM_EXEC | VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC,
 		&signal_page);
 
-	if (ret == 0)
+	if (ret == 0) {
 		mm->context.sigpage = addr;
+		arm_install_vdso(mm, addr + PAGE_SIZE);
+	}
 
  up_fail:
 	up_write(&mm->mmap_sem);

@@ -274,6 +274,13 @@ config GENERIC_BUG
 	def_bool y
 	depends on BUG
 
+config VDSO
+	bool "ARMv7 vDSO time functions"
+	depends on CPU_V7 && MMU && AEABI && !GENERIC_TIME_VSYSCALL
+	help
+	  Map userspace clock functions and read-only timekeeping data at exec.
+	  High resolution time uses the architected counter when available.
+
 config GENERIC_TIME_VSYSCALL
 	bool "Enable gettimeofday updates"
 	depends on CPU_V7

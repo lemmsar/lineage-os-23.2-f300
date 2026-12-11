@@ -34,6 +34,11 @@ static inline void arch_timer_set_cntkctl(u32 cntkctl)
 	asm volatile("mcr p15, 0, %0, c14, c1, 0" : : "r" (cntkctl));
 }
 
+#ifdef CONFIG_VDSO
+struct clocksource;
+bool arch_timer_vdso_clock(struct clocksource *clock);
+#endif
+
 static inline void arch_counter_set_user_access(void)
 {
 	u32 cntkctl = arch_timer_get_cntkctl();
@@ -47,6 +52,10 @@ static inline void arch_counter_set_user_access(void)
 
 	/* Enable user access to the virtual counter */
 	cntkctl |= ARCH_TIMER_USR_VCT_ACCESS_EN;
+#ifdef CONFIG_VDSO
+	/* The 3.4 timekeeper reads CNTPCT. Expose only the counter, not the timer. */
+	cntkctl |= ARCH_TIMER_USR_PCT_ACCESS_EN;
+#endif
 
 	arch_timer_set_cntkctl(cntkctl);
 }

@@ -363,6 +363,13 @@ static struct clocksource clocksource_counter = {
 	.flags	= CLOCK_SOURCE_IS_CONTINUOUS | CLOCK_SOURCE_SUSPEND_NONSTOP,
 };
 
+#ifdef CONFIG_VDSO
+bool arch_timer_vdso_clock(struct clocksource *clock)
+{
+	return clock == &clocksource_counter && get_cntpct_func == counter_get_cntpct_cp15;
+}
+#endif
+
 static u32 arch_counter_get_cntvct32(void)
 {
 	cycle_t cntvct;
