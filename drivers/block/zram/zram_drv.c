@@ -274,19 +274,31 @@ static void update_position(u32 *index, int *offset, struct bio_vec *bvec)
 	*offset = (*offset + bvec->bv_len) % PAGE_SIZE;
 }
 
-static int page_zero_filled(void *ptr)
+static bool page_same_filled(const unsigned long *page, unsigned long *element)
 {
-	unsigned int pos;
-	unsigned long *page;
+	unsigned int i;
+	unsigned long value = page[0];
 
-	page = (unsigned long *)ptr;
+	if (page[PAGE_SIZE / sizeof(*page) - 1] != value)
+		return false;
+	for (i = 1; i < PAGE_SIZE / sizeof(*page) - 1; i++)
+		if (page[i] != value)
+			return false;
+	*element = value;
+	return true;
+}
 
-	for (pos = 0; pos != PAGE_SIZE / sizeof(*page); pos++) {
-		if (page[pos])
-			return 0;
+static void zram_fill_page(void *mem, unsigned long value)
+{
+	unsigned long *page = mem;
+	unsigned int i;
+
+	if (!value) {
+		clear_page(mem);
+		return;
 	}
-
-	return 1;
+	for (i = 0; i < PAGE_SIZE / sizeof(*page); i++)
+		page[i] = value;
 }
 
 static void handle_zero_page(struct bio_vec *bvec)
@@ -310,17 +322,18 @@ static void zram_free_page(struct zram *zram, size_t index)
 	struct zram_meta *meta = zram->meta;
 	unsigned long handle = meta->table[index].handle;
 
-	if (unlikely(!handle)) {
-		/*
-		 * No memory is allocated for zero filled pages.
-		 * Simply clear zero page flag.
-		 */
-		if (zram_test_flag(meta, index, ZRAM_ZERO)) {
-			zram_clear_flag(meta, index, ZRAM_ZERO);
+	if (zram_test_flag(meta, index, ZRAM_SAME)) {
+		zram_clear_flag(meta, index, ZRAM_SAME);
+		atomic64_dec(&zram->stats.same_pages);
+		if (!meta->table[index].element)
 			atomic64_dec(&zram->stats.zero_pages);
-		}
+		else
+			atomic64_dec(&zram->stats.pages_stored);
+		meta->table[index].element = 0;
 		return;
 	}
+	if (!handle)
+		return;
 
 	zs_free(meta->mem_pool, handle);
 
@@ -343,9 +356,11 @@ static int zram_decompress_page(struct zram *zram, char *mem, u32 index)
 	handle = meta->table[index].handle;
 	size = meta->table[index].size;
 
-	if (!handle || zram_test_flag(meta, index, ZRAM_ZERO)) {
+	if (!handle || zram_test_flag(meta, index, ZRAM_SAME)) {
+		unsigned long element = meta->table[index].element;
+
 		read_unlock(&meta->tb_lock);
-		clear_page(mem);
+		zram_fill_page(mem, element);
 		return 0;
 	}
 
@@ -377,8 +392,7 @@ static int zram_bvec_read(struct zram *zram, struct bio_vec *bvec,
 	page = bvec->bv_page;
 
 	read_lock(&meta->tb_lock);
-	if (unlikely(!meta->table[index].handle) ||
-			zram_test_flag(meta, index, ZRAM_ZERO)) {
+	if (unlikely(!meta->table[index].handle)) {
 		read_unlock(&meta->tb_lock);
 		handle_zero_page(bvec);
 		return 0;
@@ -428,6 +442,7 @@ static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec, u32 index,
 	struct zram_meta *meta = zram->meta;
 	struct zcomp_strm *zstrm;
 	bool locked = false;
+	unsigned long element;
 
 	page = bvec->bv_page;
 	if (is_partial_io(bvec)) {
@@ -458,16 +473,20 @@ static int zram_bvec_write(struct zram *zram, struct bio_vec *bvec, u32 index,
 		uncmem = user_mem;
 	}
 
-	if (page_zero_filled(uncmem)) {
+	if (page_same_filled((unsigned long *)uncmem, &element)) {
 		if (user_mem)
 			kunmap_atomic(user_mem);
 		/* Free memory associated with this sector now. */
 		write_lock(&zram->meta->tb_lock);
 		zram_free_page(zram, index);
-		zram_set_flag(meta, index, ZRAM_ZERO);
+		meta->table[index].element = element;
+		zram_set_flag(meta, index, ZRAM_SAME);
+		atomic64_inc(&zram->stats.same_pages);
+		if (!element)
+			atomic64_inc(&zram->stats.zero_pages);
+		else
+			atomic64_inc(&zram->stats.pages_stored);
 		write_unlock(&zram->meta->tb_lock);
-
-		atomic64_inc(&zram->stats.zero_pages);
 		ret = 0;
 		goto out;
 	}
@@ -606,13 +625,8 @@ static void zram_reset_device(struct zram *zram, bool reset_capacity)
 
 	meta = zram->meta;
 	/* Free all pages that are still in this zram device */
-	for (index = 0; index < zram->disksize >> PAGE_SHIFT; index++) {
-		unsigned long handle = meta->table[index].handle;
-		if (!handle)
-			continue;
-
-		zs_free(meta->mem_pool, handle);
-	}
+	for (index = 0; index < zram->disksize >> PAGE_SHIFT; index++)
+		zram_free_page(zram, index);
 
 	zcomp_destroy(zram->comp);
 	zram->max_comp_streams = 1;
@@ -833,6 +847,7 @@ ZRAM_ATTR_RO(failed_writes);
 ZRAM_ATTR_RO(invalid_io);
 ZRAM_ATTR_RO(notify_free);
 ZRAM_ATTR_RO(zero_pages);
+ZRAM_ATTR_RO(same_pages);
 ZRAM_ATTR_RO(compr_data_size);
 
 static struct attribute *zram_disk_attrs[] = {
@@ -846,6 +861,7 @@ static struct attribute *zram_disk_attrs[] = {
 	&dev_attr_invalid_io.attr,
 	&dev_attr_notify_free.attr,
 	&dev_attr_zero_pages.attr,
+	&dev_attr_same_pages.attr,
 	&dev_attr_orig_data_size.attr,
 	&dev_attr_compr_data_size.attr,
 	&dev_attr_mem_used_total.attr,
