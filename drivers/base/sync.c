@@ -215,7 +215,19 @@ static int _sync_pt_has_signaled(struct sync_pt *pt)
 
 static struct sync_pt *sync_pt_dup(struct sync_pt *pt)
 {
-	return pt->parent->ops->dup(pt);
+	struct sync_pt *copy = pt->parent->ops->dup(pt);
+	unsigned long flags;
+
+	if (copy) {
+		/* A completed point keeps its original signal time on merge. */
+		spin_lock_irqsave(&pt->parent->active_list_lock, flags);
+		if (pt->status) {
+			copy->status = pt->status;
+			copy->timestamp = pt->timestamp;
+		}
+		spin_unlock_irqrestore(&pt->parent->active_list_lock, flags);
+	}
+	return copy;
 }
 
 /* Adds a sync pt to the active queue.  Called when added to a fence */
@@ -480,8 +492,8 @@ struct sync_fence *sync_fence_merge(const char *name,
 
 	return fence;
 err:
-	sync_fence_free_pts(fence);
-	kfree(fence);
+	/* The file already owns the fence and its partially copied points. */
+	sync_fence_put(fence);
 	return NULL;
 }
 EXPORT_SYMBOL(sync_fence_merge);
@@ -760,53 +772,111 @@ static long sync_fence_ioctl_wait(struct sync_fence *fence, unsigned long arg)
 	return sync_fence_wait(fence, value);
 }
 
-static long sync_fence_ioctl_merge(struct sync_fence *fence, unsigned long arg)
+static long sync_fence_ioctl_merge(struct sync_fence *fence, unsigned long arg,
+				   bool modern)
 {
-	int fd = get_unused_fd();
-	int err;
-	struct sync_fence *fence2, *fence3;
-	struct sync_merge_data data;
+	union {
+		struct sync_merge_data legacy;
+		struct sync_merge_data_v2 current_abi;
+	} data;
+	size_t size = modern ? sizeof(data.current_abi) : sizeof(data.legacy);
+	struct sync_fence *fence2, *merged;
+	char *name;
+	int fd2, fd, err;
 
+	if (copy_from_user(&data, (void __user *)arg, size))
+		return -EFAULT;
+	if (modern) {
+		if (data.current_abi.flags || data.current_abi.pad)
+			return -EINVAL;
+		fd2 = data.current_abi.fd2;
+		name = data.current_abi.name;
+	} else {
+		fd2 = data.legacy.fd2;
+		name = data.legacy.name;
+	}
+	fd = get_unused_fd_flags(modern ? O_CLOEXEC : 0);
 	if (fd < 0)
 		return fd;
-
-	if (copy_from_user(&data, (void __user *)arg, sizeof(data))) {
-		err = -EFAULT;
-		goto err_put_fd;
-	}
-
-	fence2 = sync_fence_fdget(data.fd2);
-	if (fence2 == NULL) {
-		err = -ENOENT;
-		goto err_put_fd;
-	}
-
-	data.name[sizeof(data.name) - 1] = '\0';
-	fence3 = sync_fence_merge(data.name, fence, fence2);
-	if (fence3 == NULL) {
-		err = -ENOMEM;
-		goto err_put_fence2;
-	}
-
-	data.fence = fd;
-	if (copy_to_user((void __user *)arg, &data, sizeof(data))) {
-		err = -EFAULT;
-		goto err_put_fence3;
-	}
-
-	sync_fence_install(fence3, fd);
+	err = -ENOENT;
+	fence2 = sync_fence_fdget(fd2);
+	if (!fence2)
+		goto put_fd;
+	name[sizeof(data.legacy.name) - 1] = '\0';
+	merged = sync_fence_merge(name, fence, fence2);
 	sync_fence_put(fence2);
+	err = -ENOMEM;
+	if (!merged)
+		goto put_fd;
+
+	if (modern)
+		data.current_abi.fence = fd;
+	else
+		data.legacy.fence = fd;
+	if (copy_to_user((void __user *)arg, &data, size)) {
+		sync_fence_put(merged);
+		err = -EFAULT;
+		goto put_fd;
+	}
+	sync_fence_install(merged, fd);
 	return 0;
-
-err_put_fence3:
-	sync_fence_put(fence3);
-
-err_put_fence2:
-	sync_fence_put(fence2);
-
-err_put_fd:
+put_fd:
 	put_unused_fd(fd);
 	return err;
+}
+
+/* The signal path publishes status and the 64-bit timestamp under this lock. */
+static void sync_pt_snapshot(struct sync_pt *pt, s32 *status, u64 *timestamp)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&pt->parent->active_list_lock, flags);
+	*status = pt->status;
+	*timestamp = ktime_to_ns(pt->timestamp);
+	spin_unlock_irqrestore(&pt->parent->active_list_lock, flags);
+}
+
+static long sync_fence_ioctl_file_info(struct sync_fence *fence, unsigned long arg)
+{
+	struct sync_file_info info;
+	struct sync_fence_info __user *points;
+	struct sync_pt *pt;
+	unsigned int count = 0;
+
+	if (copy_from_user(&info, (void __user *)arg, sizeof(info)))
+		return -EFAULT;
+	if (info.flags || info.pad)
+		return -EINVAL;
+	/* This file holds the fence. Its point membership is immutable. */
+	list_for_each_entry(pt, &fence->pt_list_head, pt_list)
+		count++;
+	if (info.num_fences) {
+		if (info.num_fences < count)
+			return -EINVAL;
+		points = u64_to_user_ptr(info.sync_fence_info);
+		if (info.sync_fence_info > ULONG_MAX ||
+		    count > ULONG_MAX / sizeof(*points) ||
+		    !access_ok(VERIFY_WRITE, points, count * sizeof(*points)))
+			return -EFAULT;
+		info.status = 1;
+		list_for_each_entry(pt, &fence->pt_list_head, pt_list) {
+			struct sync_fence_info item = {};
+
+			strlcpy(item.obj_name, pt->parent->name, sizeof(item.obj_name));
+			strlcpy(item.driver_name, pt->parent->ops->driver_name,
+				sizeof(item.driver_name));
+			sync_pt_snapshot(pt, &item.status, &item.timestamp_ns);
+			if (info.status > 0 || item.status < 0)
+				info.status = item.status;
+			if (copy_to_user(points++, &item, sizeof(item)))
+				return -EFAULT;
+		}
+	} else {
+		info.status = ACCESS_ONCE(fence->status);
+	}
+	strncpy(info.name, fence->name, sizeof(info.name));
+	info.num_fences = count;
+	return copy_to_user((void __user *)arg, &info, sizeof(info)) ? -EFAULT : 0;
 }
 
 static int sync_fill_pt_info(struct sync_pt *pt, void *data, int size)
@@ -831,8 +901,7 @@ static int sync_fill_pt_info(struct sync_pt *pt, void *data, int size)
 	strlcpy(info->obj_name, pt->parent->name, sizeof(info->obj_name));
 	strlcpy(info->driver_name, pt->parent->ops->driver_name,
 		sizeof(info->driver_name));
-	info->status = pt->status;
-	info->timestamp_ns = ktime_to_ns(pt->timestamp);
+	sync_pt_snapshot(pt, &info->status, &info->timestamp_ns);
 
 	return info->len;
 }
@@ -897,7 +966,13 @@ static long sync_fence_ioctl(struct file *file, unsigned int cmd,
 		return sync_fence_ioctl_wait(fence, arg);
 
 	case SYNC_IOC_MERGE:
-		return sync_fence_ioctl_merge(fence, arg);
+		return sync_fence_ioctl_merge(fence, arg, false);
+
+	case SYNC_IOC_MERGE_V2:
+		return sync_fence_ioctl_merge(fence, arg, true);
+
+	case SYNC_IOC_FILE_INFO:
+		return sync_fence_ioctl_file_info(fence, arg);
 
 	case SYNC_IOC_FENCE_INFO:
 		return sync_fence_ioctl_fence_info(fence, arg);

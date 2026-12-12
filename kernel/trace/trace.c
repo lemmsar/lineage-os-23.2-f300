@@ -1884,6 +1884,8 @@ static void *s_start(struct seq_file *m, loff_t *pos)
 
 		ftrace_enable_cpu();
 
+		/* Seeking discards the pending line from the old position. */
+		trace_seq_init(&iter->seq);
 		iter->leftover = 0;
 		for (p = iter; p && l < *pos; p = s_next(m, p, &l))
 			;

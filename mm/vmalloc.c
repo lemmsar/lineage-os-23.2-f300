@@ -248,6 +248,7 @@ EXPORT_SYMBOL(vmalloc_to_pfn);
 #define VM_LAZY_FREE	0x01
 #define VM_LAZY_FREEING	0x02
 #define VM_VM_AREA	0x04
+#define VM_HAS_GUARD	0x08
 
 struct vmap_area {
 	unsigned long va_start;
@@ -331,6 +332,35 @@ static struct vmap_area *__find_vmap_area(unsigned long addr)
 
 	return NULL;
 }
+
+#ifdef CONFIG_ARM_HARDENED_USERCOPY
+/* Unlike find_vm_area(), a copy may start in the middle of an allocation. */
+bool vmalloc_usercopy_ok(unsigned long addr, unsigned long n)
+{
+	struct rb_node *node;
+	bool ok = false;
+
+	spin_lock(&vmap_area_lock);
+	node = vmap_area_root.rb_node;
+	while (node) {
+		struct vmap_area *va = rb_entry(node, struct vmap_area, rb_node);
+		unsigned long end = va->va_end;
+
+		if (addr < va->va_start)
+			node = node->rb_left;
+		else if (addr >= end)
+			node = node->rb_right;
+		else {
+			if (va->flags & VM_HAS_GUARD)
+				end -= PAGE_SIZE;
+			ok = addr < end && n <= end - addr;
+			break;
+		}
+	}
+	spin_unlock(&vmap_area_lock);
+	return ok;
+}
+#endif
 
 static void __insert_vmap_area(struct vmap_area *va)
 {
@@ -1429,6 +1459,7 @@ static struct vm_struct *__get_vm_area_node(unsigned long size,
 	 * pages and nr_pages fields. They will be set later.
 	 * To distinguish it from others, we use a VM_UNLIST flag.
 	 */
+	va->flags |= VM_HAS_GUARD;
 	if (flags & VM_UNLIST)
 		setup_vmalloc_vm(area, va, flags, caller);
 	else

@@ -11,4 +11,4 @@ run_tests: all
 	/bin/sh ./run_vmtests
 
 clean:
-	$(RM) hugepage-mmap hugepage-shm  map_hugetlb
+	$(RM) hugepage-mmap hugepage-shm  map_hugetlb f300-exec

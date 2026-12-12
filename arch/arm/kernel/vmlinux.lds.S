@@ -114,6 +114,7 @@ SECTIONS
 			*(.gnu.warning)
 			*(.glue_7)
 			*(.glue_7t)
+			__arm_text_end = .;
 		. = ALIGN(4);
 		*(.got)			/* Global offset table		*/
 			ARM_CPU_KEEP(PROC_INFO)
