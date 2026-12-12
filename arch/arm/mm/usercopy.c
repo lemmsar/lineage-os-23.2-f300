@@ -17,6 +17,9 @@ extern unsigned long arm_raw_copy_to_user(void __user *, const void *, unsigned 
 
 static bool valid_kernel_buffer(const void *ptr, unsigned long n, bool atomic_copy)
 {
+	/* With strict permissions the first section is reusable RAM. */
+	const char *text_start = IS_ENABLED(CONFIG_STRICT_MEMORY_RWX) ?
+				 _stext : _text;
 	unsigned long addr = (unsigned long)ptr;
 	unsigned long last = addr + n - 1;
 	unsigned long stack = (unsigned long)current_thread_info();
@@ -26,7 +29,7 @@ static bool valid_kernel_buffer(const void *ptr, unsigned long n, bool atomic_co
 		return true;
 	if (ZERO_OR_NULL_PTR(ptr) || last < addr)
 		return false;
-	if (addr < (unsigned long)__arm_text_end && last >= (unsigned long)_text)
+	if (addr < (unsigned long)__arm_text_end && last >= (unsigned long)text_start)
 		return false;
 	if (addr < stack + THREAD_SIZE && last >= stack)
 		return addr >= stack && last < stack + THREAD_SIZE;
