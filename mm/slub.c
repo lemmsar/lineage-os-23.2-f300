@@ -359,6 +359,20 @@ static inline size_t slab_ksize(const struct kmem_cache *s)
 	return s->size;
 }
 
+#ifdef CONFIG_ARM_HARDENED_USERCOPY
+bool slub_usercopy_ok(const struct page *page, const void *ptr, unsigned long n)
+{
+	const struct kmem_cache *s = page->slab;
+	unsigned long offset = ptr - page_address(page);
+	size_t usable = slab_ksize(s);
+
+	if (offset >= page->objects * s->size)
+		return false;
+	offset %= s->size;
+	return offset < usable && n <= usable - offset;
+}
+#endif
+
 static inline int order_objects(int order, unsigned long size, int reserved)
 {
 	return ((PAGE_SIZE << order) - reserved) / size;

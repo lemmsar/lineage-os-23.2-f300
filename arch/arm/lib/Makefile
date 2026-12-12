@@ -30,6 +30,15 @@ else
 endif
 endif
 
+# Keep the public copy symbols in the checked wrappers, including callers
+# using the unchecked-userspace-address and nocache interfaces.
+ifeq ($(CONFIG_ARM_HARDENED_USERCOPY),y)
+AFLAGS_copy_from_user.o += -D__copy_from_user=arm_raw_copy_from_user
+AFLAGS_copy_to_user.o += -D__copy_to_user=arm_raw_copy_to_user
+AFLAGS_uaccess.o += -D__copy_from_user=arm_raw_copy_from_user -D__copy_to_user=arm_raw_copy_to_user
+CFLAGS_uaccess_with_memcpy.o += -D__copy_to_user=arm_raw_copy_to_user
+endif
+
 # using lib_ here won't override already available weak symbols
 obj-$(CONFIG_UACCESS_WITH_MEMCPY) += uaccess_with_memcpy.o
 
