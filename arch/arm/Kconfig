@@ -1990,6 +1990,15 @@ config ALIGNMENT_TRAP
 	  correct operation of some network protocols. With an IP-only
 	  configuration it is safe to say N, otherwise say Y.
 
+config ARM_HARDENED_USERCOPY
+	bool "Check kernel buffer bounds on ARM user copies"
+	depends on MMU && SLUB
+	help
+	  Check the kernel buffer of normal and inatomic user copies against
+	  the current stack, kernel text, SLUB objects, compound allocations
+	  and highmem mappings. Check vmalloc ranges in sleepable context.
+	  A rejected copy reports the full uncopied length.
+
 config UACCESS_WITH_MEMCPY
 	bool "Use kernel mem{cpy,set}() for {copy_to,clear}_user() (EXPERIMENTAL)"
 	depends on MMU && EXPERIMENTAL
@@ -2032,15 +2041,6 @@ config CC_STACKPROTECTOR
 	  overwrite the canary, which gets detected and the attack is then
 	  neutralized via a kernel panic.
 	  This feature requires gcc version 4.2 or above.
-
-config ARM_HARDENED_USERCOPY
-	bool "Check kernel buffer bounds on ARM user copies"
-	depends on MMU && SLUB
-	help
-	  Check the kernel buffer of normal and inatomic user copies against
-	  the current stack, kernel text, SLUB objects, compound allocations
-	  and highmem mappings. Check vmalloc ranges in sleepable context.
-	  A rejected copy reports the full uncopied length.
 
 config DEPRECATED_PARAM_STRUCT
 	bool "Provide old way to pass kernel parameters"
