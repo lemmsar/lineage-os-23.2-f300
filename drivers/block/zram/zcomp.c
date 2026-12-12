@@ -8,6 +8,9 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/moduleparam.h>
+#include <linux/percpu.h>
+#include <linux/cpu.h>
 #include <linux/string.h>
 #include <linux/err.h>
 #include <linux/slab.h>
@@ -32,16 +35,23 @@ struct zcomp_strm_single {
  * multi zcomp_strm backend
  */
 struct zcomp_strm_multi {
+	/* Idle streams may migrate or be stolen, including from offline CPUs. */
+	struct zcomp_strm * __percpu *local;
 	/* protect strm list */
 	spinlock_t strm_lock;
 	/* max possible number of zstrm streams */
 	int max_strm;
-	/* number of available zstrm streams */
+	/* Live streams and allocation reservations, protected by strm_lock. */
 	int avail_strm;
+	int allocating;
 	/* list of available strms */
 	struct list_head idle_strm;
 	wait_queue_head_t strm_wait;
 };
+
+static bool cpu_local_streams = true;
+module_param(cpu_local_streams, bool, 0444);
+MODULE_PARM_DESC(cpu_local_streams, "Cache idle multi-stream workspaces per CPU");
 
 static struct zcomp_backend *backends[] = {
 	&zcomp_lzo,
@@ -93,107 +103,139 @@ static struct zcomp_strm *zcomp_strm_alloc(struct zcomp *comp, gfp_t flags)
 	return zstrm;
 }
 
-/*
- * get idle zcomp_strm or wait until other process release
- * (zcomp_strm_release()) one for us
- */
+/* The shared list holds overflow when a CPU already has an idle stream. */
+static struct zcomp_strm *take_idle_locked(struct zcomp_strm_multi *zs)
+{
+	struct zcomp_strm *strm;
+	int cpu;
+
+	if (!list_empty(&zs->idle_strm)) {
+		strm = list_first_entry(&zs->idle_strm, struct zcomp_strm, list);
+		list_del(&strm->list);
+		return strm;
+	}
+	if (zs->local) {
+		for_each_possible_cpu(cpu) {
+			struct zcomp_strm **slot = per_cpu_ptr(zs->local, cpu);
+
+			if (!ACCESS_ONCE(*slot))
+				continue;
+			strm = xchg(slot, NULL);
+			if (strm)
+				return strm;
+		}
+	}
+	return NULL;
+}
+
+static struct zcomp_strm *take_idle(struct zcomp_strm_multi *zs)
+{
+	struct zcomp_strm *strm;
+
+	if (zs->local) {
+		int cpu = get_cpu();
+		strm = xchg(per_cpu_ptr(zs->local, cpu), NULL);
+		put_cpu();
+		if (strm)
+			return strm;
+	}
+
+	spin_lock(&zs->strm_lock);
+	strm = take_idle_locked(zs);
+	spin_unlock(&zs->strm_lock);
+	return strm;
+}
+
 static struct zcomp_strm *zcomp_strm_multi_find(struct zcomp *comp)
 {
 	struct zcomp_strm_multi *zs = comp->stream;
-	struct zcomp_strm *zstrm;
+	struct zcomp_strm *strm = take_idle(zs);
 
-	while (1) {
-		spin_lock(&zs->strm_lock);
-		if (!list_empty(&zs->idle_strm)) {
-			zstrm = list_entry(zs->idle_strm.next,
-					struct zcomp_strm, list);
-			list_del(&zstrm->list);
-			spin_unlock(&zs->strm_lock);
-			return zstrm;
-		}
-		/* zstrm streams limit reached, wait for idle stream */
-		if (zs->avail_strm >= zs->max_strm) {
-			spin_unlock(&zs->strm_lock);
-			wait_event(zs->strm_wait, !list_empty(&zs->idle_strm));
-			continue;
-		}
-		/* allocate new zstrm stream */
-		zs->avail_strm++;
-		spin_unlock(&zs->strm_lock);
-		/*
-		 * This function can be called in swapout/fs write path
-		 * so we can't use GFP_FS|IO. And it assumes we already
-		 * have at least one stream in zram initialization so we
-		 * don't do best effort to allocate more stream in here.
-		 * A default stream will work well without further multiple
-		 * streams. That's why we use NORETRY | NOWARN.
-		 */
-		zstrm = zcomp_strm_alloc(comp, GFP_NOIO | __GFP_NORETRY |
-					__GFP_NOWARN);
-		if (!zstrm) {
-			spin_lock(&zs->strm_lock);
-			zs->avail_strm--;
-			spin_unlock(&zs->strm_lock);
-			wait_event(zs->strm_wait, !list_empty(&zs->idle_strm));
-			continue;
-		}
-		break;
-	}
-	return zstrm;
-}
-
-/* add stream back to idle list and wake up waiter or free the stream */
-static void zcomp_strm_multi_release(struct zcomp *comp, struct zcomp_strm *zstrm)
-{
-	struct zcomp_strm_multi *zs = comp->stream;
+	if (strm)
+		return strm;
 
 	spin_lock(&zs->strm_lock);
-	if (zs->avail_strm <= zs->max_strm) {
-		list_add(&zstrm->list, &zs->idle_strm);
+	if (zs->allocating < zs->max_strm - zs->avail_strm) {
+		zs->allocating++;
 		spin_unlock(&zs->strm_lock);
-		wake_up(&zs->strm_wait);
-		return;
+		strm = zcomp_strm_alloc(comp, GFP_NOIO | __GFP_NORETRY |
+					__GFP_NOWARN);
+		spin_lock(&zs->strm_lock);
+		zs->allocating--;
+		if (strm) {
+			zs->avail_strm++;
+			spin_unlock(&zs->strm_lock);
+			return strm;
+		}
 	}
-
-	zs->avail_strm--;
 	spin_unlock(&zs->strm_lock);
-	zcomp_strm_free(comp, zstrm);
+
+	/* At least one workspace was allocated when the device was created. */
+	wait_event(zs->strm_wait, (strm = take_idle(zs)) != NULL);
+	return strm;
 }
 
-/* change max_strm limit */
+/* Detach under the lock; backend destruction may call vfree(). */
+static void trim_idle(struct zcomp *comp)
+{
+	struct zcomp_strm_multi *zs = comp->stream;
+	struct zcomp_strm *strm;
+
+	spin_lock(&zs->strm_lock);
+	while (zs->avail_strm > zs->max_strm) {
+		strm = take_idle_locked(zs);
+		if (!strm)
+			break;
+		zs->avail_strm--;
+		spin_unlock(&zs->strm_lock);
+		zcomp_strm_free(comp, strm);
+		spin_lock(&zs->strm_lock);
+	}
+	spin_unlock(&zs->strm_lock);
+}
+
+static void zcomp_strm_multi_release(struct zcomp *comp, struct zcomp_strm *strm)
+{
+	struct zcomp_strm_multi *zs = comp->stream;
+	bool cached = false;
+
+	if (zs->local) {
+		int cpu = get_cpu();
+		cached = !cmpxchg(per_cpu_ptr(zs->local, cpu), NULL, strm);
+		put_cpu();
+	}
+	if (!cached) {
+		spin_lock(&zs->strm_lock);
+		list_add(&strm->list, &zs->idle_strm);
+		spin_unlock(&zs->strm_lock);
+	}
+
+	/* Publish the stream before checking for waiters or a concurrent shrink. */
+	smp_mb();
+	if (waitqueue_active(&zs->strm_wait))
+		wake_up(&zs->strm_wait);
+	if (unlikely(ACCESS_ONCE(zs->avail_strm) > ACCESS_ONCE(zs->max_strm)))
+		trim_idle(comp);
+}
+
 static bool zcomp_strm_multi_set_max_streams(struct zcomp *comp, int num_strm)
 {
 	struct zcomp_strm_multi *zs = comp->stream;
-	struct zcomp_strm *zstrm;
 
 	spin_lock(&zs->strm_lock);
 	zs->max_strm = num_strm;
-	/*
-	 * if user has lowered the limit and there are idle streams,
-	 * immediately free as much streams (and memory) as we can.
-	 */
-	while (zs->avail_strm > num_strm && !list_empty(&zs->idle_strm)) {
-		zstrm = list_entry(zs->idle_strm.next,
-				struct zcomp_strm, list);
-		list_del(&zstrm->list);
-		zcomp_strm_free(comp, zstrm);
-		zs->avail_strm--;
-	}
 	spin_unlock(&zs->strm_lock);
+	trim_idle(comp);
 	return true;
 }
 
 static void zcomp_strm_multi_destroy(struct zcomp *comp)
 {
 	struct zcomp_strm_multi *zs = comp->stream;
-	struct zcomp_strm *zstrm;
 
-	while (!list_empty(&zs->idle_strm)) {
-		zstrm = list_entry(zs->idle_strm.next,
-				struct zcomp_strm, list);
-		list_del(&zstrm->list);
-		zcomp_strm_free(comp, zstrm);
-	}
+	/* zram reset has drained all I/O, including outstanding stream leases. */
+	zcomp_strm_multi_set_max_streams(comp, 0);
+	free_percpu(zs->local);
 	kfree(zs);
 }
 
@@ -216,12 +258,14 @@ static int zcomp_strm_multi_create(struct zcomp *comp, int max_strm)
 	init_waitqueue_head(&zs->strm_wait);
 	zs->max_strm = max_strm;
 	zs->avail_strm = 1;
+	zs->allocating = 0;
 
 	zstrm = zcomp_strm_alloc(comp, GFP_KERNEL);
 	if (!zstrm) {
 		kfree(zs);
 		return -ENOMEM;
 	}
+	zs->local = cpu_local_streams ? alloc_percpu(struct zcomp_strm *) : NULL;
 	list_add(&zstrm->list, &zs->idle_strm);
 	return 0;
 }
