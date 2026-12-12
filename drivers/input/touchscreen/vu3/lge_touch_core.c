@@ -3499,7 +3499,7 @@ static ssize_t store_fw_upgrade(struct lge_touch_data *ts, const char *buf, size
 	int repeat = 0;
 	char path[256] = {0};
 
-	sscanf(buf, "%d %s", &value, path);
+	sscanf(buf, "%d %255s", &value, path);
 
 	printk(KERN_INFO "\n");
 	TOUCH_INFO_MSG("Firmware image path: %s\n", path[0] != 0 ? path : "Internal");
@@ -3589,7 +3589,7 @@ static ssize_t store_ts_reset(struct lge_touch_data *ts, const char *buf, size_t
 	u8 saved_state = ts->curr_pwr_state;
 	int ret = 0;
 
-	sscanf(buf, "%s", string);
+	sscanf(buf, "%4s", string);
 
 	if (ts->pdata->role->operation_mode)
 		mutex_lock(&ts->irq_work_mutex);
@@ -3679,14 +3679,16 @@ static ssize_t ic_register_ctrl(struct lge_touch_data *ts, const char *buf, size
 	u32 write_data;
 #ifdef CUST_G2_TOUCH
 	int i = 0;
-	int offset;
+	int offset = 0;
 	unsigned char *r_mem = NULL;
 #endif
 	int page = 0;
 #ifdef CUST_G2_TOUCH
-	sscanf(buf, "%s %d %d %d %d", string, &page, &reg, &value, &offset);
+	sscanf(buf, "%5s %d %d %d %d", string, &page, &reg, &value, &offset);
+	if (offset < 0 || offset > 0xff)
+		return -EINVAL;
 #else
-	sscanf(buf, "%s %d %d %d", string, &page, &reg, &value);
+	sscanf(buf, "%5s %d %d %d", string, &page, &reg, &value);
 #endif
 
 	if(touch_device_func->ic_ctrl) {
