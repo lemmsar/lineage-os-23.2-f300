@@ -14436,7 +14436,7 @@ wl_debuglevel_write(struct file *file, const char __user *userbuf,
 		if (colon != NULL) {
 			*colon = ' ';
 		}
-		tokens = sscanf(token, "%s %u", sublog, &log_on);
+		tokens = sscanf(token, "%19s %u", sublog, &log_on);
 		if (colon != NULL)
 			*colon = ':';
 
