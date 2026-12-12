@@ -1424,6 +1424,8 @@ static unchar sp_tx_aux_edidread_byte(unchar offset)
 	while (data_cnt < 16) {
 		sp_read_reg(TX_P0, SP_TX_BUF_DATA_COUNT_REG, &c);
 		c = c & 0x1f;
+		if (c > sizeof(edid) - data_cnt)
+			c = sizeof(edid) - data_cnt;
 		if (c != 0) {
 			for (i = 0; i < c; i++) {
 				sp_read_reg(TX_P0,

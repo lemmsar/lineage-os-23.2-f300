@@ -261,8 +261,7 @@ ex:write) 15df5f = write:1 id:5 reg:0xdf val:0x5f
 static ssize_t anx7730_write_reg_store(struct device *dev, struct device_attribute *attr,
 		 const char *buf, size_t count)
 {
-	int ret = 0;
-	char op, i;
+	char op, i[2];
 	char r[3];
 	char v[3];
 	unchar tmp;
@@ -285,11 +284,11 @@ static ssize_t anx7730_write_reg_store(struct device *dev, struct device_attribu
 		return -EINVAL;
 	}
 
-	ret = snprintf(&op, 2, buf);
-	ret = snprintf(&i, 2, buf+1);
-	ret = snprintf(r, 3, buf+2);
+	op = buf[0];
+	strlcpy(i, buf + 1, sizeof(i));
+	strlcpy(r, buf + 2, sizeof(r));
 
-	id = simple_strtoul(&i, NULL, 10);
+	id = simple_strtoul(i, NULL, 10);
 	reg = simple_strtoul(r, NULL, 16);
 
 	if ((id != 0 && id != 1 && id != 5 && id != 6 && id != 7)) {
@@ -305,7 +304,7 @@ static ssize_t anx7730_write_reg_store(struct device *dev, struct device_attribu
 		break;
 
 	case 0x31: /* "1" -> write */
-		ret = snprintf(v, 3, buf+4);
+		strlcpy(v, buf + 4, sizeof(v));
 		val = simple_strtoul(v, NULL, 16);
 
 		i2c_master_write_reg(id, reg, val);
@@ -354,8 +353,7 @@ static int anx7808_id_change(int id)
 static ssize_t anx7808_write_reg_store(struct device *dev, struct device_attribute *attr,
 		 const char *buf, size_t count)
 {
-	int ret = 0;
-	char op, i;
+	char op, i[2];
 	char r[3];
 	char v[3];
 	unchar tmp;
@@ -373,11 +371,11 @@ static ssize_t anx7808_write_reg_store(struct device *dev, struct device_attribu
 		return -EINVAL;
 	}
 
-	ret = snprintf(&op, 2, buf);
-	ret = snprintf(&i, 2, buf+1);
-	ret = snprintf(r, 3, buf+2);
+	op = buf[0];
+	strlcpy(i, buf + 1, sizeof(i));
+	strlcpy(r, buf + 2, sizeof(r));
 
-	id = simple_strtoul(&i, NULL, 10);
+	id = simple_strtoul(i, NULL, 10);
 	reg = simple_strtoul(r, NULL, 16);
 
 	if ((id != 0 && id != 1 && id != 5 && id != 6 && id != 7)) {
@@ -395,7 +393,7 @@ static ssize_t anx7808_write_reg_store(struct device *dev, struct device_attribu
 		break;
 
 	case 0x31: /* "1" -> write */
-		ret = snprintf(v, 3, buf+4);
+		strlcpy(v, buf + 4, sizeof(v));
 		val = simple_strtoul(v, NULL, 16);
 
 		sp_write_reg(id, reg, val);
