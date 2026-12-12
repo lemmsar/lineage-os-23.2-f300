@@ -543,6 +543,10 @@ static irqreturn_t msm_cpp_irq(int irq_num, void *data)
 	if (irq_status & 0x8) {
 		tx_level = msm_camera_io_r(cpp_dev->base +
 			MSM_CPP_MICRO_FIFO_TX_STAT) >> 2;
+		if (tx_level > MSM_CPP_TX_FIFO_LEVEL) {
+			pr_err("%s: invalid tx level %u\n", __func__, tx_level);
+			tx_level = MSM_CPP_TX_FIFO_LEVEL;
+		}
 		for (i = 0; i < tx_level; i++) {
 			tx_fifo[i] = msm_camera_io_r(cpp_dev->base +
 				MSM_CPP_MICRO_FIFO_TX_DATA);
@@ -633,7 +637,7 @@ void msm_cpp_do_tasklet(unsigned long data)
 
 		spin_unlock_irqrestore(&cpp_dev->tasklet_lock, flags);
 
-		for (i = 0; i < tx_level; i++) {
+		for (i = 0; i + 2 < tx_level; i++) {
 			if (tx_fifo[i] == MSM_CPP_MSG_ID_CMD) {
 				cmd_len = tx_fifo[i+1];
 				msg_id = tx_fifo[i+2];
@@ -652,6 +656,8 @@ void msm_cpp_do_tasklet(unsigned long data)
 					msm_cpp_notify_frame_done(cpp_dev,
 						VIDIOC_MSM_BUF_MNGR_PUT_BUF);
 				}
+				if (cmd_len >= tx_level)
+					break;
 				i += cmd_len + 2;
 			}
 		}
