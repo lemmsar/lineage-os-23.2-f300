@@ -2105,6 +2105,8 @@ unsigned fuse_file_poll(struct file *file, poll_table *wait)
 	if (fc->no_poll)
 		return DEFAULT_POLLMASK;
 
+	if (fc->minor >= 21)
+		inarg.events = poll_requested_events(wait);
 	poll_wait(file, &ff->poll_wait, wait);
 
 	/*

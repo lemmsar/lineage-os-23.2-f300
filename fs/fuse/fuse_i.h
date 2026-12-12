@@ -281,6 +281,7 @@ struct fuse_req {
 			};
 			struct path path;
 		} release;
+		struct fuse_forget_in forget_in;
 		struct fuse_init_in init_in;
 		struct fuse_init_out init_out;
 		struct cuse_init_in cuse_init_in;
@@ -434,6 +435,9 @@ struct fuse_conn {
 	/** Filesystem supports NFS exporting.  Only set in INIT */
 	unsigned export_support:1;
 
+	/** Directory entries include lookup results. Set at INIT. */
+	unsigned do_readdirplus:1;
+
 	/** Set if bdi is valid */
 	unsigned bdi_initialized:1;
 
@@ -580,6 +584,7 @@ void fuse_queue_forget(struct fuse_conn *fc, struct fuse_forget_link *forget,
 		       u64 nodeid, u64 nlookup);
 
 struct fuse_forget_link *fuse_alloc_forget(void);
+void fuse_forget_one(struct file *file, u64 nodeid);
 
 /**
  * Initialize READ or READDIR request

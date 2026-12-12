@@ -2033,6 +2033,13 @@ config CC_STACKPROTECTOR
 	  neutralized via a kernel panic.
 	  This feature requires gcc version 4.2 or above.
 
+config CC_STACKPROTECTOR_STRONG
+	bool "Use strong stack protection"
+	depends on CC_STACKPROTECTOR
+	help
+	  Also check functions with local arrays or references to local
+	  frame addresses. This option requires GCC 4.9 or later.
+
 config DEPRECATED_PARAM_STRUCT
 	bool "Provide old way to pass kernel parameters"
 	help

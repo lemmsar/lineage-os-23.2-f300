@@ -147,7 +147,7 @@ static const struct futex_q futex_q_init = {
 struct futex_hash_bucket {
 	spinlock_t lock;
 	struct plist_head chain;
-};
+} ____cacheline_aligned_in_smp;
 
 static struct futex_hash_bucket futex_queues[1<<FUTEX_HASHBITS];
 

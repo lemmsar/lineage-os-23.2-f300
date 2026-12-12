@@ -1198,6 +1198,115 @@ static int parse_dirfile(char *buf, size_t nbytes, struct file *file,
 	return 0;
 }
 
+/* Called under the parent i_mutex, as for ordinary directory lookup. */
+static void fuse_link_direntplus(struct file *file, struct fuse_direntplus *plus,
+				 u64 attr_version)
+{
+	struct fuse_entry_out *out = &plus->entry_out;
+	struct fuse_dirent *de = &plus->dirent;
+	struct dentry *parent = file->f_path.dentry;
+	struct fuse_conn *fc = get_fuse_conn(parent->d_inode);
+	struct qstr name = QSTR_INIT(de->name, de->namelen);
+	struct dentry *dentry, *alias;
+	struct inode *inode;
+
+	/* A zero handle and dot entries do not grant a lookup reference. */
+	if (!out->nodeid || (name.name[0] == '.' &&
+	    (name.len == 1 || (name.len == 2 && name.name[1] == '.'))))
+		return;
+	if (invalid_nodeid(out->nodeid) || !fuse_valid_type(out->attr.mode))
+		goto forget;
+
+	name.hash = full_name_hash(name.name, name.len);
+	dentry = d_lookup(parent, &name);
+	if (dentry) {
+		inode = dentry->d_inode;
+		if (!inode || is_bad_inode(inode) ||
+		    get_node_id(inode) != out->nodeid ||
+		    ((inode->i_mode ^ out->attr.mode) & S_IFMT) ||
+		    inode->i_generation != (u32)out->generation) {
+			fuse_invalidate_entry_cache(dentry);
+			dput(dentry);
+			goto forget;
+		}
+		spin_lock(&fc->lock);
+		get_fuse_inode(inode)->nlookup++;
+		spin_unlock(&fc->lock);
+		fuse_change_attributes(inode, &out->attr, entry_attr_timeout(out),
+				       attr_version);
+	} else {
+		dentry = d_alloc(parent, &name);
+		if (!dentry)
+			goto forget;
+		inode = fuse_iget(parent->d_sb, out->nodeid, out->generation,
+				  &out->attr, entry_attr_timeout(out), attr_version);
+		if (!inode) {
+			dput(dentry);
+			goto forget;
+		}
+		if (S_ISDIR(inode->i_mode)) {
+			mutex_lock(&fc->inst_mutex);
+			alias = fuse_d_add_directory(dentry, inode);
+			mutex_unlock(&fc->inst_mutex);
+			if (IS_ERR(alias)) {
+				/* fuse_iget charged nlookup. Eviction returns it. */
+				iput(inode);
+				dput(dentry);
+				return;
+			}
+			if (alias) {
+				dput(dentry);
+				dentry = alias;
+			}
+		} else {
+			d_add(dentry, inode);
+		}
+	}
+	fuse_change_entry_timeout(dentry, out);
+	dput(dentry);
+	return;
+forget:
+	fuse_forget_one(file, out->nodeid);
+}
+
+static int parse_dirplusfile(char *buf, size_t nbytes, struct file *file,
+			     void *dstbuf, filldir_t filldir, u64 attr_version)
+{
+	bool full = false;
+	int err = 0;
+
+	while (nbytes >= FUSE_NAME_OFFSET_DIRENTPLUS) {
+		struct fuse_direntplus *plus = (struct fuse_direntplus *)buf;
+		struct fuse_dirent *de = &plus->dirent;
+		size_t len;
+
+		if (de->namelen > nbytes - FUSE_NAME_OFFSET_DIRENTPLUS)
+			return -EIO;
+		len = FUSE_DIRENTPLUS_SIZE(plus);
+		if (len > nbytes)
+			return -EIO;
+		if (!de->namelen || de->namelen > FUSE_NAME_MAX ||
+		    memchr(de->name, '/', de->namelen) ||
+		    memchr(de->name, 0, de->namelen)) {
+			if (plus->entry_out.nodeid)
+				fuse_forget_one(file, plus->entry_out.nodeid);
+			err = -EIO;
+		} else {
+			if (!full && !err) {
+				full = filldir(dstbuf, de->name, de->namelen,
+					       file->f_pos, de->ino, de->type);
+				if (!full)
+					file->f_pos = de->off;
+			}
+			/* Account for every complete entry, even past dstbuf. */
+			fuse_link_direntplus(file, plus, attr_version);
+		}
+		buf += len;
+		nbytes -= len;
+	}
+	return nbytes ? -EIO : err;
+}
+
 static int fuse_readdir(struct file *file, void *dstbuf, filldir_t filldir)
 {
 	int err;
@@ -1206,6 +1315,7 @@ static int fuse_readdir(struct file *file, void *dstbuf, filldir_t filldir)
 	struct inode *inode = file->f_path.dentry->d_inode;
 	struct fuse_conn *fc = get_fuse_conn(inode);
 	struct fuse_req *req;
+	u64 attr_version = 0;
 
 	if (is_bad_inode(inode))
 		return -EIO;
@@ -1222,12 +1332,18 @@ static int fuse_readdir(struct file *file, void *dstbuf, filldir_t filldir)
 	req->out.argpages = 1;
 	req->num_pages = 1;
 	req->pages[0] = page;
-	fuse_read_fill(req, file, file->f_pos, PAGE_SIZE, FUSE_READDIR);
+	if (fc->do_readdirplus)
+		attr_version = fuse_get_attr_version(fc);
+	fuse_read_fill(req, file, file->f_pos, PAGE_SIZE,
+		       fc->do_readdirplus ? FUSE_READDIRPLUS : FUSE_READDIR);
 	fuse_request_send(fc, req);
 	nbytes = req->out.args[0].size;
 	err = req->out.h.error;
 	fuse_put_request(fc, req);
-	if (!err)
+	if (!err && fc->do_readdirplus)
+		err = parse_dirplusfile(page_address(page), nbytes, file, dstbuf,
+					filldir, attr_version);
+	else if (!err)
 		err = parse_dirfile(page_address(page), nbytes, file, dstbuf,
 				    filldir);
 

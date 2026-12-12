@@ -130,6 +130,8 @@ KBUILD_CFLAGS = $(subst -pg, , $(ORIG_CFLAGS))
 endif
 
 ccflags-y := -fpic -fno-builtin -I$(obj)
+# The decompressor runs before the kernel can initialize its stack guard.
+ccflags-$(CONFIG_CC_STACKPROTECTOR_STRONG) += -fno-stack-protector
 
 # Supply kernel BSS size to the decompressor via a linker symbol.
 KBSS_SZ = $(shell $(CROSS_COMPILE)size $(obj)/../../../../vmlinux | \

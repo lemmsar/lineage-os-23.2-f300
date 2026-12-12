@@ -461,6 +461,29 @@ static void fuse_request_send_nowait(struct fuse_conn *fc, struct fuse_req *req)
 	}
 }
 
+/* A PLUS response already granted this lookup, even on allocation failure. */
+void fuse_forget_one(struct file *file, u64 nodeid)
+{
+	struct fuse_conn *fc = get_fuse_conn(file->f_path.dentry->d_inode);
+	struct fuse_forget_link *forget = fuse_alloc_forget();
+	struct fuse_req *req;
+
+	if (forget) {
+		fuse_queue_forget(fc, forget, nodeid, 1);
+		return;
+	}
+
+	/* The open directory has a reserved request for low memory. */
+	req = fuse_get_req_nofail(fc, file);
+	req->misc.forget_in.nlookup = 1;
+	req->in.h.opcode = FUSE_FORGET;
+	req->in.h.nodeid = nodeid;
+	req->in.numargs = 1;
+	req->in.args[0].size = sizeof(req->misc.forget_in);
+	req->in.args[0].value = &req->misc.forget_in;
+	fuse_request_send_nowait(fc, req);
+}
+
 void fuse_request_send_background(struct fuse_conn *fc, struct fuse_req *req)
 {
 	req->isreply = 1;
