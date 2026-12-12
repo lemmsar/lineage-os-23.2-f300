@@ -118,9 +118,17 @@ ARM backport pins the address space while unmapping, serializes concurrent reape
 defers the last reference release. It returns `EAGAIN` on mmap lock contention or when
 a device has registered MMU notifiers.
 
+The PSI backports from [#32](https://github.com/lemmsar/lineage-os-23.2-f300/pull/32)
+sample 64-bit totals under their locks on ARM32 and preserve the previous window's
+contribution for trigger windows up to ten seconds. Trigger writes accept the raw
+string, a terminating NUL or a newline.
+
 CachedAppOptimizer can request `MADV_COLD` or `MADV_PAGEOUT` through `process_madvise()`.
 Remote advice checks filesystem credentials through ptrace and the LSM, requires
 `CAP_SYS_NICE`, and restricts reclaim of file pages by write permission or ownership.
+`MADV_COLD` moves eligible active pages with one mapping to the inactive LRU.
+This operation leaves the data resident and skips multiply mapped pages.
+The separate `MADV_PAGEOUT` path attempts to reclaim pages immediately.
 The JNI profile cache accepts the combined file and anonymous flags. See the
 [upstream memory advice implementation](https://github.com/torvalds/linux/blob/v6.12/mm/madvise.c).
 
@@ -129,7 +137,15 @@ preserves existing writable mappings and restricts new shared mappings and write
 The ashmem compatibility ioctls support size, name, protection and pin queries on memfds.
 Enabling libcutils' `sys.use_memfd` migration requires testing the stock HALs on the phone.
 The opt-in `tools/testing/selftests/vm/f300-memory` target exercises the kernel APIs as
-root in an ARMv7 test guest with procfs, PSI and swap.
+root in an isolated ARMv7 test guest with procfs, `CONFIG_PROC_PAGE_MONITOR`, PSI
+and swap. It checks the active flag on an anonymous page before and after
+`MADV_COLD`, before running `MADV_PAGEOUT`.
+
+## Trace readback
+
+Seeking in the text `trace` file discards the formatted line pending at the old
+position. This keeps an initial read followed by a rewind from duplicating the
+first event. Sequential reads still retain partial output.
 
 ## ext4, FUSE and SLUB
 

@@ -1,0 +1,82 @@
+From 74ffc6405f7b3b9d9654da6fc005bbe96ddfcb70 Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sat, 12 Dec 2026 16:31:44 +0900
+Subject: [PATCH 63/65] mm: move singly mapped MADV_COLD pages to the inactive
+ LRU
+
+The old deactivate_page() path skips mapped pages. Its invalidation policy also requests writeback or moves clean pages to the reclaim end of the list. Give MADV_COLD a separate operation for mapped pages under the PTE lock. Recheck eligibility under the LRU lock and use the existing accounting helpers.
+
+For a private 4 MiB file mapping in a separate process, process_madvise reported success but left all 1024 pages active. This change moved all 1024 to the inactive list and preserved the contents and the two-mapping control.
+---
+ mm/internal.h |  1 +
+ mm/madvise.c  |  2 +-
+ mm/swap.c     | 28 ++++++++++++++++++++++++++++
+ 3 files changed, 30 insertions(+), 1 deletion(-)
+
+diff --git a/mm/internal.h b/mm/internal.h
+index 2c4186c4f67e675080aaf5118eae74ceeca1e435..2339cff768389d476cbea90218fd071e5c58aaaa 100644
+--- a/mm/internal.h
++++ b/mm/internal.h
+@@ -89,6 +89,7 @@ extern unsigned long highest_memmap_pfn;
+  * in mm/vmscan.c:
+  */
+ void reclaim_madvise_pages(struct list_head *pages);
++void madvise_deactivate_page(struct page *page);
+ extern int isolate_lru_page(struct page *page);
+ extern void putback_lru_page(struct page *page);
+ extern unsigned long zone_reclaimable_pages(struct zone *zone);
+diff --git a/mm/madvise.c b/mm/madvise.c
+index af5a135df691a5f193799a67d61723037c96888e..e55a31ec4335d677c94d925d21067ef41fd1ed90 100644
+--- a/mm/madvise.c
++++ b/mm/madvise.c
+@@ -327,7 +327,7 @@ static int madvise_cold_pmd(pmd_t *pmd, unsigned long addr, unsigned long end,
+ 			ptep_clear_flush_young_notify(vma, addr, pte);
+ 		ClearPageReferenced(page);
+ 		if (!cold->pageout) {
+-			deactivate_page(page);
++			madvise_deactivate_page(page);
+ 		} else if (!isolate_lru_page(page)) {
+ 			ClearPageActive(page);
+ 			list_add_tail(&page->lru, &pages);
+diff --git a/mm/swap.c b/mm/swap.c
+index ac93bfdfbffd612404c98cfbb9787be7e0669ace..bff2bf8d884f1e2aae1b47debae5dafc8fd04906 100644
+--- a/mm/swap.c
++++ b/mm/swap.c
+@@ -372,6 +372,34 @@ static void update_page_reclaim_stat(struct zone *zone, struct page *page,
+ 		memcg_reclaim_stat->recent_rotated[file]++;
+ }
+ 
++/*
++ * MADV_COLD targets mapped pages, whereas lru_deactivate_fn() is for
++ * unmapped pages after invalidation.  The caller holds the PTE lock.
++ * Only change LRU state; do not request writeback or move an already
++ * inactive page to the reclaim end of its list.
++ */
++void madvise_deactivate_page(struct page *page)
++{
++	struct zone *zone = page_zone(page);
++	unsigned long flags;
++
++	if (!PageActive(page))
++		return;
++
++	spin_lock_irqsave(&zone->lru_lock, flags);
++	if (PageLRU(page) && PageActive(page) && !PageUnevictable(page) &&
++	    page_mapcount(page) == 1) {
++		enum lru_list lru = page_lru_base_type(page);
++
++		del_page_from_lru_list(zone, page, lru + LRU_ACTIVE);
++		ClearPageActive(page);
++		add_page_to_lru_list(zone, page, lru);
++		__count_vm_event(PGDEACTIVATE);
++		update_page_reclaim_stat(zone, page, page_is_file_cache(page), 0);
++	}
++	spin_unlock_irqrestore(&zone->lru_lock, flags);
++}
++
+ static void __activate_page(struct page *page, void *arg)
+ {
+ 	struct zone *zone = page_zone(page);
+-- 
+2.53.0
+

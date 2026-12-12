@@ -1,0 +1,103 @@
+From 345477e29fc7780fd7faa09dac18ff5c976769f6 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 22:27:32 +0900
+Subject: [PATCH 61/65] psi: read the 64-bit totals under their locks
+
+On 32-bit, a u64 load may be done as two loads, and a concurrent update
+can then be seen half done, off by 2^32 ns (about 4.3 s).
+
+psi_show() read group->total[PSI_AVGS] and group->avg after dropping
+avgs_lock, while psi_avgs_work() can update both under it on another
+CPU. Copy them while the lock is held.
+
+psi_trigger_create() read group->total[PSI_POLL] for the trigger's
+starting window value before taking trigger_lock, while psi_poll_work()
+updates it under that lock. This matters when the trigger is added while
+polling is active (otherwise init_triggers() reads the total again under
+the lock): with a torn start value, the growth of the first window was
+4.3 s too large or wrapped to a huge number, and could fire a spurious
+event. Read it under trigger_lock.
+
+Upstream has the same reads; they are only a problem on 32-bit.
+
+(cherry picked from commit ac7c656878d8eb952f6963e93827c5ff028498e6)
+---
+ kernel/sched/psi.c | 35 +++++++++++++++++++++++------------
+ 1 file changed, 23 insertions(+), 12 deletions(-)
+
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index 20c8facd853d90b5b240790ce2c7bbd95f8a7914..eb3cd1d1043cd0ad89b940494518112bba1aa726 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -942,29 +942,34 @@ void psi_memstall_leave(unsigned long *flags)
+ static int psi_show(struct seq_file *m, struct psi_group *group,
+ 		    enum psi_res res)
+ {
+-	int full;
++	unsigned long avgs[2][3];
++	u64 totals[2];
++	int full, w;
+ 	u64 now;
+ 
+ 	if (static_key_false(&psi_disabled))
+ 		return -EOPNOTSUPP;
+ 
+-	/* Update averages before reporting them */
++	/*
++	 * Update averages before reporting them. Copy them and the totals
++	 * while avgs_lock is held: psi_avgs_work() updates them under it,
++	 * and a 64-bit total read without it can be torn on 32-bit.
++	 */
+ 	mutex_lock(&group->avgs_lock);
+ 	now = sched_clock();
+ 	collect_percpu_times(group, PSI_AVGS, NULL);
+ 	if (now >= group->avg_next_update)
+ 		group->avg_next_update = update_averages(group, now);
++	for (full = 0; full < 2 - (res == PSI_CPU); full++) {
++		for (w = 0; w < 3; w++)
++			avgs[full][w] = group->avg[res * 2 + full][w];
++		totals[full] = group->total[PSI_AVGS][res * 2 + full];
++	}
+ 	mutex_unlock(&group->avgs_lock);
+ 
+ 	for (full = 0; full < 2 - (res == PSI_CPU); full++) {
+-		unsigned long avg[3];
+-		u64 total;
+-		int w;
+-
+-		for (w = 0; w < 3; w++)
+-			avg[w] = group->avg[res * 2 + full][w];
+-		total = div_u64(group->total[PSI_AVGS][res * 2 + full],
+-				NSEC_PER_USEC);
++		unsigned long *avg = avgs[full];
++		u64 total = div_u64(totals[full], NSEC_PER_USEC);
+ 
+ 		seq_printf(m, "%s avg10=%lu.%02lu avg60=%lu.%02lu avg300=%lu.%02lu total=%llu\n",
+ 			   full ? "full" : "some",
+@@ -1044,8 +1049,6 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
+ 	t->state = state;
+ 	t->threshold = (u64)threshold_us * NSEC_PER_USEC;
+ 	t->win.size = (u64)window_us * NSEC_PER_USEC;
+-	window_reset(&t->win, sched_clock(),
+-			group->total[PSI_POLL][t->state], 0);
+ 
+ 	t->event = 0;
+ 	t->last_event_time = 0;
+@@ -1054,6 +1057,14 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
+ 
+ 	mutex_lock(&group->trigger_lock);
+ 
++	/*
++	 * psi_poll_work() updates the PSI_POLL totals under trigger_lock;
++	 * read the starting value under it too, a 64-bit read without it can
++	 * be torn on 32-bit.
++	 */
++	window_reset(&t->win, sched_clock(),
++			group->total[PSI_POLL][t->state], 0);
++
+ 	if (!rcu_access_pointer(group->poll_task)) {
+ 		struct task_struct *task;
+ 
+-- 
+2.53.0
+

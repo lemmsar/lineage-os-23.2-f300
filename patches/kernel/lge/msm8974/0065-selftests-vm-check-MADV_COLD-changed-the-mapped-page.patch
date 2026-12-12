@@ -1,0 +1,83 @@
+From 63c2443f72060be64213d9afdbf1e1dcb7189df1 Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sat, 12 Dec 2026 16:37:28 +0900
+Subject: [PATCH 65/65] selftests/vm: check MADV_COLD changed the mapped page
+ state
+
+Check an interior page of the private mapping before PAGEOUT can
+mask an ignored COLD request. Read the active flag with procfs in
+an isolated root guest. The old implementation passed the return
+value and data checks while leaving the page active.
+
+Use a designated initializer for the existing control buffer so the
+test also builds with the ARM GCC 4.9 warning checks enabled.
+---
+ tools/testing/selftests/vm/f300-memory.c | 31 ++++++++++++++++++++++--
+ 1 file changed, 29 insertions(+), 2 deletions(-)
+
+diff --git a/tools/testing/selftests/vm/f300-memory.c b/tools/testing/selftests/vm/f300-memory.c
+index 808b66197eff0b90fad443d5edd7fc558a8d8694..ef93535523ef70051defdcd04107efa84f77f93a 100644
+--- a/tools/testing/selftests/vm/f300-memory.c
++++ b/tools/testing/selftests/vm/f300-memory.c
+@@ -9,6 +9,7 @@
+ #include <pthread.h>
+ #include <sched.h>
+ #include <signal.h>
++#include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -57,7 +58,7 @@ static void pass_fd(int sock, int fd)
+ 	union {
+ 		struct cmsghdr align;
+ 		char data[CMSG_SPACE(sizeof(int))];
+-	} control = { 0 };
++	} control = { .data = { 0 } };
+ 	struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1,
+ 		.msg_control = control.data, .msg_controllen = sizeof(control) };
+ 	struct cmsghdr *header = CMSG_FIRSTHDR(&msg);
+@@ -171,6 +172,27 @@ static void test_seals(void)
+ 	puts("PASS memfd seals, inherited mappings, private COW, inode reuse and ashmem ioctls");
+ }
+ 
++/* This test runs as root with CONFIG_PROC_PAGE_MONITOR in a quiet VM. */
++static int active_page(const char *addr)
++{
++	const uint64_t present = 1ULL << 63;
++	const uint64_t pfn_mask = (1ULL << 55) - 1;
++	const uint64_t lru = 1ULL << 5, active = 1ULL << 6;
++	uint64_t entry, flags;
++	off_t pos = (uintptr_t)addr / PAGE * sizeof(entry);
++	int fd = open("/proc/self/pagemap", O_RDONLY);
++
++	assert(fd >= 0 && pread(fd, &entry, sizeof(entry), pos) == sizeof(entry));
++	close(fd);
++	assert(entry & present);
++	fd = open("/proc/kpageflags", O_RDONLY);
++	pos = (entry & pfn_mask) * sizeof(flags);
++	assert(fd >= 0 && pread(fd, &flags, sizeof(flags), pos) == sizeof(flags));
++	close(fd);
++	assert(flags & lru);
++	return !!(flags & active);
++}
++
+ static void test_advice(void)
+ {
+ 	int fd, signal_fd[2], done[2], i;
+@@ -181,7 +203,12 @@ static void test_advice(void)
+ 	p = mmap(NULL, SIZE, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+ 	assert(p != MAP_FAILED);
+ 	memset(p, 0x65, SIZE);
+-	assert(!madvise(p, SIZE, COLD) && !madvise(p, SIZE, PAGEOUT));
++	/* A completed pagevec near the middle avoids the pending tail. */
++	assert(active_page(p + SIZE / 2));
++	assert(!madvise(p, SIZE, COLD));
++	assert(!active_page(p + SIZE / 2));
++	puts("PASS MADV_COLD moved a mapped anon page to the inactive LRU");
++	assert(!madvise(p, SIZE, PAGEOUT));
+ 	for (i = 0; i < SIZE; i++)
+ 		assert(p[i] == 0x65);
+ 	assert(!pipe(signal_fd) && !pipe(done));
+-- 
+2.53.0
+
