@@ -151,28 +151,44 @@ static struct zcomp_strm *zcomp_strm_multi_find(struct zcomp *comp)
 	struct zcomp_strm_multi *zs = comp->stream;
 	struct zcomp_strm *strm = take_idle(zs);
 
-	if (strm)
-		return strm;
-
-	spin_lock(&zs->strm_lock);
-	if (zs->allocating < zs->max_strm - zs->avail_strm) {
-		zs->allocating++;
-		spin_unlock(&zs->strm_lock);
-		strm = zcomp_strm_alloc(comp, GFP_NOIO | __GFP_NORETRY |
-					__GFP_NOWARN);
+	if (!strm) {
 		spin_lock(&zs->strm_lock);
-		zs->allocating--;
-		if (strm) {
-			zs->avail_strm++;
+		if (zs->allocating < zs->max_strm - zs->avail_strm) {
+			zs->allocating++;
+			spin_unlock(&zs->strm_lock);
+			strm = zcomp_strm_alloc(comp, GFP_NOIO | __GFP_NORETRY |
+						__GFP_NOWARN);
+			spin_lock(&zs->strm_lock);
+			zs->allocating--;
+			if (strm)
+				zs->avail_strm++;
+		}
+		spin_unlock(&zs->strm_lock);
+	}
+
+	for (;;) {
+		if (!strm)
+			wait_event(zs->strm_wait,
+				   (strm = take_idle(zs)) != NULL);
+
+		/*
+		 * A limit change can overlap allocation, and an awakened
+		 * waiter can take an idle stream before trim_idle() sees it.
+		 * Retire surplus streams before passing them to the caller.
+		 */
+		if (likely(ACCESS_ONCE(zs->avail_strm) <=
+			   ACCESS_ONCE(zs->max_strm)))
+			return strm;
+		spin_lock(&zs->strm_lock);
+		if (zs->avail_strm <= zs->max_strm) {
 			spin_unlock(&zs->strm_lock);
 			return strm;
 		}
+		zs->avail_strm--;
+		spin_unlock(&zs->strm_lock);
+		zcomp_strm_free(comp, strm);
+		strm = NULL;
 	}
-	spin_unlock(&zs->strm_lock);
-
-	/* At least one workspace was allocated when the device was created. */
-	wait_event(zs->strm_wait, (strm = take_idle(zs)) != NULL);
-	return strm;
 }
 
 /* Detach under the lock; backend destruction may call vfree(). */
