@@ -839,6 +839,8 @@ static void process_init_reply(struct fuse_conn *fc, struct fuse_req *req)
 				if (arg->flags & FUSE_EXPORT_SUPPORT)
 					fc->export_support = 1;
 			}
+			if (arg->minor >= 21 && (arg->flags & FUSE_DO_READDIRPLUS))
+				fc->do_readdirplus = 1;
 			if (arg->flags & FUSE_BIG_WRITES)
 				fc->big_writes = 1;
 			if (arg->flags & FUSE_DONT_MASK)
@@ -868,7 +870,7 @@ static void fuse_send_init(struct fuse_conn *fc, struct fuse_req *req)
 	arg->max_readahead = fc->bdi.ra_pages * PAGE_CACHE_SIZE;
 	arg->flags |= FUSE_ASYNC_READ | FUSE_POSIX_LOCKS | FUSE_ATOMIC_O_TRUNC |
 		FUSE_EXPORT_SUPPORT | FUSE_BIG_WRITES | FUSE_DONT_MASK |
-		FUSE_FLOCK_LOCKS;
+		FUSE_FLOCK_LOCKS | FUSE_DO_READDIRPLUS;
 	req->in.h.opcode = FUSE_INIT;
 	req->in.numargs = 1;
 	req->in.args[0].size = sizeof(*arg);
