@@ -199,8 +199,8 @@ static ssize_t nforce_val_show(struct device *dev, struct device_attribute *attr
 static ssize_t nforce_val_store(struct device *dev, struct device_attribute *attr,
                const char *buf, size_t size)
 {
-       unsigned short int strength_val = DEFAULT_TIMED_STRENGTH;
-       if (kstrtoul(buf, 0, (unsigned long int*)&strength_val))
+       unsigned long strength_val = DEFAULT_TIMED_STRENGTH;
+       if (kstrtoul(buf, 0, &strength_val))
                pr_err("[VIB] %s: error on storing nforce\n", __func__);
 
 
