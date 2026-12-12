@@ -436,4 +436,33 @@ struct sync_fence_info_data {
 #define SYNC_IOC_FENCE_INFO	_IOWR(SYNC_IOC_MAGIC, 2,\
 	struct sync_fence_info_data)
 
+/* Modern sync_file wire ABI. Keep the original MERGE name/layout above. */
+struct sync_merge_data_v2 {
+	char name[32];
+	__s32 fd2;
+	__s32 fence;
+	__u32 flags;
+	__u32 pad;
+};
+
+struct sync_fence_info {
+	char obj_name[32];
+	char driver_name[32];
+	__s32 status;
+	__u32 flags;
+	__aligned_u64 timestamp_ns;
+};
+
+struct sync_file_info {
+	char name[32];
+	__s32 status;
+	__u32 flags;
+	__u32 num_fences;
+	__u32 pad;
+	__aligned_u64 sync_fence_info;
+};
+
+#define SYNC_IOC_MERGE_V2	_IOWR(SYNC_IOC_MAGIC, 3, struct sync_merge_data_v2)
+#define SYNC_IOC_FILE_INFO	_IOWR(SYNC_IOC_MAGIC, 4, struct sync_file_info)
+
 #endif /* _LINUX_SYNC_H */
