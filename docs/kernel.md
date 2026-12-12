@@ -1,7 +1,9 @@
 # Kernel
 
-Branch `kernel` (`kernel/lge/msm8974`, defconfig `lineageos_f300_defconfig`): gyu9907's
-lineage-19.1 kernel (LG 3.4) with this port's changes on top.
+The F300 build starts from the pinned `kernel` branch of this repository, based on gyu9907's
+lineage-19.1 LG 3.4 kernel. It applies the numbered series in
+`patches/kernel/lge/msm8974/` and builds `lineageos_f300_defconfig`. The resulting Git tree
+is recorded under `kernel/lge/msm8974` in `manifests/trees.txt`.
 
 Android 16 needs eBPF (netd, the tethering and connectivity BPF programs, traffic accounting),
 cgroup-bpf, and a kernel version it accepts. Kernel 3.4 has none of that. The port follows
@@ -94,9 +96,77 @@ Kept off on purpose: `MODULES` (and with it `KPROBES`: no kprobe or tracepoint B
 optional platform programs such as `time_in_state` and `gpu_mem` need them), `CPUSETS` (mpdecision
 hotplug pinning), `NETFILTER_XT_MATCH_OWNER` (`xt_qtaguid` provides the owner match).
 
+## File cache, time queries and zRAM
+
+File reclaim records recent evictions of regular-file pages. The shadow cache uses up to one
+page per 512 RAM pages, allocated on demand and reclaimable under pressure. The counters
+`workingset_refault` and `workingset_activate` in /proc/vmstat report cache returns and
+promotions. Android lmkd reads the refault and reclaim counters alongside memory PSI.
+
+The ARMv7 vDSO exposes `__vdso_clock_gettime` and `__vdso_gettimeofday`. On F300 it reads
+the same CP15 physical counter as the timekeeper. Other clocks fall back to a system call.
+
+zRAM's `same_pages` sysfs attribute counts pages filled with a single repeated word, including
+zero. The older `zero_pages` attribute counts just zero-filled pages.
+
+## Android memory management
+
+The F300 defconfig enables PSI and turns off the vendor low-memory killer. Android lmkd
+registers triggers on `/proc/pressure/memory`. The kernel provides pidfd open, poll and
+signal delivery, plus `process_mrelease()` for private mappings of dying processes. The
+ARM backport pins the address space while unmapping, serializes concurrent reapers and
+defers the last reference release. It returns `EAGAIN` on mmap lock contention or when
+a device has registered MMU notifiers.
+
+The PSI backports from [#32](https://github.com/lemmsar/lineage-os-23.2-f300/pull/32)
+sample 64-bit totals under their locks on ARM32 and preserve the previous window's
+contribution for trigger windows up to ten seconds. Trigger writes accept the raw
+string, a terminating NUL or a newline.
+
+CachedAppOptimizer can request `MADV_COLD` or `MADV_PAGEOUT` through `process_madvise()`.
+Remote advice checks filesystem credentials through ptrace and the LSM, requires
+`CAP_SYS_NICE`, and restricts reclaim of file pages by write permission or ownership.
+`MADV_COLD` moves eligible active pages with one mapping to the inactive LRU.
+This operation leaves the data resident and skips multiply mapped pages.
+The separate `MADV_PAGEOUT` path attempts to reclaim pages immediately.
+The JNI profile cache accepts the combined file and anonymous flags. See the
+[upstream memory advice implementation](https://github.com/torvalds/linux/blob/v6.12/mm/madvise.c).
+
+Memfd supports shrink, grow, write, future-write and seal-the-seals operations. Future-write
+preserves existing writable mappings and restricts new shared mappings and writes.
+The ashmem compatibility ioctls support size, name, protection and pin queries on memfds.
+Enabling libcutils' `sys.use_memfd` migration requires testing the stock HALs on the phone.
+The opt-in `tools/testing/selftests/vm/f300-memory` target exercises the kernel APIs as
+root in an isolated ARMv7 test guest with procfs, `CONFIG_PROC_PAGE_MONITOR`, PSI
+and swap. It checks the active flag on an anonymous page before and after
+`MADV_COLD`, before running `MADV_PAGEOUT`.
+
+## Trace readback
+
+Seeking in the text `trace` file discards the formatted line pending at the old
+position. This keeps an initial read followed by a rewind from duplicating the
+first event. Sequential reads still retain partial output.
+
+## ext4, FUSE and SLUB
+
+ext4 validates xattr entry and value bounds and uses the updated directory hash conversion.
+FUSE supplies synchronous wakeup hints and copies splice replies into destination pages.
+SLUB encodes free pointers with a per-cache random value and the byte-swapped storage
+address. Initial hardware entropy and the latency of these paths remain device measurements.
+[ext4 bounds](https://github.com/gregkh/linux/commit/9873ed598a2dae5682ce0b8685a1307416d3fc28) ·
+[ext4 hashing](https://github.com/torvalds/linux/commit/3ca1d19c1971ac4f25478eafb741e726bf2d5954) ·
+[FUSE wakeup](https://github.com/torvalds/linux/commit/4332cf75e4dafbe0981356d1b898d23104acd5db) ·
+[FUSE splice](https://github.com/torvalds/linux/commit/80beb226de50b859913a55be0d6bff9046662294) ·
+[SLUB address mixing](https://github.com/torvalds/linux/commit/1ad53d9fa3f6168ebcf48a50e08b170432da2257).
+
+## APEX verification
+
+The built-in dm-verity target supports `ignore_zero_blocks` and `restart_on_corruption`.
+APEXes in the system image remain uncompressed. Activation and rollback of a signed APEX
+from /data still need device testing.
+
 ## Limits
 
-- No dm-verity target: updated APEXes on /data cannot be mounted ([porting.md](porting.md), APEX).
 - The compat cgroup2 root has no controllers and no `cgroup.events`; empty `uid_*/pid_*` groups
   stay.
 - No `statx` (HWUI logs it for font verity checks; harmless) and no fscrypt.

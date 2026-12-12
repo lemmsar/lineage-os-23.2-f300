@@ -1,10 +1,11 @@
 # Tree of every project that scripts/apply-patches.sh changes, after it ran, in the build
 # this repository was exported from. scripts/check-trees.sh compares a synced tree with it.
 bionic caacb34808cbfdf3135407cad9fea0b644f5a1d3
+device/lge/g2-common c2aef75dabbca4dbae1f404718e9bd2d1402e73a
 device/lineage/sepolicy c76d3587298bb88172864879cb9cae2895ca06d6
 external/sony/boringssl-compat 811b2cab38bc766ed5995ffcf93af750e0bad9e9
 frameworks/av faec3d9b31333429f34e4f028ff4000411a442ee
-frameworks/base 091800141692a483a36b67aca32e988dad3381a5
+frameworks/base da329c4413fe65f3d393025232ea7b71df810cc7
 frameworks/native d87e13cd8f2940926b24197a51e626db46fa8e77
 frameworks/opt/telephony e77a00b94c5fe7bc429f9ab68da05422cbe0c84d
 hardware/broadcom/nfc f6853358732f29f102c22ff47caaef93d858cd89
@@ -14,6 +15,7 @@ hardware/libhardware 2bc7daaa9d2aedb18d6bd6142e9942f99b5ec07a
 hardware/lineage/interfaces c4e246d49068294086f2ad7df81ae842479c77d9
 hardware/qcom-caf/common f73b9cc02f49282e87c4160e150c0dd025b9e173
 hardware/ril 4bb16176cd1a6c13a209342c3fe25150c64dc87d
+kernel/lge/msm8974 21d9bbc4e271ee1efa15235b10ead12e380ac83c
 lineage-sdk 7fe3a5b4ad70481d0a32435110633dc0e4f84e44
 packages/apps/Aperture 8070fd5b5d7b729bc883e73eccb376b3214d872c
 packages/apps/SetupWizard 863fd2716ba52ff3d8f5dd57999f15156d5aa417

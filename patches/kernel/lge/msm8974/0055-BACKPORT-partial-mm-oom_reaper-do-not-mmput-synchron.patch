@@ -1,0 +1,160 @@
+From 4faf1b3420d7d1f6e81dd55cd6e4957e0641ab74 Mon Sep 17 00:00:00 2001
+From: Michal Hocko <mhocko@suse.com>
+Date: Fri, 20 May 2016 16:57:21 -0700
+Subject: [PATCH 55/60] BACKPORT: partial: mm, oom_reaper: do not mmput
+ synchronously from the oom reaper context
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+commit e4a5c0d01db928a7eefef90a78725c306e1c2392 from
+Ultra-Legacy-Hippeastrum/android_kernel_lge_hammerhead.
+
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+(cherry picked from commit ec8d7c14ea14922fe21945b458a75e39f11dd832)
+
+Tetsuo has properly noted that mmput slow path might get blocked waiting
+for another party (e.g.  exit_aio waits for an IO).  If that happens the
+oom_reaper would be put out of the way and will not be able to process
+next oom victim.  We should strive for making this context as reliable
+and independent on other subsystems as much as possible.
+
+Introduce mmput_async which will perform the slow path from an async
+(WQ) context.  This will delay the operation but that shouldn't be a
+problem because the oom_reaper has reclaimed the victim's address space
+for most cases as much as possible and the remaining context shouldn't
+bind too much memory anymore.  The only exception is when mmap_sem
+trylock has failed which shouldn't happen too often.
+
+The issue is only theoretical but not impossible.
+
+Signed-off-by: Michal Hocko <mhocko@suse.com>
+Reported-by: Tetsuo Handa <penguin-kernel@I-love.SAKURA.ne.jp>
+Cc: David Rientjes <rientjes@google.com>
+Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
+Signed-off-by: Linus Torvalds <torvalds@linux-foundation.org>
+
+Only backports mmput_async.
+
+Change-Id: I5fe54abcc629e7d9eab9fe03908903d1174177f1
+Signed-off-by: Arve Hjønnevåg <arve@android.com>
+
+[Whitespace of the changed mmput() lines fixed to tabs.]
+
+(cherry picked from commit 44f175bcd1733950937e2cf8e6a398486e100d4b)
+---
+ include/linux/mm_types.h |  2 ++
+ include/linux/sched.h    |  5 +++++
+ kernel/fork.c            | 47 +++++++++++++++++++++++++++++-----------
+ 3 files changed, 41 insertions(+), 13 deletions(-)
+
+diff --git a/include/linux/mm_types.h b/include/linux/mm_types.h
+index cb33f1aa9e719160857abfa70c15b3763e1c37ef..0d59fc2bd48a8f1000a9965887960d640acc3244 100644
+--- a/include/linux/mm_types.h
++++ b/include/linux/mm_types.h
+@@ -12,6 +12,7 @@
+ #include <linux/completion.h>
+ #include <linux/cpumask.h>
+ #include <linux/page-debug-flags.h>
++#include <linux/workqueue.h>
+ #include <asm/page.h>
+ #include <asm/mmu.h>
+ 
+@@ -393,6 +394,7 @@ struct mm_struct {
+ #ifdef CONFIG_CPUMASK_OFFSTACK
+ 	struct cpumask cpumask_allocation;
+ #endif
++	struct work_struct async_put_work;
+ };
+ 
+ static inline void mm_init_cpumask(struct mm_struct *mm)
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index e828443a646df2763449a6bd66ab0b5754bc145f..ce116581a72a919eea6a2f1a8b08d286b375b072 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -2444,6 +2444,11 @@ static inline bool mmget_still_valid(struct mm_struct *mm)
+ 
+ /* mmput gets rid of the mappings and all user-space */
+ extern int mmput(struct mm_struct *);
++/* same as above but performs the slow path from the async kontext. Can
++ * be called from the atomic context as well
++ */
++extern void mmput_async(struct mm_struct *);
++
+ /* Grab a reference to a task's mm, if it is not already going away */
+ extern struct mm_struct *get_task_mm(struct task_struct *task);
+ /*
+diff --git a/kernel/fork.c b/kernel/fork.c
+index 2dd7985b8680ba25160e617ae13d0db681a36094..985d22d0201fcf40b42378225361ab8ef7dcb2d8 100644
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -602,6 +602,25 @@ void __mmdrop(struct mm_struct *mm)
+ }
+ EXPORT_SYMBOL_GPL(__mmdrop);
+ 
++static inline void __mmput(struct mm_struct *mm)
++{
++	VM_BUG_ON(atomic_read(&mm->mm_users));
++
++	exit_aio(mm);
++	ksm_exit(mm);
++	khugepaged_exit(mm); /* must run before exit_mmap */
++	exit_mmap(mm);
++	set_mm_exe_file(mm, NULL);
++	if (!list_empty(&mm->mmlist)) {
++		spin_lock(&mmlist_lock);
++		list_del(&mm->mmlist);
++		spin_unlock(&mmlist_lock);
++	}
++	if (mm->binfmt)
++		module_put(mm->binfmt->module);
++	mmdrop(mm);
++}
++
+ /*
+  * Decrement the use count and release all resources for an mm.
+  */
+@@ -611,25 +630,27 @@ int mmput(struct mm_struct *mm)
+ 	might_sleep();
+ 
+ 	if (atomic_dec_and_test(&mm->mm_users)) {
+-		exit_aio(mm);
+-		ksm_exit(mm);
+-		khugepaged_exit(mm); /* must run before exit_mmap */
+-		exit_mmap(mm);
+-		set_mm_exe_file(mm, NULL);
+-		if (!list_empty(&mm->mmlist)) {
+-			spin_lock(&mmlist_lock);
+-			list_del(&mm->mmlist);
+-			spin_unlock(&mmlist_lock);
+-		}
+-		if (mm->binfmt)
+-			module_put(mm->binfmt->module);
+-		mmdrop(mm);
+ 		mm_freed = 1;
++		__mmput(mm);
+ 	}
+ 	return mm_freed;
+ }
+ EXPORT_SYMBOL_GPL(mmput);
+ 
++static void mmput_async_fn(struct work_struct *work)
++{
++	struct mm_struct *mm = container_of(work, struct mm_struct, async_put_work);
++	__mmput(mm);
++}
++
++void mmput_async(struct mm_struct *mm)
++{
++	if (atomic_dec_and_test(&mm->mm_users)) {
++		INIT_WORK(&mm->async_put_work, mmput_async_fn);
++		schedule_work(&mm->async_put_work);
++	}
++}
++
+ /*
+  * We added or removed a vma mapping the executable. The vmas are only mapped
+  * during exec and are not mapped with the mmap system call.

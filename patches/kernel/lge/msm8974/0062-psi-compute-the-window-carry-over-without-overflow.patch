@@ -1,0 +1,69 @@
+From 8c09dd49fa7d394c822d9dd8f05835e0bcad06c2 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 22:27:32 +0900
+Subject: [PATCH 62/65] psi: compute the window carry-over without overflow
+
+window_update() adds the growth of the previous window, scaled by the
+part of the window still to come:
+
+	u32 remaining = win->size - elapsed;
+	growth += div64_u64(win->prev_growth * remaining, win->size);
+
+All three are nanoseconds, and trigger windows can be up to 10 s
+(WINDOW_MAX_US), so this fails in two ways for long windows:
+
+- remaining is cut modulo 2^32 when it is above about 4.29 s;
+- prev_growth * remaining overflows 64 bits once prev_growth is above
+  about 4.29 s. Widening remaining alone would make it overflow sooner,
+  from 1.84 s of stall in a 10 s window.
+
+Either way the carry-over comes out far too small, and the event comes
+late or not at all. With a 10 s window and 2.6 s elapsed, the carry-over
+after 5 s of stall in the previous window should be 3.7 s and was
+1.55 s; after 8 s of stall it should be 5.92 s and was 0.64 s.
+
+Keep remaining as a u64 in nanoseconds, and divide prev_growth and the
+window size by 1000 first: win->size is window_us * 1000, so that is
+exact, and the result stays in nanoseconds and loses less than 1 us.
+prev_growth is at most one window plus one polling interval (polling
+restarts through init_triggers(), which clears it), so for a 10 s window
+the product is at most about 1.1 * 10^17, far below 2^64.
+
+Before "psi: compute trigger thresholds and windows in 64 bits", the
+window size itself was cut modulo 2^32 ns, so the first case could not
+happen. lmkd uses 1 s windows, where neither case happens. Mainline has
+the same arithmetic.
+
+(cherry picked from commit cd4714c674778c9fd39492fe08ca0d362593fc48)
+---
+ kernel/sched/psi.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index eb3cd1d1043cd0ad89b940494518112bba1aa726..74c180165001d3d95aec2c0daba5baa8ea669920 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -507,10 +507,18 @@ static u64 window_update(struct psi_window *win, u64 now, u64 value)
+ 	if (elapsed > win->size)
+ 		window_reset(win, now, value, growth);
+ 	else {
+-		u32 remaining;
++		u64 remaining;
+ 
++		/*
++		 * In microseconds for the window size and the previous growth:
++		 * in nanoseconds the product overflows 64 bits for windows
++		 * longer than about 4 s. win->size is a whole number of
++		 * microseconds.
++		 */
+ 		remaining = win->size - elapsed;
+-		growth += div64_u64(win->prev_growth * remaining, win->size);
++		growth += div64_u64(div_u64(win->prev_growth, NSEC_PER_USEC) *
++				    remaining,
++				    div_u64(win->size, NSEC_PER_USEC));
+ 	}
+ 
+ 	return growth;
+-- 
+2.53.0
+

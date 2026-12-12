@@ -1,0 +1,30 @@
+From d697d2806a49ac4ce26bac68d161c23b3654daf3 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 16:41:30 +0900
+Subject: [PATCH 54/60] lineageos_f300_defconfig: disable the in-kernel low
+ memory killer
+
+lmkd uses the in-kernel lowmemorykiller whenever its minfree parameter
+is writable. Without it, lmkd monitors memory pressure through PSI
+triggers and kills from userspace, which is how current Android
+expects to work and what its kill heuristics are tuned for.
+
+(cherry picked from commit 135f32752bf1466bada47a9f827e9176cbadab9d)
+---
+ arch/arm/configs/lineageos_f300_defconfig | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/arch/arm/configs/lineageos_f300_defconfig b/arch/arm/configs/lineageos_f300_defconfig
+index dac4698c4a0a3b1523ddcb2ca10252917376a4aa..c09054b1856ce8254925b036eb34a38978fb46ad 100644
+--- a/arch/arm/configs/lineageos_f300_defconfig
++++ b/arch/arm/configs/lineageos_f300_defconfig
+@@ -3345,8 +3345,7 @@ CONFIG_ANDROID_RAM_CONSOLE=y
+ # CONFIG_PERSISTENT_TRACER is not set
+ CONFIG_ANDROID_TIMED_OUTPUT=y
+ CONFIG_ANDROID_TIMED_GPIO=y
+-CONFIG_ANDROID_LOW_MEMORY_KILLER=y
+-CONFIG_ANDROID_LOW_MEMORY_KILLER_AUTODETECT_OOM_ADJ_VALUES=y
++# CONFIG_ANDROID_LOW_MEMORY_KILLER is not set
+ # CONFIG_ANDROID_SWITCH is not set
+ # CONFIG_ANDROID_INTF_ALARM_DEV is not set
+ # CONFIG_VIBRATOR_PM8941_HAPTIC is not set

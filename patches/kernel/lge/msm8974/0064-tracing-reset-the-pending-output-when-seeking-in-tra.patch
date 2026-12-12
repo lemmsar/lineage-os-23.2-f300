@@ -1,0 +1,29 @@
+From 75dee9de93eee4ad4fb30705838c723a61a15667 Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sat, 12 Dec 2026 16:33:06 +0900
+Subject: [PATCH 64/65] tracing: reset the pending output when seeking in trace
+
+After filling a seq_file buffer there may still be a formatted line
+in the trace iterator. Resetting just leftover leaves that text around
+when the reader seeks back to the start. The first line then shows up
+twice. Reset trace_seq on reposition only, preserving sequential reads.
+---
+ kernel/trace/trace.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/kernel/trace/trace.c b/kernel/trace/trace.c
+index 574e4f7b9982673027923ea1714e6c33bacd68bd..1166c9b3394fd0b01867abdafc14ecc49084aced 100644
+--- a/kernel/trace/trace.c
++++ b/kernel/trace/trace.c
+@@ -1884,6 +1884,8 @@ static void *s_start(struct seq_file *m, loff_t *pos)
+ 
+ 		ftrace_enable_cpu();
+ 
++		/* Seeking discards the pending line from the old position. */
++		trace_seq_init(&iter->seq);
+ 		iter->leftover = 0;
+ 		for (p = iter; p && l < *pos; p = s_next(m, p, &l))
+ 			;
+-- 
+2.53.0
+

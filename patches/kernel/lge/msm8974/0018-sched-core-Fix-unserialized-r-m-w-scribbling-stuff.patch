@@ -1,0 +1,66 @@
+From 6a611ec4eefda4161fb3f01af1172dc4fbb678f2 Mon Sep 17 00:00:00 2001
+From: Peter Zijlstra <peterz@infradead.org>
+Date: Wed, 25 Nov 2015 16:02:07 +0100
+Subject: [PATCH 18/60] sched/core: Fix unserialized r-m-w scribbling stuff
+
+commit be958bdc96f18bc1356177bbb79d46ea0c037b96 upstream.
+
+Some of the sched bitfieds (notably sched_reset_on_fork) can be set
+on other than current, this can cause the r-m-w to race with other
+updates.
+
+Since all the sched bits are serialized by scheduler locks, pull them
+in a separate word.
+
+Reported-by: Tejun Heo <tj@kernel.org>
+Signed-off-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+Cc: Dmitry Vyukov <dvyukov@google.com>
+Cc: Linus Torvalds <torvalds@linux-foundation.org>
+Cc: Peter Zijlstra <peterz@infradead.org>
+Cc: Sasha Levin <sasha.levin@oracle.com>
+Cc: Thomas Gleixner <tglx@linutronix.de>
+Cc: akpm@linux-foundation.org
+Cc: hannes@cmpxchg.org
+Cc: mhocko@kernel.org
+Cc: vdavydov@parallels.com
+Link: http://lkml.kernel.org/r/20151125150207.GM11639@twins.programming.kicks-ass.net
+Signed-off-by: Ingo Molnar <mingo@kernel.org>
+
+[Adapted to 3.4: there is no sched_migrated bit here; did_exec, which
+only the task itself sets at exec, joins the unserialized group. This
+kernel also sets in_iowait from io_schedule() without a scheduler lock
+while try_to_wake_up() writes sched_contributes_to_load on another CPU,
+which this separates. The PSI backport that follows adds a scheduler
+bit to the serialized group.]
+
+(cherry picked from commit 0519c887e68bf3c3b2c03fbc6d5e4e7a809d8f60)
+---
+ include/linux/sched.h | 13 +++++++------
+ 1 file changed, 7 insertions(+), 6 deletions(-)
+
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index fcf545b2da4dad13f1cb9a49847cae5bd373baa2..e2e662029b1eed2dfce2ee25ba868818e22105f4 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -1363,14 +1363,15 @@ struct task_struct {
+ 	unsigned int jobctl;	/* JOBCTL_*, siglock protected */
+ 	/* ??? */
+ 	unsigned int personality;
+-	unsigned did_exec:1;
+-	unsigned in_execve:1;	/* Tell the LSMs that the process is doing an
+-				 * execve */
+-	unsigned in_iowait:1;
+-
+-	/* Revert to default priority/policy when forking */
++	/* scheduler bits, serialized by scheduler locks */
+ 	unsigned sched_reset_on_fork:1;
+ 	unsigned sched_contributes_to_load:1;
++	unsigned :0; /* force alignment to the next boundary */
++
++	/* unserialized, strictly 'current' */
++	unsigned did_exec:1;
++	unsigned in_execve:1; /* bit to tell LSMs we're in execve */
++	unsigned in_iowait:1;
+ 
+ #ifdef CONFIG_GENERIC_HARDIRQS
+ 	/* IRQ handler threads */

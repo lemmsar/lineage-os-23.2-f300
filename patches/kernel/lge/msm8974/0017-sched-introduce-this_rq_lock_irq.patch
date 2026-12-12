@@ -1,0 +1,99 @@
+From 4f8c1bfbe03381c19409cd599e72102297493a35 Mon Sep 17 00:00:00 2001
+From: Johannes Weiner <hannes@cmpxchg.org>
+Date: Fri, 26 Oct 2018 15:06:23 -0700
+Subject: [PATCH 17/60] sched: introduce this_rq_lock_irq()
+
+commit 246b3b3342c9b0a2e24cda2178be87bc36e1c874 upstream.
+
+do_sched_yield() disables IRQs, looks up this_rq() and locks it.  The next
+patch is adding another site with the same pattern, so provide a
+convenience function for it.
+
+Link: http://lkml.kernel.org/r/20180828172258.3185-8-hannes@cmpxchg.org
+Signed-off-by: Johannes Weiner <hannes@cmpxchg.org>
+Acked-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+Tested-by: Suren Baghdasaryan <surenb@google.com>
+Tested-by: Daniel Drake <drake@endlessm.com>
+Cc: Christopher Lameter <cl@linux.com>
+Cc: Ingo Molnar <mingo@redhat.com>
+Cc: Johannes Weiner <jweiner@fb.com>
+Cc: Mike Galbraith <efault@gmx.de>
+Cc: Peter Enderborg <peter.enderborg@sony.com>
+Cc: Randy Dunlap <rdunlap@infradead.org>
+Cc: Shakeel Butt <shakeelb@google.com>
+Cc: Tejun Heo <tj@kernel.org>
+Cc: Vinayak Menon <vinmenon@codeaurora.org>
+Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
+Signed-off-by: Linus Torvalds <torvalds@linux-foundation.org>
+
+[Adapted to 3.4: there are no rq_flags here; this_rq_lock() of
+kernel/sched/core.c becomes this_rq_lock_irq() in sched.h and
+sys_sched_yield() uses it.]
+
+(cherry picked from commit b650eb3cb99023b138ad7d964be51818944c64e5)
+---
+ kernel/sched/core.c  | 17 +----------------
+ kernel/sched/sched.h | 15 +++++++++++++++
+ 2 files changed, 16 insertions(+), 16 deletions(-)
+
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+index 11afc0522ba695dc96c9d1ececf81ddeb8d87b25..5ba4490691069032752163e686cc6a091e1c5fa8 100644
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -322,21 +322,6 @@ task_rq_unlock(struct rq *rq, struct task_struct *p, unsigned long *flags)
+ 	raw_spin_unlock_irqrestore(&p->pi_lock, *flags);
+ }
+ 
+-/*
+- * this_rq_lock - lock this runqueue and disable interrupts.
+- */
+-static struct rq *this_rq_lock(void)
+-	__acquires(rq->lock)
+-{
+-	struct rq *rq;
+-
+-	local_irq_disable();
+-	rq = this_rq();
+-	raw_spin_lock(&rq->lock);
+-
+-	return rq;
+-}
+-
+ #ifdef CONFIG_SCHED_HRTICK
+ /*
+  * Use HR-timers to deliver accurate preemption points.
+@@ -4774,7 +4759,7 @@ SYSCALL_DEFINE3(sched_getaffinity, pid_t, pid, unsigned int, len,
+  */
+ SYSCALL_DEFINE0(sched_yield)
+ {
+-	struct rq *rq = this_rq_lock();
++	struct rq *rq = this_rq_lock_irq();
+ 
+ 	schedstat_inc(rq, yld_count);
+ 	current->sched_class->yield_task(rq);
+diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
+index a287aae385c97b126203fc1afc2c173d063c458c..aef8c583b14927d680dd3833b7b86af1d1fad676 100644
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -531,6 +531,21 @@ static inline struct rq *__task_rq_lock(struct task_struct *p)
+ 	}
+ }
+ 
++/*
++ * this_rq_lock_irq - lock this runqueue and disable interrupts.
++ */
++static inline struct rq *this_rq_lock_irq(void)
++	__acquires(rq->lock)
++{
++	struct rq *rq;
++
++	local_irq_disable();
++	rq = this_rq();
++	raw_spin_lock(&rq->lock);
++
++	return rq;
++}
++
+ static inline void __task_rq_unlock(struct rq *rq)
+ 	__releases(rq->lock)
+ {

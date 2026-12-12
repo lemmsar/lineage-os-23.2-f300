@@ -1,0 +1,44 @@
+From 3a058913af0408656881284b600752c49d187e10 Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sat, 12 Dec 2026 03:44:35 +0900
+Subject: [PATCH 56/60] sched/psi: accept trigger writes with or without a
+ terminator
+
+Keep the final digit of a raw write and leave room for a terminating NUL. Include the delayed work definition directly for the F300 and VExpress configurations.
+---
+ include/linux/psi_types.h | 1 +
+ kernel/sched/psi.c        | 6 ++++--
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/include/linux/psi_types.h b/include/linux/psi_types.h
+index 08f369f77c40f1ae7233afd19aa2e521841fc899..c575f1ca2ff5c5ffd957c72735fb467feab148ab 100644
+--- a/include/linux/psi_types.h
++++ b/include/linux/psi_types.h
+@@ -3,6 +3,7 @@
+ 
+ #include <linux/seqlock.h>
+ #include <linux/timer.h>
++#include <linux/workqueue.h>
+ #include <linux/types.h>
+ #include <linux/kref.h>
+ #include <linux/wait.h>
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index c9612c87a2982b420b7453f28765feb101e62d3c..20c8facd853d90b5b240790ce2c7bbd95f8a7914 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -1183,11 +1183,13 @@ static ssize_t psi_write(struct file *file, const char __user *user_buf,
+ 	if (!nbytes)
+ 		return -EINVAL;
+ 
+-	buf_size = min(nbytes, sizeof(buf));
++	if (nbytes >= sizeof(buf))
++		return -EINVAL;
++	buf_size = nbytes;
+ 	if (copy_from_user(buf, user_buf, buf_size))
+ 		return -EFAULT;
+ 
+-	buf[buf_size - 1] = '\0';
++	buf[buf_size] = '\0';
+ 
+ 	seq = file->private_data;
+ 

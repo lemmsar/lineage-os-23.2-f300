@@ -1,0 +1,129 @@
+From 56d4c9ac68aede8f4384319bcfda370c083a51a1 Mon Sep 17 00:00:00 2001
+From: Zhaoyang Huang <zhaoyang.huang@unisoc.com>
+Date: Tue, 25 Jan 2022 14:56:58 +0800
+Subject: [PATCH 39/60] psi: fix possible trigger missing in the window
+
+commit e6df4ead85d9da1b07dd40bd4c6d2182f3e210c4 upstream.
+
+When a new threshold breaching stall happens after a psi event was
+generated and within the window duration, the new event is not
+generated because the events are rate-limited to one per window. If
+after that no new stall is recorded then the event will not be
+generated even after rate-limiting duration has passed. This is
+happening because with no new stall, window_update will not be called
+even though threshold was previously breached. To fix this, record
+threshold breaching occurrence and generate the event once window
+duration is passed.
+
+Suggested-by: Suren Baghdasaryan <surenb@google.com>
+Signed-off-by: Zhaoyang Huang <zhaoyang.huang@unisoc.com>
+Signed-off-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+Acked-by: Johannes Weiner <hannes@cmpxchg.org>
+Acked-by: Suren Baghdasaryan <surenb@google.com>
+Link: https://lore.kernel.org/r/1643093818-19835-1-git-send-email-huangzhaoyang@gmail.com
+
+[Adapted to 3.4: the trigger refcount is already gone here (a06247c6804f
+came first); context only.]
+
+(cherry picked from commit 17a1ec9446ae2a70041e435e7911a968f8f4b5a6)
+---
+ include/linux/psi_types.h |  3 +++
+ kernel/sched/psi.c        | 42 ++++++++++++++++++++++++++-------------
+ 2 files changed, 31 insertions(+), 14 deletions(-)
+
+diff --git a/include/linux/psi_types.h b/include/linux/psi_types.h
+index a33b37c9d6a0912c47d2c01bd158e4e46578afb1..4fa3f7ab9789a7b460ba75a9a97a7f24b0c24f3d 100644
+--- a/include/linux/psi_types.h
++++ b/include/linux/psi_types.h
+@@ -120,6 +120,9 @@ struct psi_trigger {
+ 	 * events to one per window
+ 	 */
+ 	u64 last_event_time;
++
++	/* Deferred event(s) from previous ratelimit window */
++	bool pending_event;
+ };
+ 
+ struct psi_group {
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index b3496267fa9a56248173d21f12aa4c1a04e769f9..fa38ad0034eda58134c09c2b14fdef33d02e51fc 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -506,7 +506,7 @@ static void init_triggers(struct psi_group *group, u64 now)
+ static u64 update_triggers(struct psi_group *group, u64 now)
+ {
+ 	struct psi_trigger *t;
+-	bool new_stall = false;
++	bool update_total = false;
+ 	u64 *total = group->total[PSI_POLL];
+ 
+ 	/*
+@@ -515,24 +515,35 @@ static u64 update_triggers(struct psi_group *group, u64 now)
+ 	 */
+ 	list_for_each_entry(t, &group->triggers, node) {
+ 		u64 growth;
++		bool new_stall;
+ 
+-		/* Check for stall activity */
+-		if (group->polling_total[t->state] == total[t->state])
+-			continue;
++		new_stall = group->polling_total[t->state] != total[t->state];
+ 
++		/* Check for stall activity or a previous threshold breach */
++		if (!new_stall && !t->pending_event)
++			continue;
+ 		/*
+-		 * Multiple triggers might be looking at the same state,
+-		 * remember to update group->polling_total[] once we've
+-		 * been through all of them. Also remember to extend the
+-		 * polling time if we see new stall activity.
++		 * Check for new stall activity, as well as deferred
++		 * events that occurred in the last window after the
++		 * trigger had already fired (we want to ratelimit
++		 * events without dropping any).
+ 		 */
+-		new_stall = true;
++		if (new_stall) {
++			/*
++			 * Multiple triggers might be looking at the same state,
++			 * remember to update group->polling_total[] once we've
++			 * been through all of them. Also remember to extend the
++			 * polling time if we see new stall activity.
++			 */
++			update_total = true;
+ 
+-		/* Calculate growth since last update */
+-		growth = window_update(&t->win, now, total[t->state]);
+-		if (growth < t->threshold)
+-			continue;
++			/* Calculate growth since last update */
++			growth = window_update(&t->win, now, total[t->state]);
++			if (growth < t->threshold)
++				continue;
+ 
++			t->pending_event = true;
++		}
+ 		/* Limit event signaling to once per window */
+ 		if (now < t->last_event_time + t->win.size)
+ 			continue;
+@@ -541,9 +552,11 @@ static u64 update_triggers(struct psi_group *group, u64 now)
+ 		if (cmpxchg(&t->event, 0, 1) == 0)
+ 			wake_up_interruptible(&t->event_wait);
+ 		t->last_event_time = now;
++		/* Reset threshold breach flag once event got generated */
++		t->pending_event = false;
+ 	}
+ 
+-	if (new_stall)
++	if (update_total)
+ 		memcpy(group->polling_total, total,
+ 				sizeof(group->polling_total));
+ 
+@@ -969,6 +982,7 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
+ 	t->event = 0;
+ 	t->last_event_time = 0;
+ 	init_waitqueue_head(&t->event_wait);
++	t->pending_event = false;
+ 
+ 	mutex_lock(&group->trigger_lock);
+ 

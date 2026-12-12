@@ -1,0 +1,37 @@
+From c26b9f22c760974f619a79b1873db57da89919a0 Mon Sep 17 00:00:00 2001
+From: Hailong Liu <liuhailong@linux.alibaba.com>
+Date: Fri, 1 Apr 2022 13:10:11 +0800
+Subject: [PATCH 40/60] psi: Fix trigger being fired unexpectedly at initial
+
+commit 915a087e4c47334a2f7ba2a4092c4bade0873769 upstream.
+
+When a trigger being created, its win.start_value and win.start_time are
+reset to zero. If group->total[PSI_POLL][t->state] has accumulated before,
+this trigger will be fired unexpectedly in the next period, even if its
+growth time does not reach its threshold.
+
+So set the window of the new trigger to the current state value.
+
+Signed-off-by: Hailong Liu <liuhailong@linux.alibaba.com>
+Signed-off-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+Acked-by: Suren Baghdasaryan <surenb@google.com>
+Link: https://lore.kernel.org/r/1648789811-3788971-1-git-send-email-liuhailong@linux.alibaba.com
+(cherry picked from commit e779148049ac164dbf9284b5c840dc78d749c4d8)
+---
+ kernel/sched/psi.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index fa38ad0034eda58134c09c2b14fdef33d02e51fc..58a2f5513b2b164247f1bff311e47af13d63de32 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -977,7 +977,8 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
+ 	t->state = state;
+ 	t->threshold = threshold_us * NSEC_PER_USEC;
+ 	t->win.size = window_us * NSEC_PER_USEC;
+-	window_reset(&t->win, 0, 0, 0);
++	window_reset(&t->win, sched_clock(),
++			group->total[PSI_POLL][t->state], 0);
+ 
+ 	t->event = 0;
+ 	t->last_event_time = 0;

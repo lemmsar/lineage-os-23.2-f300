@@ -1,0 +1,47 @@
+From 6299fe1e7099fae0a982594fce94a954b53b9b60 Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sat, 12 Dec 2026 02:37:03 +0900
+Subject: [PATCH 01/60] binder: use the allocated size for async space limits
+ and refunds
+
+Backport cfd0d84ba28c and 3091c21d3e93 to the monolithic allocator. Check the padded size and header without wrapping size_t, and refund the same interval even when the parcel is empty.
+---
+ drivers/staging/android/binder.c | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/staging/android/binder.c b/drivers/staging/android/binder.c
+index eb1aba7245c8f92f57a61a46414e233e74b576b1..962d10feb7e5d081a09ca10cd3369fc3fa840a52 100644
+--- a/drivers/staging/android/binder.c
++++ b/drivers/staging/android/binder.c
+@@ -833,17 +833,17 @@ static struct binder_buffer *binder_alloc_buf(struct binder_proc *proc,
+ 				  proc->pid, extra_buffers_size);
+ 		return NULL;
+ 	}
+-	if (is_async &&
+-	    proc->free_async_space < size + sizeof(struct binder_buffer)) {
++	/* Pad 0-size buffers so they get assigned unique addresses */
++	size = max(size, sizeof(void *));
++
++	if (is_async && (size > proc->free_async_space ||
++	    sizeof(*buffer) > proc->free_async_space - size)) {
+ 		binder_debug(BINDER_DEBUG_BUFFER_ALLOC,
+ 			     "binder: %d: binder_alloc_buf size %zd"
+ 			     "failed, no async space left\n", proc->pid, size);
+ 		return NULL;
+ 	}
+ 
+-	/* Pad 0-size buffers so they get assigned unique addresses */
+-	size = max(size, sizeof(void *));
+-
+ 	while (n) {
+ 		buffer = rb_entry(n, struct binder_buffer, rb_node);
+ 		BUG_ON(!buffer->free);
+@@ -1009,7 +1009,7 @@ static void binder_free_buf(struct binder_proc *proc,
+ 	BUG_ON(buffer->data > proc->buffer + proc->buffer_size);
+ 
+ 	if (buffer->async_transaction) {
+-		proc->free_async_space += size + sizeof(struct binder_buffer);
++		proc->free_async_space += buffer_size + sizeof(*buffer);
+ 
+ 		binder_debug(BINDER_DEBUG_BUFFER_ALLOC_ASYNC,
+ 			     "binder: %d: binder_free_buf size %zd "

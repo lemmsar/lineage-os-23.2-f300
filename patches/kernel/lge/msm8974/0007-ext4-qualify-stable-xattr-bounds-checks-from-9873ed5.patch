@@ -1,0 +1,56 @@
+From 1932aff10cb7ba29ad8c9e5e4574cd8a47e223c9 Mon Sep 17 00:00:00 2001
+From: F300 qualification <qualification@localhost>
+Date: Sat, 12 Dec 2026 03:17:06 +0900
+Subject: [PATCH 07/60] ext4: qualify stable xattr bounds checks from
+ 9873ed598a2d
+
+---
+ fs/ext4/xattr.c | 27 +++++++++++++++++++++------
+ 1 file changed, 21 insertions(+), 6 deletions(-)
+
+diff --git a/fs/ext4/xattr.c b/fs/ext4/xattr.c
+index 54402b87a56e9f9a3a37d8694800d503807bb290..cb9bbe8bcec1636d7a8ae69e779e22c3e6f24808 100644
+--- a/fs/ext4/xattr.c
++++ b/fs/ext4/xattr.c
+@@ -149,6 +149,7 @@ ext4_xattr_check_names(struct ext4_xattr_entry *entry, void *end,
+ {
+ 	struct ext4_xattr_entry *e = entry;
+ 
++	/* Find the end of the names list */
+ 	while (!IS_LAST_ENTRY(e)) {
+ 		struct ext4_xattr_entry *next = EXT4_XATTR_NEXT(e);
+ 		if ((void *)next >= end)
+@@ -156,13 +157,27 @@ ext4_xattr_check_names(struct ext4_xattr_entry *entry, void *end,
+ 		e = next;
+ 	}
+ 
++	/* Check the values */
+ 	while (!IS_LAST_ENTRY(entry)) {
+-		if (entry->e_value_size != 0 &&
+-		    (value_start + le16_to_cpu(entry->e_value_offs) <
+-		     (void *)e + sizeof(__u32) ||
+-		     value_start + le16_to_cpu(entry->e_value_offs) +
+-		    le32_to_cpu(entry->e_value_size) > end))
+-			return -EIO;
++		if (entry->e_value_size != 0) {
++			u16 offs = le16_to_cpu(entry->e_value_offs);
++			u32 size = le32_to_cpu(entry->e_value_size);
++			void *value;
++
++			/*
++			 * The value cannot overlap the names, and the value
++			 * with padding cannot extend beyond 'end'.  Check both
++			 * the padded and unpadded sizes, since the size may
++			 * overflow to 0 when adding padding.
++			 */
++			if (offs > end - value_start)
++				return -EIO;
++			value = value_start + offs;
++			if (value < (void *)e + sizeof(u32) ||
++			    size > end - value ||
++			    EXT4_XATTR_SIZE(size) > end - value)
++				return -EIO;
++		}
+ 		entry = EXT4_XATTR_NEXT(entry);
+ 	}
+ 

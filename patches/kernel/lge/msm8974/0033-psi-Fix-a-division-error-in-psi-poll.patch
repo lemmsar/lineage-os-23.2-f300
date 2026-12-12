@@ -1,0 +1,37 @@
+From 2d007d32f7e9dd45bd77fd54b5d27372fac9f906 Mon Sep 17 00:00:00 2001
+From: Johannes Weiner <hannes@cmpxchg.org>
+Date: Tue, 3 Dec 2019 13:35:24 -0500
+Subject: [PATCH 33/60] psi: Fix a division error in psi poll()
+
+commit c3466952ca1514158d7c16c9cfc48c27d5c5dc0f upstream.
+
+The psi window size is a u64 an can be up to 10 seconds right now,
+which exceeds the lower 32 bits of the variable. We currently use
+div_u64 for it, which is meant only for 32-bit divisors. The result is
+garbage pressure sampling values and even potential div0 crashes.
+
+Use div64_u64.
+
+Signed-off-by: Johannes Weiner <hannes@cmpxchg.org>
+Signed-off-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+Reviewed-by: Suren Baghdasaryan <surenb@google.com>
+Cc: Jingfeng Xie <xiejingfeng@linux.alibaba.com>
+Link: https://lkml.kernel.org/r/20191203183524.41378-3-hannes@cmpxchg.org
+(cherry picked from commit 3226658e9b5edcd7467078853c5eb3d9a3d39048)
+---
+ kernel/sched/psi.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index fcbb27d62bda0f822d71f686f2c8ba958c10abc2..b6a09e8fef4a3f9ad9e01ed219f9ca65a418daec 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -481,7 +481,7 @@ static u64 window_update(struct psi_window *win, u64 now, u64 value)
+ 		u32 remaining;
+ 
+ 		remaining = win->size - elapsed;
+-		growth += div_u64(win->prev_growth * remaining, win->size);
++		growth += div64_u64(win->prev_growth * remaining, win->size);
+ 	}
+ 
+ 	return growth;

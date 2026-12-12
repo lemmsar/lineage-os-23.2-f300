@@ -8,8 +8,7 @@
 - LineageOS builds the mainline modules (the APEXes: media codecs, Conscrypt and its CA
   certificates, networking, time zone data) from source and signs them itself, so Google Play
   system updates, Google-signed `com.google.android.*` modules, never replace them. A release is
-  the only way they get fixes. (This phone could not activate an updated APEX from /data anyway:
-  its kernel has no dm-verity, `CONFIG_DM_VERITY` is off.)
+  the only way they get fixes.
 - **Out of band**, as soon as it is ready:
   - a vulnerability under active exploitation in the bulletin;
   - a CA certificate change (a distrusted or a new root);

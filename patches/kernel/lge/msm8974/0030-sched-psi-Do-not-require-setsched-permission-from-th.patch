@@ -1,0 +1,51 @@
+From 8f3baa67a2e955198b0b0f17713bda86f7266b87 Mon Sep 17 00:00:00 2001
+From: Suren Baghdasaryan <surenb@google.com>
+Date: Mon, 29 Jul 2019 18:33:10 -0700
+Subject: [PATCH 30/60] sched/psi: Do not require setsched permission from the
+ trigger creator
+
+commit 04e048cf09d7b5fc995817cdc5ae1acd4482429c upstream.
+
+When a process creates a new trigger by writing into /proc/pressure/*
+files, permissions to write such a file should be used to determine whether
+the process is allowed to do so or not. Current implementation would also
+require such a process to have setsched capability. Setting of psi trigger
+thread's scheduling policy is an implementation detail and should not be
+exposed to the user level. Remove the permission check by using _nocheck
+version of the function.
+
+Suggested-by: Nick Kralevich <nnk@google.com>
+Signed-off-by: Suren Baghdasaryan <surenb@google.com>
+Signed-off-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+Cc: lizefan@huawei.com
+Cc: mingo@redhat.com
+Cc: akpm@linux-foundation.org
+Cc: kernel-team@android.com
+Cc: dennisszhou@gmail.com
+Cc: dennis@kernel.org
+Cc: hannes@cmpxchg.org
+Cc: axboe@kernel.dk
+Link: https://lkml.kernel.org/r/20190730013310.162367-1-surenb@google.com
+
+[Adapted to 3.4: psimon sets its own policy here, in psi_poll_worker().
+A kernel thread passes the permission check anyway; this keeps the
+call the same as upstream.]
+
+(cherry picked from commit 76b9a278582c739590ddcd665d86dd1072fd751a)
+---
+ kernel/sched/psi.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index 977c48ffebf70af0522f13044dcdd1c292184152..88bebfafcaf2e97a7d3a7328d791139d37f99192 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -619,7 +619,7 @@ static int psi_poll_worker(void *data)
+ 		.sched_priority = 1,
+ 	};
+ 
+-	sched_setscheduler(current, SCHED_FIFO, &param);
++	sched_setscheduler_nocheck(current, SCHED_FIFO, &param);
+ 
+ 	while (true) {
+ 		wait_event_interruptible(group->poll_wait,

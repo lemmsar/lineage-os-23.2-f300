@@ -1,0 +1,258 @@
+From 1e00892cdd7deebb5242f36986b263df22728000 Mon Sep 17 00:00:00 2001
+From: Christian Brauner <christian@brauner.io>
+Date: Fri, 24 May 2019 12:43:51 +0200
+Subject: [PATCH 50/60] pid: add pidfd_open()
+
+commit 32fcb426ec001cb6d5a4a195091a8486ea77e2df upstream.
+
+This adds the pidfd_open() syscall. It allows a caller to retrieve pollable
+pidfds for a process which did not get created via CLONE_PIDFD, i.e. for a
+process that is created via traditional fork()/clone() calls that is only
+referenced by a PID:
+
+int pidfd = pidfd_open(1234, 0);
+ret = pidfd_send_signal(pidfd, SIGSTOP, NULL, 0);
+
+With the introduction of pidfds through CLONE_PIDFD it is possible to
+created pidfds at process creation time.
+However, a lot of processes get created with traditional PID-based calls
+such as fork() or clone() (without CLONE_PIDFD). For these processes a
+caller can currently not create a pollable pidfd. This is a problem for
+Android's low memory killer (LMK) and service managers such as systemd.
+Both are examples of tools that want to make use of pidfds to get reliable
+notification of process exit for non-parents (pidfd polling) and race-free
+signal sending (pidfd_send_signal()). They intend to switch to this API for
+process supervision/management as soon as possible. Having no way to get
+pollable pidfds from PID-only processes is one of the biggest blockers for
+them in adopting this api. With pidfd_open() making it possible to retrieve
+pidfds for PID-based processes we enable them to adopt this api.
+
+In line with Arnd's recent changes to consolidate syscall numbers across
+architectures, I have added the pidfd_open() syscall to all architectures
+at the same time.
+
+Signed-off-by: Christian Brauner <christian@brauner.io>
+Reviewed-by: David Howells <dhowells@redhat.com>
+Reviewed-by: Oleg Nesterov <oleg@redhat.com>
+Acked-by: Arnd Bergmann <arnd@arndb.de>
+Cc: "Eric W. Biederman" <ebiederm@xmission.com>
+Cc: Kees Cook <keescook@chromium.org>
+Cc: Joel Fernandes (Google) <joel@joelfernandes.org>
+Cc: Thomas Gleixner <tglx@linutronix.de>
+Cc: Jann Horn <jannh@google.com>
+Cc: Andy Lutomirsky <luto@kernel.org>
+Cc: Andrew Morton <akpm@linux-foundation.org>
+Cc: Aleksa Sarai <cyphar@cyphar.com>
+Cc: Linus Torvalds <torvalds@linux-foundation.org>
+Cc: Al Viro <viro@zeniv.linux.org.uk>
+Cc: linux-api@vger.kernel.org
+
+[Adapted to 3.4: without CLONE_PIDFD (b3e583825266 "clone: add
+CLONE_PIDFD") there is no pidfd_fops yet, so it is added here with
+pidfd_release() only, in kernel/pid.c, and pidfd_send_signal() learns to
+take these files as that commit made it do. 3.4 has no PIDTYPE_TGID: the
+task behind the pid must be a thread-group leader. ARM syscall 434.]
+
+(cherry picked from commit bcd226b961bcec30a7396b66cf1076ae49000eac)
+---
+ arch/arm/include/asm/unistd.h |  1 +
+ arch/arm/kernel/calls.S       |  2 +-
+ include/linux/pid.h           |  2 +
+ include/linux/syscalls.h      |  1 +
+ kernel/pid.c                  | 84 +++++++++++++++++++++++++++++++++++
+ kernel/signal.c               | 10 ++++-
+ kernel/sys_ni.c               |  1 +
+ 7 files changed, 99 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/include/asm/unistd.h b/arch/arm/include/asm/unistd.h
+index 76856e50dcf15aa4ddbaaf47b49d6b4d5c2e4fc8..cf9824e4dde4743dcde1cc7713aac09a7243cbee 100644
+--- a/arch/arm/include/asm/unistd.h
++++ b/arch/arm/include/asm/unistd.h
+@@ -414,6 +414,7 @@
+ #define __NR_memfd_create		(__NR_SYSCALL_BASE+385)
+ #define __NR_bpf                        (__NR_SYSCALL_BASE+386)
+ #define __NR_pidfd_send_signal			(__NR_SYSCALL_BASE+424)
++#define __NR_pidfd_open				(__NR_SYSCALL_BASE+434)
+ #define __NR_close_range				(__NR_SYSCALL_BASE+436)
+ #define __NR_epoll_pwait2				(__NR_SYSCALL_BASE+441)
+ 
+diff --git a/arch/arm/kernel/calls.S b/arch/arm/kernel/calls.S
+index e2dec4919dcef32f7a22169e745675af018b8d76..f186dc05872af767443ee431506588f9a052bf47 100644
+--- a/arch/arm/kernel/calls.S
++++ b/arch/arm/kernel/calls.S
+@@ -445,7 +445,7 @@
+ 		CALL(sys_ni_syscall)
+ 		CALL(sys_ni_syscall)
+ 		CALL(sys_ni_syscall)
+-		CALL(sys_ni_syscall)
++		CALL(sys_pidfd_open)
+ /* 435 */	CALL(sys_ni_syscall)
+ 		CALL(sys_close_range)
+ 		CALL(sys_ni_syscall)
+diff --git a/include/linux/pid.h b/include/linux/pid.h
+index 3261ef901fe9def05908171a8a749938b2523620..aab4d62d0493785dd9964efcacf4ffaf5070f361 100644
+--- a/include/linux/pid.h
++++ b/include/linux/pid.h
+@@ -82,6 +82,8 @@ static inline struct pid *get_pid(struct pid *pid)
+ }
+ 
+ extern void put_pid(struct pid *pid);
++
++extern const struct file_operations pidfd_fops;
+ extern struct task_struct *pid_task(struct pid *pid, enum pid_type);
+ extern struct task_struct *get_pid_task(struct pid *pid, enum pid_type);
+ 
+diff --git a/include/linux/syscalls.h b/include/linux/syscalls.h
+index 7728ea3fda19b084ed3043a3a806103e476b9dda..45d949395dc2f5992e85a0ff922eb483ee49f333 100644
+--- a/include/linux/syscalls.h
++++ b/include/linux/syscalls.h
+@@ -527,6 +527,7 @@ asmlinkage long sys_close_range(unsigned int fd, unsigned int max_fd,
+ asmlinkage long sys_pidfd_send_signal(int pidfd, int sig,
+ 				       siginfo_t __user *info,
+ 				       unsigned int flags);
++asmlinkage long sys_pidfd_open(pid_t pid, unsigned int flags);
+ asmlinkage long sys_access(const char __user *filename, int mode);
+ asmlinkage long sys_vhangup(void);
+ asmlinkage long sys_chown(const char __user *filename,
+diff --git a/kernel/pid.c b/kernel/pid.c
+index 4f1cd9175f85b0eb383ee32977d1fcadec873665..eacd55ae35cdd19bad4465fea143295e8b496abb 100644
+--- a/kernel/pid.c
++++ b/kernel/pid.c
+@@ -36,6 +36,8 @@
+ #include <linux/pid_namespace.h>
+ #include <linux/init_task.h>
+ #include <linux/syscalls.h>
++#include <linux/anon_inodes.h>
++#include <linux/file.h>
+ 
+ #define pid_hashfn(nr, ns)	\
+ 	hash_long((unsigned long)nr + (unsigned long)ns, pidhash_shift)
+@@ -540,6 +542,88 @@ struct pid *find_ge_pid(int nr, struct pid_namespace *ns)
+  * machine.  From a minimum of 16 slots up to 4096 slots at one gigabyte or
+  * more.
+  */
++static int pidfd_release(struct inode *inode, struct file *file)
++{
++	struct pid *pid = file->private_data;
++
++	file->private_data = NULL;
++	put_pid(pid);
++	return 0;
++}
++
++const struct file_operations pidfd_fops = {
++	.release = pidfd_release,
++};
++
++/**
++ * pidfd_create() - Create a new pid file descriptor.
++ *
++ * @pid:  struct pid that the pidfd will reference
++ *
++ * This creates a new pid file descriptor with the O_CLOEXEC flag set.
++ *
++ * Note, that this function can only be called after the fd table has
++ * been unshared to avoid leaking the pidfd to the new process.
++ *
++ * Return: On success, a cloexec pidfd is returned.
++ *         On error, a negative errno number will be returned.
++ */
++static int pidfd_create(struct pid *pid)
++{
++	int fd;
++
++	fd = anon_inode_getfd("[pidfd]", &pidfd_fops, get_pid(pid),
++			      O_RDWR | O_CLOEXEC);
++	if (fd < 0)
++		put_pid(pid);
++
++	return fd;
++}
++
++/**
++ * pidfd_open() - Open new pid file descriptor.
++ *
++ * @pid:   pid for which to retrieve a pidfd
++ * @flags: flags to pass
++ *
++ * This creates a new pid file descriptor with the O_CLOEXEC flag set for
++ * the process identified by @pid. Currently, the process identified by
++ * @pid must be a thread-group leader. This restriction currently exists
++ * for all aspects of pidfds including pidfd creation (CLONE_PIDFD cannot
++ * be used with CLONE_THREAD) and pidfd polling (only supports thread group
++ * leaders).
++ *
++ * Return: On success, a cloexec pidfd is returned.
++ *         On error, a negative errno number will be returned.
++ */
++SYSCALL_DEFINE2(pidfd_open, pid_t, pid, unsigned int, flags)
++{
++	int fd, ret;
++	struct pid *p;
++	struct task_struct *task;
++
++	if (flags)
++		return -EINVAL;
++
++	if (pid <= 0)
++		return -EINVAL;
++
++	p = find_get_pid(pid);
++	if (!p)
++		return -ESRCH;
++
++	ret = 0;
++	rcu_read_lock();
++	task = pid_task(p, PIDTYPE_PID);
++	if (!task || !thread_group_leader(task))
++		ret = -EINVAL;
++	rcu_read_unlock();
++
++	fd = ret ?: pidfd_create(p);
++	put_pid(p);
++	return fd;
++}
++
+ void __init pidhash_init(void)
+ {
+ 	unsigned int i, pidhash_size;
+diff --git a/kernel/signal.c b/kernel/signal.c
+index ada015137fded01bab503b7d029ac2e7cddaef15..879cb4018398a9f92d5926cdf14f4cc09bd41d56 100644
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -2850,6 +2850,14 @@ SYSCALL_DEFINE2(kill, pid_t, pid, int, sig)
+ }
+ 
+ #ifdef CONFIG_PROC_FS
++static struct pid *pidfd_to_pid(const struct file *file)
++{
++	if (file->f_op == &pidfd_fops)
++		return file->private_data;
++
++	return tgid_pidfd_to_pid(file);
++}
++
+ /*
+  * Verify that the signaler and signalee either are in the same pid namespace
+  * or that the signaler's pid namespace is an ancestor of the signalee's pid
+@@ -2907,7 +2915,7 @@ SYSCALL_DEFINE4(pidfd_send_signal, int, pidfd, int, sig,
+ 		return -EBADF;
+ 
+ 	/* Is this a pidfd? */
+-	pid = tgid_pidfd_to_pid(file);
++	pid = pidfd_to_pid(file);
+ 	if (IS_ERR(pid)) {
+ 		ret = PTR_ERR(pid);
+ 		goto err;
+diff --git a/kernel/sys_ni.c b/kernel/sys_ni.c
+index ef3afdd07f9a7af54dba6294d2dad628ae675e7b..a1b996f964b3891eb2fb7fa1f855c6aa7efd49a4 100644
+--- a/kernel/sys_ni.c
++++ b/kernel/sys_ni.c
+@@ -193,6 +193,7 @@ cond_syscall(sys_eventfd);
+ cond_syscall(sys_eventfd2);
+ cond_syscall(sys_memfd_create);
+ cond_syscall(sys_pidfd_send_signal);
++cond_syscall(sys_pidfd_open);
+ 
+ /* performance counters: */
+ cond_syscall(sys_perf_event_open);

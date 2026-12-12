@@ -1,0 +1,203 @@
+From e8a5f4890a459fead9b72bc82c17f35810991af7 Mon Sep 17 00:00:00 2001
+From: Johannes Weiner <hannes@cmpxchg.org>
+Date: Fri, 26 Oct 2018 15:06:16 -0700
+Subject: [PATCH 15/60] sched: loadavg: make calc_load_n() public
+
+commit 5c54f5b9edb1aa2eabbb1091c458f1b6776a1896 upstream.
+
+It's going to be used in a later patch. Keep the churn separate.
+
+Link: http://lkml.kernel.org/r/20180828172258.3185-6-hannes@cmpxchg.org
+Signed-off-by: Johannes Weiner <hannes@cmpxchg.org>
+Acked-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+Tested-by: Suren Baghdasaryan <surenb@google.com>
+Tested-by: Daniel Drake <drake@endlessm.com>
+Cc: Christopher Lameter <cl@linux.com>
+Cc: Ingo Molnar <mingo@redhat.com>
+Cc: Johannes Weiner <jweiner@fb.com>
+Cc: Mike Galbraith <efault@gmx.de>
+Cc: Peter Enderborg <peter.enderborg@sony.com>
+Cc: Randy Dunlap <rdunlap@infradead.org>
+Cc: Shakeel Butt <shakeelb@google.com>
+Cc: Tejun Heo <tj@kernel.org>
+Cc: Vinayak Menon <vinmenon@codeaurora.org>
+Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
+Signed-off-by: Linus Torvalds <torvalds@linux-foundation.org>
+
+[Adapted to 3.4: the functions are in kernel/sched/core.c and leave its
+CONFIG_NO_HZ section; the declaration goes into include/linux/sched.h.]
+
+(cherry picked from commit e1cb133201830c4ee1fc442e8f014c51dbe95ff8)
+---
+ include/linux/sched.h |   3 +
+ kernel/sched/core.c   | 136 +++++++++++++++++++++---------------------
+ 2 files changed, 71 insertions(+), 68 deletions(-)
+
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index fe9de0b8c74b7855120ab3df0c6a15ac9ca25f41..fcf545b2da4dad13f1cb9a49847cae5bd373baa2 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -139,6 +139,9 @@ calc_load(unsigned long load, unsigned long exp, unsigned long active)
+ 	return load >> FSHIFT;
+ }
+ 
++extern unsigned long calc_load_n(unsigned long load, unsigned long exp,
++				 unsigned long active, unsigned int n);
++
+ #define LOAD_INT(x) ((x) >> FSHIFT)
+ #define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
+ 
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+index efb39d89e7a0b9e0d83bac3f1d580c71e7927d5b..c91af31fcfeab10bfff8f21957f91e3882318e29 100644
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -2303,6 +2303,74 @@ static long calc_load_fold_active(struct rq *this_rq)
+ 	return delta;
+ }
+ 
++/**
++ * fixed_power_int - compute: x^n, in O(log n) time
++ *
++ * @x:         base of the power
++ * @frac_bits: fractional bits of @x
++ * @n:         power to raise @x to.
++ *
++ * By exploiting the relation between the definition of the natural power
++ * function: x^n := x*x*...*x (x multiplied by itself for n times), and
++ * the binary encoding of numbers used by computers: n := \Sum n_i * 2^i,
++ * (where: n_i \elem {0, 1}, the binary vector representing n),
++ * we find: x^n := x^(\Sum n_i * 2^i) := \Prod x^(n_i * 2^i), which is
++ * of course trivially computable in O(log_2 n), the length of our binary
++ * vector.
++ */
++static unsigned long
++fixed_power_int(unsigned long x, unsigned int frac_bits, unsigned int n)
++{
++	unsigned long result = 1UL << frac_bits;
++
++	if (n) for (;;) {
++		if (n & 1) {
++			result *= x;
++			result += 1UL << (frac_bits - 1);
++			result >>= frac_bits;
++		}
++		n >>= 1;
++		if (!n)
++			break;
++		x *= x;
++		x += 1UL << (frac_bits - 1);
++		x >>= frac_bits;
++	}
++
++	return result;
++}
++
++/*
++ * a1 = a0 * e + a * (1 - e)
++ *
++ * a2 = a1 * e + a * (1 - e)
++ *    = (a0 * e + a * (1 - e)) * e + a * (1 - e)
++ *    = a0 * e^2 + a * (1 - e) * (1 + e)
++ *
++ * a3 = a2 * e + a * (1 - e)
++ *    = (a0 * e^2 + a * (1 - e) * (1 + e)) * e + a * (1 - e)
++ *    = a0 * e^3 + a * (1 - e) * (1 + e + e^2)
++ *
++ *  ...
++ *
++ * an = a0 * e^n + a * (1 - e) * (1 + e + ... + e^n-1) [1]
++ *    = a0 * e^n + a * (1 - e) * (1 - e^n)/(1 - e)
++ *    = a0 * e^n + a * (1 - e^n)
++ *
++ * [1] application of the geometric series:
++ *
++ *              n         1 - x^(n+1)
++ *     S_n := \Sum x^i = -------------
++ *             i=0          1 - x
++ */
++unsigned long
++calc_load_n(unsigned long load, unsigned long exp,
++	    unsigned long active, unsigned int n)
++{
++
++	return calc_load(load, fixed_power_int(exp, FSHIFT, n), active);
++}
++
+ #ifdef CONFIG_NO_HZ
+ /*
+  * Handle NO_HZ for the global load-average.
+@@ -2421,74 +2489,6 @@ static long calc_load_fold_idle(void)
+ 	return delta;
+ }
+ 
+-/**
+- * fixed_power_int - compute: x^n, in O(log n) time
+- *
+- * @x:         base of the power
+- * @frac_bits: fractional bits of @x
+- * @n:         power to raise @x to.
+- *
+- * By exploiting the relation between the definition of the natural power
+- * function: x^n := x*x*...*x (x multiplied by itself for n times), and
+- * the binary encoding of numbers used by computers: n := \Sum n_i * 2^i,
+- * (where: n_i \elem {0, 1}, the binary vector representing n),
+- * we find: x^n := x^(\Sum n_i * 2^i) := \Prod x^(n_i * 2^i), which is
+- * of course trivially computable in O(log_2 n), the length of our binary
+- * vector.
+- */
+-static unsigned long
+-fixed_power_int(unsigned long x, unsigned int frac_bits, unsigned int n)
+-{
+-	unsigned long result = 1UL << frac_bits;
+-
+-	if (n) for (;;) {
+-		if (n & 1) {
+-			result *= x;
+-			result += 1UL << (frac_bits - 1);
+-			result >>= frac_bits;
+-		}
+-		n >>= 1;
+-		if (!n)
+-			break;
+-		x *= x;
+-		x += 1UL << (frac_bits - 1);
+-		x >>= frac_bits;
+-	}
+-
+-	return result;
+-}
+-
+-/*
+- * a1 = a0 * e + a * (1 - e)
+- *
+- * a2 = a1 * e + a * (1 - e)
+- *    = (a0 * e + a * (1 - e)) * e + a * (1 - e)
+- *    = a0 * e^2 + a * (1 - e) * (1 + e)
+- *
+- * a3 = a2 * e + a * (1 - e)
+- *    = (a0 * e^2 + a * (1 - e) * (1 + e)) * e + a * (1 - e)
+- *    = a0 * e^3 + a * (1 - e) * (1 + e + e^2)
+- *
+- *  ...
+- *
+- * an = a0 * e^n + a * (1 - e) * (1 + e + ... + e^n-1) [1]
+- *    = a0 * e^n + a * (1 - e) * (1 - e^n)/(1 - e)
+- *    = a0 * e^n + a * (1 - e^n)
+- *
+- * [1] application of the geometric series:
+- *
+- *              n         1 - x^(n+1)
+- *     S_n := \Sum x^i = -------------
+- *             i=0          1 - x
+- */
+-static unsigned long
+-calc_load_n(unsigned long load, unsigned long exp,
+-	    unsigned long active, unsigned int n)
+-{
+-
+-	return calc_load(load, fixed_power_int(exp, FSHIFT, n), active);
+-}
+-
+ /*
+  * NO_HZ can leave us missing all per-cpu ticks calling
+  * calc_load_account_active(), but since an idle CPU folds its delta into

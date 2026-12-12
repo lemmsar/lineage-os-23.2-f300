@@ -1,0 +1,193 @@
+From 68b2701a67a26d3086d7b2b5c63d699e756be9f4 Mon Sep 17 00:00:00 2001
+From: Johannes Weiner <hannes@cmpxchg.org>
+Date: Fri, 26 Oct 2018 15:06:11 -0700
+Subject: [PATCH 14/60] sched: loadavg: consolidate LOAD_INT, LOAD_FRAC,
+ CALC_LOAD
+
+commit 8508cf3ffad4defa202b303e5b6379efc4cd9054 upstream.
+
+There are several definitions of those functions/macros in places that
+mess with fixed-point load averages.  Provide an official version.
+
+[akpm@linux-foundation.org: fix missed conversion in block/blk-iolatency.c]
+Link: http://lkml.kernel.org/r/20180828172258.3185-5-hannes@cmpxchg.org
+Signed-off-by: Johannes Weiner <hannes@cmpxchg.org>
+Acked-by: Peter Zijlstra (Intel) <peterz@infradead.org>
+Tested-by: Suren Baghdasaryan <surenb@google.com>
+Tested-by: Daniel Drake <drake@endlessm.com>
+Cc: Christopher Lameter <cl@linux.com>
+Cc: Ingo Molnar <mingo@redhat.com>
+Cc: Johannes Weiner <jweiner@fb.com>
+Cc: Mike Galbraith <efault@gmx.de>
+Cc: Peter Enderborg <peter.enderborg@sony.com>
+Cc: Randy Dunlap <rdunlap@infradead.org>
+Cc: Shakeel Butt <shakeelb@google.com>
+Cc: Tejun Heo <tj@kernel.org>
+Cc: Vinayak Menon <vinmenon@codeaurora.org>
+Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
+Signed-off-by: Linus Torvalds <torvalds@linux-foundation.org>
+
+[Adapted to 3.4: the definitions go into include/linux/sched.h, which
+holds the loadavg constants here. calc_load() keeps the rounding of this
+kernel's version, so /proc/loadavg does not change. block/blk-iolatency.c
+does not exist here. Needed by the PSI backport that follows.]
+
+(cherry picked from commit 7323fe080aa74205e6e228505238201dc266d775)
+---
+ .../powerpc/platforms/cell/cpufreq_spudemand.c |  2 +-
+ arch/powerpc/platforms/cell/spufs/sched.c      |  9 +++------
+ arch/s390/appldata/appldata_os.c               |  3 ---
+ drivers/cpuidle/governors/menu.c               |  3 ---
+ fs/proc/loadavg.c                              |  3 ---
+ include/linux/sched.h                          | 18 ++++++++++++++----
+ kernel/debug/kdb/kdb_main.c                    |  2 --
+ kernel/sched/core.c                            | 12 ------------
+ 8 files changed, 18 insertions(+), 34 deletions(-)
+
+diff --git a/arch/powerpc/platforms/cell/cpufreq_spudemand.c b/arch/powerpc/platforms/cell/cpufreq_spudemand.c
+index 23bc9db4317e80a869c3a47074ef20b0b08f6c02..5fe8c05fd6deec2b9569cb484b384d3e3255b6c9 100644
+--- a/arch/powerpc/platforms/cell/cpufreq_spudemand.c
++++ b/arch/powerpc/platforms/cell/cpufreq_spudemand.c
+@@ -48,7 +48,7 @@ static int calc_freq(struct spu_gov_info_struct *info)
+ 	cpu = info->policy->cpu;
+ 	busy_spus = atomic_read(&cbe_spu_info[cpu_to_node(cpu)].busy_spus);
+ 
+-	CALC_LOAD(info->busy_spus, EXP, busy_spus * FIXED_1);
++	info->busy_spus = calc_load(info->busy_spus, EXP, busy_spus * FIXED_1);
+ 	pr_debug("cpu %d: busy_spus=%d, info->busy_spus=%ld\n",
+ 			cpu, busy_spus, info->busy_spus);
+ 
+diff --git a/arch/powerpc/platforms/cell/spufs/sched.c b/arch/powerpc/platforms/cell/spufs/sched.c
+index 965d381abd75c100bcb88c71ff6fb1f9b4e3ad6b..2cb358068391cad612dad3f69e66e512b2726407 100644
+--- a/arch/powerpc/platforms/cell/spufs/sched.c
++++ b/arch/powerpc/platforms/cell/spufs/sched.c
+@@ -986,9 +986,9 @@ static void spu_calc_load(void)
+ 	unsigned long active_tasks; /* fixed-point */
+ 
+ 	active_tasks = count_active_contexts() * FIXED_1;
+-	CALC_LOAD(spu_avenrun[0], EXP_1, active_tasks);
+-	CALC_LOAD(spu_avenrun[1], EXP_5, active_tasks);
+-	CALC_LOAD(spu_avenrun[2], EXP_15, active_tasks);
++	spu_avenrun[0] = calc_load(spu_avenrun[0], EXP_1, active_tasks);
++	spu_avenrun[1] = calc_load(spu_avenrun[1], EXP_5, active_tasks);
++	spu_avenrun[2] = calc_load(spu_avenrun[2], EXP_15, active_tasks);
+ }
+ 
+ static void spusched_wake(unsigned long data)
+@@ -1072,9 +1072,6 @@ void spuctx_switch_state(struct spu_context *ctx,
+ 	}
+ }
+ 
+-#define LOAD_INT(x) ((x) >> FSHIFT)
+-#define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
+-
+ static int show_spu_loadavg(struct seq_file *s, void *private)
+ {
+ 	int a, b, c;
+diff --git a/arch/s390/appldata/appldata_os.c b/arch/s390/appldata/appldata_os.c
+index 4de031d6b76cf8a8662d12f0c6858c590a3a70ba..4240d4205aa6973ca5e109d689d6f1a6b6c54465 100644
+--- a/arch/s390/appldata/appldata_os.c
++++ b/arch/s390/appldata/appldata_os.c
+@@ -25,9 +25,6 @@
+ #include "appldata.h"
+ 
+ 
+-#define LOAD_INT(x) ((x) >> FSHIFT)
+-#define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
+-
+ /*
+  * OS data
+  *
+diff --git a/drivers/cpuidle/governors/menu.c b/drivers/cpuidle/governors/menu.c
+index ec38843f4d55b84726e5b08920864f38eb460f61..1f893dda8a6e3d63522c8e4ffa2617b2278f4e68 100644
+--- a/drivers/cpuidle/governors/menu.c
++++ b/drivers/cpuidle/governors/menu.c
+@@ -123,9 +123,6 @@ struct menu_device {
+ };
+ 
+ 
+-#define LOAD_INT(x) ((x) >> FSHIFT)
+-#define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
+-
+ static inline int which_bucket(unsigned int duration)
+ {
+ 	int bucket = 0;
+diff --git a/fs/proc/loadavg.c b/fs/proc/loadavg.c
+index 1afa4dd4cae24167a0c4e3f47137a13cf8a6d199..fbdbb27f2b6a47a412f7c2d3ab3ee6830c4053cc 100644
+--- a/fs/proc/loadavg.c
++++ b/fs/proc/loadavg.c
+@@ -7,9 +7,6 @@
+ #include <linux/seqlock.h>
+ #include <linux/time.h>
+ 
+-#define LOAD_INT(x) ((x) >> FSHIFT)
+-#define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
+-
+ static int loadavg_proc_show(struct seq_file *m, void *v)
+ {
+ 	unsigned long avnrun[3];
+diff --git a/include/linux/sched.h b/include/linux/sched.h
+index ee67ad0a3e36188f7387f3db85630d239c9fbecd..fe9de0b8c74b7855120ab3df0c6a15ac9ca25f41 100644
+--- a/include/linux/sched.h
++++ b/include/linux/sched.h
+@@ -127,10 +127,20 @@ extern void get_avenrun(unsigned long *loads, unsigned long offset, int shift);
+ #define EXP_5		2014		/* 1/exp(5sec/5min) */
+ #define EXP_15		2037		/* 1/exp(5sec/15min) */
+ 
+-#define CALC_LOAD(load,exp,n) \
+-	load *= exp; \
+-	load += n*(FIXED_1-exp); \
+-	load >>= FSHIFT;
++/*
++ * a1 = a0 * e + a * (1 - e)
++ */
++static inline unsigned long
++calc_load(unsigned long load, unsigned long exp, unsigned long active)
++{
++	load *= exp;
++	load += active * (FIXED_1 - exp);
++	load += 1UL << (FSHIFT - 1);
++	return load >> FSHIFT;
++}
++
++#define LOAD_INT(x) ((x) >> FSHIFT)
++#define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
+ 
+ extern unsigned long total_forks;
+ extern int nr_threads;
+diff --git a/kernel/debug/kdb/kdb_main.c b/kernel/debug/kdb/kdb_main.c
+index d1342c2514d3ee2860fe33033a1797d63c737252..83fbad3c3a8cf6e4a2a36b84ef92fe9c5ad515af 100644
+--- a/kernel/debug/kdb/kdb_main.c
++++ b/kernel/debug/kdb/kdb_main.c
+@@ -2586,8 +2586,6 @@ static int kdb_summary(int argc, const char **argv)
+ 
+ 	/* lifted from fs/proc/proc_misc.c::loadavg_read_proc() */
+ 
+-#define LOAD_INT(x) ((x) >> FSHIFT)
+-#define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
+ 	kdb_printf("load avg   %ld.%02ld %ld.%02ld %ld.%02ld\n",
+ 		LOAD_INT(val.loads[0]), LOAD_FRAC(val.loads[0]),
+ 		LOAD_INT(val.loads[1]), LOAD_FRAC(val.loads[1]),
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+index 545ded0360c37598bbdcca4cc05e87bcd9c7e877..efb39d89e7a0b9e0d83bac3f1d580c71e7927d5b 100644
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -2303,18 +2303,6 @@ static long calc_load_fold_active(struct rq *this_rq)
+ 	return delta;
+ }
+ 
+-/*
+- * a1 = a0 * e + a * (1 - e)
+- */
+-static unsigned long
+-calc_load(unsigned long load, unsigned long exp, unsigned long active)
+-{
+-	load *= exp;
+-	load += active * (FIXED_1 - exp);
+-	load += 1UL << (FSHIFT - 1);
+-	return load >> FSHIFT;
+-}
+-
+ #ifdef CONFIG_NO_HZ
+ /*
+  * Handle NO_HZ for the global load-average.

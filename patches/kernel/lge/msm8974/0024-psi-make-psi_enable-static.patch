@@ -1,0 +1,36 @@
+From 75384860ce9d96d35c5f1f6d1ab3e9b721078018 Mon Sep 17 00:00:00 2001
+From: Suren Baghdasaryan <surenb@google.com>
+Date: Tue, 14 May 2019 15:40:59 -0700
+Subject: [PATCH 24/60] psi: make psi_enable static
+
+commit 9289c5e6a78a5a9397df5fa60eb82b105abcfecf upstream.
+
+psi_enable is not used outside of psi.c, make it static.
+
+Link: http://lkml.kernel.org/r/20190319235619.260832-3-surenb@google.com
+Signed-off-by: Suren Baghdasaryan <surenb@google.com>
+Suggested-by: Andrew Morton <akpm@linux-foundation.org>
+Acked-by: Johannes Weiner <hannes@cmpxchg.org>
+Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
+Signed-off-by: Linus Torvalds <torvalds@linux-foundation.org>
+(cherry picked from commit 6d1e8dafefacad948bb8ae28ad410d7dd090cf8a)
+---
+ kernel/sched/psi.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/kernel/sched/psi.c b/kernel/sched/psi.c
+index 2e69d4df0a315cbf9f798fc5e464fccb666a50ae..2a9d87d9266144cad435e6fc128ac1c28bb8fa46 100644
+--- a/kernel/sched/psi.c
++++ b/kernel/sched/psi.c
+@@ -139,9 +139,9 @@ static int psi_bug __read_mostly;
+ struct static_key psi_disabled = STATIC_KEY_INIT_FALSE;
+ 
+ #ifdef CONFIG_PSI_DEFAULT_DISABLED
+-bool psi_enable;
++static bool psi_enable;
+ #else
+-bool psi_enable = true;
++static bool psi_enable = true;
+ #endif
+ static int __init setup_psi(char *str)
+ {

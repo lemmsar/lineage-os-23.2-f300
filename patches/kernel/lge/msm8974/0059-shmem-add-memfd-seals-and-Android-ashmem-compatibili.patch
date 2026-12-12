@@ -1,0 +1,437 @@
+From 8dec5e6778ab8264a901d9a647e730c27a4458ff Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sat, 12 Dec 2026 03:44:36 +0900
+Subject: [PATCH 59/60] shmem: add memfd seals and Android ashmem compatibility
+ ioctls
+
+Port the file sealing interface introduced in 40e041a2c858 and the later F_SEAL_FUTURE_WRITE mapping semantics. Serialize writable mappings with seals before the 3.4 vma_merge fast path. Check write, growth, truncation, hole punching, shared mappings and outstanding page references. Handle ashmem compatibility queries on memfd inodes.
+---
+ fs/fcntl.c               |   5 ++
+ fs/inode.c               |   1 +
+ include/linux/ashmem.h   |   1 +
+ include/linux/fcntl.h    |   8 ++
+ include/linux/fs.h       |   4 +-
+ include/linux/shmem_fs.h |  16 ++++
+ kernel/fork.c            |   4 +-
+ mm/mmap.c                |  32 ++++++--
+ mm/shmem.c               | 157 +++++++++++++++++++++++++++++++++++++++
+ 9 files changed, 219 insertions(+), 9 deletions(-)
+
+diff --git a/fs/fcntl.c b/fs/fcntl.c
+index ea3826d07a5bccac4c9558c394bea4f38705065e..c4a604af6c015a94ad246c61c26dfcebb183b665 100644
+--- a/fs/fcntl.c
++++ b/fs/fcntl.c
+@@ -9,6 +9,7 @@
+ #include <linux/mm.h>
+ #include <linux/fs.h>
+ #include <linux/file.h>
++#include <linux/shmem_fs.h>
+ #include <linux/fdtable.h>
+ #include <linux/capability.h>
+ #include <linux/dnotify.h>
+@@ -429,6 +430,10 @@ static long do_fcntl(int fd, unsigned int cmd, unsigned long arg,
+ 	case F_NOTIFY:
+ 		err = fcntl_dirnotify(fd, filp, arg);
+ 		break;
++	case F_ADD_SEALS:
++	case F_GET_SEALS:
++		err = shmem_fcntl(filp, cmd, arg);
++		break;
+ 	case F_SETPIPE_SZ:
+ 	case F_GETPIPE_SZ:
+ 		err = pipe_fcntl(filp, cmd, arg);
+diff --git a/fs/inode.c b/fs/inode.c
+index 796363680bcb93d2893edd833fe72003fd8c4e2a..d203d0ac665057894e9a908bc89a43d8286358dc 100644
+--- a/fs/inode.c
++++ b/fs/inode.c
+@@ -164,6 +164,7 @@ int inode_init_always(struct super_block *sb, struct inode *inode)
+ 
+ 	mapping->a_ops = &empty_aops;
+ 	mapping->host = inode;
++	atomic_set(&mapping->i_mmap_writable, 0);
+ #ifdef CONFIG_WORKINGSET
+ 	mapping->workingset_id = 0;
+ #endif
+diff --git a/include/linux/ashmem.h b/include/linux/ashmem.h
+index 85b5b686341aaf85e5eca2a0d6387089fd9028ea..614e57450bd178bbf3fc5a3238a9a2dc2fa0c030 100644
+--- a/include/linux/ashmem.h
++++ b/include/linux/ashmem.h
+@@ -34,6 +34,7 @@ struct ashmem_pin {
+ 
+ #define __ASHMEMIOC		0x77
+ 
++#define ASHMEM_GET_FILE_ID	_IOR(__ASHMEMIOC, 11, unsigned long)
+ #define ASHMEM_SET_NAME		_IOW(__ASHMEMIOC, 1, char[ASHMEM_NAME_LEN])
+ #define ASHMEM_GET_NAME		_IOR(__ASHMEMIOC, 2, char[ASHMEM_NAME_LEN])
+ #define ASHMEM_SET_SIZE		_IOW(__ASHMEMIOC, 3, size_t)
+diff --git a/include/linux/fcntl.h b/include/linux/fcntl.h
+index f550f894ba15edabd684bd7aa5bdcac3f4df257e..dce102e71e06dc99ec594586b9482148059f6e64 100644
+--- a/include/linux/fcntl.h
++++ b/include/linux/fcntl.h
+@@ -27,6 +27,14 @@
+ #define F_SETPIPE_SZ	(F_LINUX_SPECIFIC_BASE + 7)
+ #define F_GETPIPE_SZ	(F_LINUX_SPECIFIC_BASE + 8)
+ 
++#define F_ADD_SEALS	(F_LINUX_SPECIFIC_BASE + 9)
++#define F_GET_SEALS	(F_LINUX_SPECIFIC_BASE + 10)
++#define F_SEAL_SEAL		0x0001
++#define F_SEAL_SHRINK		0x0002
++#define F_SEAL_GROW		0x0004
++#define F_SEAL_WRITE		0x0008
++#define F_SEAL_FUTURE_WRITE	0x0010
++
+ /*
+  * Types of directory notifications that may be requested.
+  */
+diff --git a/include/linux/fs.h b/include/linux/fs.h
+index 11acacbe6bdfeb01040166638a0298109c98ced4..4d507bdaffa13815b1e6035f122ff410b11d3a41 100644
+--- a/include/linux/fs.h
++++ b/include/linux/fs.h
+@@ -691,7 +691,7 @@ struct address_space {
+ 	struct inode		*host;		/* owner: inode, block_device */
+ 	struct radix_tree_root	page_tree;	/* radix tree of all pages */
+ 	spinlock_t		tree_lock;	/* and lock protecting it */
+-	unsigned int		i_mmap_writable;/* count VM_SHARED mappings */
++	atomic_t		i_mmap_writable;/* count VM_SHARED mappings */
+ 	struct prio_tree_root	i_mmap;		/* tree of private and shared mappings */
+ 	struct list_head	i_mmap_nonlinear;/*list VM_NONLINEAR mappings */
+ 	struct mutex		i_mmap_mutex;	/* protect tree, count, list */
+@@ -776,7 +776,7 @@ static inline int mapping_mapped(struct address_space *mapping)
+  */
+ static inline int mapping_writably_mapped(struct address_space *mapping)
+ {
+-	return mapping->i_mmap_writable != 0;
++	return atomic_read(&mapping->i_mmap_writable) > 0;
+ }
+ 
+ /*
+diff --git a/include/linux/shmem_fs.h b/include/linux/shmem_fs.h
+index 79ab2555b3b014ce75c780c7f149af2c5ead53fa..b288ffa8e495d00c682770dbc5b6dcb7a511336b 100644
+--- a/include/linux/shmem_fs.h
++++ b/include/linux/shmem_fs.h
+@@ -10,6 +10,8 @@
+ 
+ struct shmem_inode_info {
+ 	spinlock_t		lock;
++	unsigned int		seals;
++	bool			memfd;
+ 	unsigned long		flags;
+ 	unsigned long		alloced;	/* data pages alloced to file */
+ 	union {
+@@ -42,6 +44,20 @@ static inline struct shmem_inode_info *SHMEM_I(struct inode *inode)
+ /*
+  * Functions in mm/shmem.c called directly from elsewhere:
+  */
++#ifdef CONFIG_TMPFS
++long shmem_fcntl(struct file *file, unsigned int cmd, unsigned long arg);
++int shmem_prepare_mmap(struct file *file, vm_flags_t *flags);
++#else
++static inline long shmem_fcntl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	return -EINVAL;
++}
++static inline int shmem_prepare_mmap(struct file *file, vm_flags_t *flags)
++{
++	return 0;
++}
++#endif
++
+ extern int shmem_init(void);
+ extern int shmem_fill_super(struct super_block *sb, void *data, int silent);
+ extern struct file *shmem_file_setup(const char *name,
+diff --git a/kernel/fork.c b/kernel/fork.c
+index 985d22d0201fcf40b42378225361ab8ef7dcb2d8..1840cbbf1feac8301ac45a71d39c0397e4ed0c52 100644
+--- a/kernel/fork.c
++++ b/kernel/fork.c
+@@ -421,8 +421,8 @@ static int dup_mmap(struct mm_struct *mm, struct mm_struct *oldmm)
+ 			if (tmp->vm_flags & VM_DENYWRITE)
+ 				atomic_dec(&inode->i_writecount);
+ 			mutex_lock(&mapping->i_mmap_mutex);
+-			if (tmp->vm_flags & VM_SHARED)
+-				mapping->i_mmap_writable++;
++			if ((tmp->vm_flags & (VM_SHARED | VM_MAYWRITE)) == (VM_SHARED | VM_MAYWRITE))
++				atomic_inc(&mapping->i_mmap_writable);
+ 			flush_dcache_mmap_lock(mapping);
+ 			/* insert tmp into the share list, just after mpnt */
+ 			vma_prio_tree_add(tmp, mpnt);
+diff --git a/mm/mmap.c b/mm/mmap.c
+index 206f87c43fab49ba312ef969946a07a7bccd9610..ec3af434e42c921b806656b08d450211c3b8c148 100644
+--- a/mm/mmap.c
++++ b/mm/mmap.c
+@@ -12,6 +12,7 @@
+ #include <linux/mm.h>
+ #include <linux/shm.h>
+ #include <linux/mman.h>
++#include <linux/shmem_fs.h>
+ #include <linux/pagemap.h>
+ #include <linux/swap.h>
+ #include <linux/syscalls.h>
+@@ -207,8 +208,8 @@ static void __remove_shared_vm_struct(struct vm_area_struct *vma,
+ {
+ 	if (vma->vm_flags & VM_DENYWRITE)
+ 		atomic_inc(&file->f_path.dentry->d_inode->i_writecount);
+-	if (vma->vm_flags & VM_SHARED)
+-		mapping->i_mmap_writable--;
++	if ((vma->vm_flags & (VM_SHARED | VM_MAYWRITE)) == (VM_SHARED | VM_MAYWRITE))
++		atomic_dec(&mapping->i_mmap_writable);
+ 
+ 	flush_dcache_mmap_lock(mapping);
+ 	if (unlikely(vma->vm_flags & VM_NONLINEAR))
+@@ -453,8 +454,8 @@ static void __vma_link_file(struct vm_area_struct *vma)
+ 
+ 		if (vma->vm_flags & VM_DENYWRITE)
+ 			atomic_dec(&file->f_path.dentry->d_inode->i_writecount);
+-		if (vma->vm_flags & VM_SHARED)
+-			mapping->i_mmap_writable++;
++		if ((vma->vm_flags & (VM_SHARED | VM_MAYWRITE)) == (VM_SHARED | VM_MAYWRITE))
++			atomic_inc(&mapping->i_mmap_writable);
+ 
+ 		flush_dcache_mmap_lock(mapping);
+ 		if (unlikely(vma->vm_flags & VM_NONLINEAR))
+@@ -1289,7 +1290,7 @@ static inline int accountable_mapping(struct file *file, vm_flags_t vm_flags)
+ 	return (vm_flags & (VM_NORESERVE | VM_SHARED | VM_WRITE)) == VM_WRITE;
+ }
+ 
+-unsigned long mmap_region(struct file *file, unsigned long addr,
++static unsigned long __mmap_region(struct file *file, unsigned long addr,
+ 			  unsigned long len, unsigned long flags,
+ 			  vm_flags_t vm_flags, unsigned long pgoff)
+ {
+@@ -1464,6 +1465,27 @@ unacct_error:
+ 	return error;
+ }
+ 
++/* Reserve a potential writer before vma_merge and f_op->mmap. A split
++ * or fork copies the permanent count of a still-live parent mapping.
++ */
++unsigned long mmap_region(struct file *file, unsigned long addr,
++			  unsigned long len, unsigned long flags,
++			  vm_flags_t vm_flags, unsigned long pgoff)
++{
++	int reserved = 0;
++	unsigned long ret;
++
++	if (file && (vm_flags & VM_SHARED)) {
++		reserved = shmem_prepare_mmap(file, &vm_flags);
++		if (reserved < 0)
++			return reserved;
++	}
++	ret = __mmap_region(file, addr, len, flags, vm_flags, pgoff);
++	if (reserved)
++		atomic_dec(&file->f_mapping->i_mmap_writable);
++	return ret;
++}
++
+ /* Get an address range which is currently unmapped.
+  * For shmat() with addr=0.
+  *
+diff --git a/mm/shmem.c b/mm/shmem.c
+index 6df3087f8134d23fbc949f8d7fee6bdc4260bae0..6f4cbce3e494a409044a7a75f1e2a3319861f20e 100644
+--- a/mm/shmem.c
++++ b/mm/shmem.c
+@@ -64,6 +64,8 @@ static struct vfsmount *shm_mnt;
+ #include <linux/seq_file.h>
+ #include <linux/syscalls.h>
+ #include <linux/magic.h>
++#include <linux/fcntl.h>
++#include <linux/ashmem.h>
+ #include <uapi/linux/memfd.h>
+ 
+ #include <asm/uaccess.h>
+@@ -572,6 +574,10 @@ static int shmem_setattr(struct dentry *dentry, struct iattr *attr)
+ 		loff_t oldsize = inode->i_size;
+ 		loff_t newsize = attr->ia_size;
+ 
++		if ((newsize < oldsize && (SHMEM_I(inode)->seals & F_SEAL_SHRINK)) ||
++		    (newsize > oldsize && (SHMEM_I(inode)->seals & F_SEAL_GROW)))
++			return -EPERM;
++
+ 		if (newsize != oldsize) {
+ 			i_size_write(inode, newsize);
+ 			inode->i_ctime = inode->i_mtime = CURRENT_TIME;
+@@ -1159,6 +1165,10 @@ int vmtruncate_range(struct inode *inode, loff_t lstart, loff_t lend)
+ 		return -ENOSYS;
+ 
+ 	mutex_lock(&inode->i_mutex);
++	if (SHMEM_I(inode)->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)) {
++		mutex_unlock(&inode->i_mutex);
++		return -EPERM;
++	}
+ 	{
+ 		struct shmem_falloc shmem_falloc;
+ 		struct address_space *mapping = inode->i_mapping;
+@@ -1314,6 +1324,12 @@ shmem_write_begin(struct file *file, struct address_space *mapping,
+ {
+ 	struct inode *inode = mapping->host;
+ 	pgoff_t index = pos >> PAGE_CACHE_SHIFT;
++	unsigned int seals = SHMEM_I(inode)->seals;
++
++	if (seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE))
++		return -EPERM;
++	if ((seals & F_SEAL_GROW) && pos + len > i_size_read(inode))
++		return -EPERM;
+ 	return shmem_getpage(inode, index, pagep, SGP_WRITE, NULL);
+ }
+ 
+@@ -2393,6 +2409,144 @@ static int shmem_show_options(struct seq_file *seq, struct dentry *root)
+ 
+ #define MFD_ALL_FLAGS (MFD_CLOEXEC | MFD_ALLOW_SEALING)
+ 
++#define WRITE_SEALS (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE)
++#define ALL_SEALS (WRITE_SEALS | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL)
++
++/* Writable VMAs have been excluded. Account for the page-cache reference,
++ * our lookup reference, and all remaining read-only PTEs. Other references
++ * may belong to in-flight direct I/O that outlived its writable mapping.
++ */
++static bool shmem_has_pins(struct address_space *mapping)
++{
++	struct page *pages[PAGEVEC_SIZE];
++	pgoff_t index = 0;
++	unsigned int i, nr;
++	bool pinned = false;
++
++	do {
++		nr = find_get_pages(mapping, index, ARRAY_SIZE(pages), pages);
++		for (i = 0; i < nr; i++) {
++			struct page *page = pages[i];
++			index = page->index + 1;
++			if (page_count(page) - page_mapcount(page) != 2)
++				pinned = true;
++			put_page(page);
++		}
++		cond_resched();
++	} while (!pinned && nr && index);
++	return pinned;
++}
++
++static int shmem_exclude_writers(struct address_space *mapping)
++{
++	unsigned int scan;
++
++	if (!atomic_dec_unless_positive(&mapping->i_mmap_writable))
++		return -EBUSY;
++	if (!shmem_has_pins(mapping))
++		return 0;
++	lru_add_drain_all();
++	for (scan = 0; scan < 5; scan++) {
++		if (!shmem_has_pins(mapping))
++			return 0;
++		if (schedule_timeout_killable(max_t(long, 1, (HZ << scan) / 200)))
++			break;
++	}
++	atomic_inc(&mapping->i_mmap_writable);
++	return -EBUSY;
++}
++
++long shmem_fcntl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	struct inode *inode;
++	struct shmem_inode_info *info;
++	long ret = -EPERM;
++
++	if (file->f_op != &shmem_file_operations)
++		return -EINVAL;
++	inode = file->f_mapping->host;
++	info = SHMEM_I(inode);
++	if (!info->memfd)
++		return -EINVAL;
++	if (cmd == F_GET_SEALS)
++		return ACCESS_ONCE(info->seals);
++	if (!(file->f_mode & FMODE_WRITE))
++		return -EPERM;
++	if (arg & ~ALL_SEALS)
++		return -EINVAL;
++	mutex_lock(&inode->i_mutex);
++	if (info->seals & F_SEAL_SEAL)
++		goto out;
++	if ((arg & F_SEAL_WRITE) && !(info->seals & F_SEAL_WRITE)) {
++		ret = shmem_exclude_writers(file->f_mapping);
++		if (ret)
++			goto out;
++	}
++	ACCESS_ONCE(info->seals) |= arg;
++	ret = 0;
++out:
++	mutex_unlock(&inode->i_mutex);
++	return ret;
++}
++
++int shmem_prepare_mmap(struct file *file, vm_flags_t *flags)
++{
++	struct shmem_inode_info *info;
++
++	if (file->f_op != &shmem_file_operations)
++		return 0;
++	info = SHMEM_I(file->f_mapping->host);
++	if (!info->memfd || !(*flags & VM_MAYWRITE))
++		return 0;
++	if (!(ACCESS_ONCE(info->seals) & WRITE_SEALS) &&
++	    atomic_inc_unless_negative(&file->f_mapping->i_mmap_writable))
++		return 1;
++	if (*flags & VM_WRITE)
++		return -EPERM;
++	*flags &= ~VM_MAYWRITE;
++	return 0;
++}
++
++static long shmem_memfd_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	struct inode *inode = file->f_mapping->host;
++	struct shmem_inode_info *info = SHMEM_I(inode);
++	bool writable = !(ACCESS_ONCE(info->seals) & WRITE_SEALS);
++	char name[ASHMEM_NAME_LEN] = { 0 };
++
++	if (!info->memfd)
++		return -ENOTTY;
++	switch (cmd) {
++	case ASHMEM_GET_SIZE:
++		return i_size_read(inode);
++	case ASHMEM_GET_NAME:
++		strlcpy(name, file->f_path.dentry->d_name.name + MFD_NAME_PREFIX_LEN,
++			sizeof(name));
++		return copy_to_user((void __user *)arg, name, sizeof(name)) ? -EFAULT : 0;
++	case ASHMEM_GET_PROT_MASK:
++		return PROT_READ | PROT_EXEC | (writable ? PROT_WRITE : 0);
++	case ASHMEM_SET_PROT_MASK:
++		if (arg & PROT_WRITE)
++			return writable ? 0 : -EINVAL;
++		return writable ? shmem_fcntl(file, F_ADD_SEALS, F_SEAL_FUTURE_WRITE) : 0;
++	case ASHMEM_PIN:
++		return ASHMEM_NOT_PURGED;
++	case ASHMEM_UNPIN:
++		return 0;
++	case ASHMEM_GET_PIN_STATUS:
++		return ASHMEM_IS_PINNED;
++	case ASHMEM_GET_FILE_ID:
++		return put_user(inode->i_ino, (unsigned long __user *)arg);
++	case ASHMEM_PURGE_ALL_CACHES:
++		return capable(CAP_SYS_ADMIN) ? 0 : -EPERM;
++	case ASHMEM_SET_SIZE:
++	case ASHMEM_SET_NAME:
++		return -EINVAL;
++	default:
++		return -ENOTTY;
++	}
++}
++
+ SYSCALL_DEFINE2(memfd_create,
+ 		const char __user *, uname,
+ 		unsigned int, flags)
+@@ -2441,6 +2595,8 @@ SYSCALL_DEFINE2(memfd_create,
+ 		goto err_fd;
+ 	}
+ 	info = SHMEM_I(file->f_path.dentry->d_inode);
++	info->memfd = true;
++	info->seals = (flags & MFD_ALLOW_SEALING) ? 0 : F_SEAL_SEAL;
+ 	file->f_mode |= FMODE_LSEEK | FMODE_PREAD | FMODE_PWRITE;
+ 	file->f_flags |= O_RDWR | O_LARGEFILE;
+ 	/*
+@@ -2603,6 +2759,7 @@ static const struct address_space_operations shmem_aops = {
+ static const struct file_operations shmem_file_operations = {
+ 	.mmap		= shmem_mmap,
+ #ifdef CONFIG_TMPFS
++	.unlocked_ioctl	= shmem_memfd_ioctl,
+ 	.llseek		= generic_file_llseek,
+ 	.read		= do_sync_read,
+ 	.write		= do_sync_write,
