@@ -24,4 +24,15 @@ object SipAudioTrackFactory {
             AudioTrack.MODE_STREAM,
         )
     }
+
+    fun createStartedVoiceCallTrack(audioCodec: NegotiatedAudioCodec): AudioTrack {
+        val audioTrack = createVoiceCallTrack(audioCodec)
+        try {
+            audioTrack.play()
+        } catch (t: Throwable) {
+            audioTrack.release()
+            throw t
+        }
+        return audioTrack
+    }
 }

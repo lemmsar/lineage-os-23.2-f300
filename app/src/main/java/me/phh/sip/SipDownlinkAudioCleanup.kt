@@ -2,7 +2,6 @@
 package me.phh.sip
 
 import android.content.Context
-import android.media.AudioTrack
 import android.media.MediaCodec
 import android.telephony.Rlog
 import java.util.concurrent.atomic.AtomicBoolean
@@ -24,22 +23,6 @@ internal object SipDownlinkAudioCleanup {
         return !thread.isAlive
     }
 
-    private fun stopAudioTrack(logTag: String, audioTrack: AudioTrack) {
-        try {
-            audioTrack.stop()
-        } catch (t: Throwable) {
-            Rlog.d(logTag, "AudioTrack stop failed during decode cleanup", t)
-        }
-    }
-
-    private fun releaseAudioTrack(logTag: String, audioTrack: AudioTrack) {
-        try {
-            audioTrack.release()
-        } catch (t: Throwable) {
-            Rlog.d(logTag, "AudioTrack release failed during decode cleanup", t)
-        }
-    }
-
     private fun releaseDecoder(logTag: String, decoder: MediaCodec) {
         try {
             decoder.stop()
@@ -56,7 +39,7 @@ internal object SipDownlinkAudioCleanup {
     fun cleanupStartupFailure(
         logTag: String,
         context: Context,
-        audioTrack: AudioTrack?,
+        output: SipDownlinkPcmOutput?,
         decoder: MediaCodec?,
         decoderWorker: SipDownlinkAudioDecoderWorker?,
         playoutBuffers: SipDownlinkPcmPlayoutBuffers?,
@@ -68,8 +51,8 @@ internal object SipDownlinkAudioCleanup {
 
         var playoutStopped = playoutThread == null ||
             joinThread(logTag, "Downlink playout", playoutThread, INITIAL_THREAD_JOIN_MS)
-        if (!playoutStopped && audioTrack != null) {
-            stopAudioTrack(logTag, audioTrack)
+        if (!playoutStopped && output != null) {
+            output.stop()
             playoutStopped = joinThread(
                 logTag,
                 "Downlink playout",
@@ -78,10 +61,10 @@ internal object SipDownlinkAudioCleanup {
             )
         }
 
-        if (audioTrack != null) {
+        if (output != null) {
             if (playoutStopped) {
-                stopAudioTrack(logTag, audioTrack)
-                releaseAudioTrack(logTag, audioTrack)
+                output.stop()
+                output.release()
             } else {
                 Rlog.e(logTag, "Not releasing AudioTrack still used by downlink playout")
             }
@@ -105,7 +88,7 @@ internal object SipDownlinkAudioCleanup {
     fun cleanup(
         logTag: String,
         context: Context,
-        audioTrack: AudioTrack,
+        output: SipDownlinkPcmOutput,
         decoder: MediaCodec,
         decoderWorker: SipDownlinkAudioDecoderWorker,
         playoutBuffers: SipDownlinkPcmPlayoutBuffers,
@@ -128,7 +111,7 @@ internal object SipDownlinkAudioCleanup {
         if (!playoutStopped) {
             // A blocking AudioTrack.write may not react to interruption. Stop
             // the track to unblock it, then wait once more before releasing.
-            stopAudioTrack(logTag, audioTrack)
+            output.stop()
             playoutStopped = joinThread(
                 logTag,
                 "Downlink playout",
@@ -138,8 +121,8 @@ internal object SipDownlinkAudioCleanup {
         }
 
         if (playoutStopped) {
-            stopAudioTrack(logTag, audioTrack)
-            releaseAudioTrack(logTag, audioTrack)
+            output.stop()
+            output.release()
         } else {
             Rlog.e(logTag, "Not releasing AudioTrack still used by downlink playout")
         }

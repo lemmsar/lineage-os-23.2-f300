@@ -7091,7 +7091,7 @@ fun onWfcDisabled(reason: String) {
 
 
     private data class DownlinkAudioRuntime(
-        val audioTrack: android.media.AudioTrack,
+        val output: SipDownlinkPcmOutput,
         val decoder: android.media.MediaCodec,
         val decoderWorker: SipDownlinkAudioDecoderWorker,
         val playoutBuffers: SipDownlinkPcmPlayoutBuffers,
@@ -7113,7 +7113,7 @@ fun onWfcDisabled(reason: String) {
         Rlog.d(TAG, "Downlink RTP receive started: codec=${audioCodec.name}/${audioCodec.sampleRate} gen=$generation")
         val audioManager = ctxt.getSystemService(android.media.AudioManager::class.java)
         val prevDecodeAudioMode = audioManager.mode
-        var audioTrack: android.media.AudioTrack? = null
+        var output: SipDownlinkPcmOutput? = null
         var decoder: android.media.MediaCodec? = null
         var decoderWorker: SipDownlinkAudioDecoderWorker? = null
         var downlinkPlayoutBuffers: SipDownlinkPcmPlayoutBuffers? = null
@@ -7130,10 +7130,10 @@ fun onWfcDisabled(reason: String) {
                 Rlog.d(TAG, "Decode thread forcing MODE_IN_COMMUNICATION before AudioTrack: was=$prevDecodeAudioMode")
                 audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
             }
-            audioTrack = SipAudioTrackFactory.createVoiceCallTrack(
-                audioCodec = audioCodec,
+            output = SipDownlinkAudioTrackOutput(
+                logTag = TAG,
+                createStartedTrack = { SipAudioTrackFactory.createStartedVoiceCallTrack(audioCodec) },
             )
-            audioTrack.play()
             // PhhIms downlink PCM playout smoother: decouple RTP receive jitter
             // from AudioTrack writes. IVR/transfer gateways can burst packets or
             // send sparse SID/CN frames after DTMF; writing only when RTP arrives
@@ -7142,7 +7142,7 @@ fun onWfcDisabled(reason: String) {
             downlinkPlayoutBuffers = SipDownlinkPcmPlayoutBuffers.create(audioCodec)
             downlinkPlayoutThread = SipDownlinkPcmPlayout.start(
                 logTag = TAG,
-                audioTrack = audioTrack,
+                output = output,
                 audioCodec = audioCodec,
                 buffers = downlinkPlayoutBuffers,
                 echoCancellation = echoCancellation,
@@ -7161,7 +7161,7 @@ fun onWfcDisabled(reason: String) {
             )
 
             return DownlinkAudioRuntime(
-                audioTrack = audioTrack,
+                output = output,
                 decoder = decoder,
                 decoderWorker = decoderWorker,
                 playoutBuffers = downlinkPlayoutBuffers,
@@ -7172,7 +7172,7 @@ fun onWfcDisabled(reason: String) {
             SipDownlinkAudioCleanup.cleanupStartupFailure(
                 logTag = TAG,
                 context = ctxt,
-                audioTrack = audioTrack,
+                output = output,
                 decoder = decoder,
                 decoderWorker = decoderWorker,
                 playoutBuffers = downlinkPlayoutBuffers,
@@ -7242,7 +7242,7 @@ fun onWfcDisabled(reason: String) {
                     SipDownlinkAudioCleanup.cleanup(
                         logTag = TAG,
                         context = ctxt,
-                        audioTrack = runtime.audioTrack,
+                        output = runtime.output,
                         decoder = runtime.decoder,
                         decoderWorker = runtime.decoderWorker,
                         playoutBuffers = runtime.playoutBuffers,

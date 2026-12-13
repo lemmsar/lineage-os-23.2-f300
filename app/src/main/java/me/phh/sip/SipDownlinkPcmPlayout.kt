@@ -1,7 +1,6 @@
 //SPDX-License-Identifier: GPL-2.0
 package me.phh.sip
 
-import android.media.AudioTrack
 import android.os.SystemClock
 import android.telephony.Rlog
 import java.util.concurrent.atomic.AtomicBoolean
@@ -16,6 +15,7 @@ internal object SipDownlinkPcmPlayout {
     private const val DOWNLINK_ADAPTIVE_REBUFFER_FRAMES = 2
     private const val DOWNLINK_ADAPTIVE_REBUFFER_MAX_SILENCE_FRAMES = 4
     private const val DOWNLINK_ADAPTIVE_REBUFFER_TRIGGER_FRAMES = 12
+    private const val MAX_EMPTY_WRITES_IN_A_ROW = 10
 
     private fun attenuatePcm16LeFrame(frame: ByteArray, gainShift: Int): ByteArray {
         val out = ByteArray(frame.size)
@@ -32,15 +32,46 @@ internal object SipDownlinkPcmPlayout {
         return out
     }
 
+    /**
+     * Writes all of [pcm], in parts if needed. Returns its size, or the result of the write that did
+     * not take anything.
+     */
+    private fun writeFrame(
+        logTag: String,
+        output: SipDownlinkPcmOutput,
+        pcm: ByteArray,
+        isActive: () -> Boolean,
+    ): Int {
+        var offset = 0
+        while (offset < pcm.size && isActive()) {
+            val written = try {
+                output.write(pcm, offset, pcm.size - offset)
+            } catch (t: RuntimeException) {
+                Rlog.w(logTag, "Downlink AudioTrack write threw", t)
+                return -1
+            }
+            if (written <= 0) {
+                Rlog.w(logTag, "Downlink AudioTrack write failed: result=$written offset=$offset")
+                return written
+            }
+            offset += written
+            if (offset < pcm.size) {
+                Rlog.w(logTag, "Downlink AudioTrack short write: written=$offset expected=${pcm.size}")
+            }
+        }
+        return pcm.size
+    }
+
     fun start(
         logTag: String,
-        audioTrack: AudioTrack,
+        output: SipDownlinkPcmOutput,
         audioCodec: NegotiatedAudioCodec,
         buffers: SipDownlinkPcmPlayoutBuffers,
         echoCancellation: SipEchoCancellationSession,
         callStopped: AtomicBoolean,
         callGeneration: AtomicInteger,
         generation: Int,
+        elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
     ): Thread =
         thread(name = "PhhDownlinkPcmPlayout") {
             try {
@@ -60,13 +91,18 @@ internal object SipDownlinkPcmPlayout {
             var adaptiveRebufferPcmSeen = false
             var adaptiveRebufferWaitFrames = 0
             var lastGoodPcmFrame: ByteArray? = null
-            var nextWriteAtMs = SystemClock.elapsedRealtime() + 60L
+            var nextWriteAtMs = elapsedRealtimeMs() + 60L
             Rlog.d(logTag, "Downlink PCM playout started: frameBytes=${buffers.frameBytes} codec=${audioCodec.name}/${audioCodec.sampleRate} gen=$generation")
+            val isActive = { buffers.running.get() && !callStopped.get() && callGeneration.get() == generation }
+            val recovery = SipDownlinkOutputRecovery(logTag = logTag, output = output, isActive = isActive)
+            var emptyWrites = 0
             try {
-                while (buffers.running.get() && !callStopped.get() && callGeneration.get() == generation) {
-                    val now = SystemClock.elapsedRealtime()
+                while (isActive()) {
+                    val now = elapsedRealtimeMs()
                     val sleepMs = nextWriteAtMs - now
                     if (sleepMs > 0L) Thread.sleep(sleepMs.coerceAtMost(40L))
+                    // The call can have ended or changed during the pause.
+                    if (!isActive()) break
 
                     val queuedBeforePoll = buffers.pcmQueue.size
                     if (startupRebuffering && !startupRebufferPcmSeen && queuedBeforePoll > 0) {
@@ -196,25 +232,22 @@ internal object SipDownlinkPcmPlayout {
                         fillerFrames = 0
                     }
 
+                    if (!isActive()) break
                     echoCancellation.processRender(
                         pcm = pcm,
                         generation = generation,
                     )
-                    val writeStartedAtMs = SystemClock.elapsedRealtime()
-                    val written = audioTrack.write(
-                        pcm,
-                        0,
-                        pcm.size,
-                        AudioTrack.WRITE_BLOCKING,
-                    )
-                    if (written < 0) {
-                        Rlog.w(logTag, "Downlink AudioTrack write failed: error=$written")
-                    } else if (written != pcm.size) {
-                        Rlog.w(
-                            logTag,
-                            "Downlink AudioTrack short write: " +
-                                "written=$written expected=${pcm.size}",
-                        )
+                    val writeStartedAtMs = elapsedRealtimeMs()
+                    val written = writeFrame(logTag, output, pcm, isActive)
+                    if (written > 0) {
+                        emptyWrites = 0
+                        recovery.outputWorks()
+                    } else if (written < 0 || ++emptyWrites >= MAX_EMPTY_WRITES_IN_A_ROW) {
+                        // An error such as ERROR_DEAD_OBJECT stays: this track takes no more audio.
+                        if (!recovery.replaceFailedOutput()) break
+                        emptyWrites = 0
+                        // What was decoded meanwhile would only add delay to the rest of the call.
+                        buffers.pcmQueue.clear()
                     }
 
                     // Do not replay missed deadlines back-to-back. AEC or
@@ -231,5 +264,6 @@ internal object SipDownlinkPcmPlayout {
                 Rlog.w(logTag, "Downlink PCM playout failed", t)
             }
             Rlog.d(logTag, "Downlink PCM playout exiting: running=${buffers.running.get()} callStopped=${callStopped.get()} genMismatch=${callGeneration.get() != generation} queued=${buffers.pcmQueue.size}")
+            buffers.running.set(false)
         }
 }
