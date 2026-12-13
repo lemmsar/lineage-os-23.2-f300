@@ -70,12 +70,16 @@ internal object SipAudioCodecSdpLogger {
     private fun RemoteAudioCodecCandidate.isImplementedNow(): Boolean =
         isCodec(SipAudioCodecs.AMR_NB) || isCodec(SipAudioCodecs.AMR_WB)
 
-    fun parseRemoteAudioCodecCandidates(sdp: List<String>): List<RemoteAudioCodecCandidate> {
-        val mediaPayloads = sdp.firstOrNull { it.startsWith("m=audio ") }
+    /** The payload types of the m=audio line in their order, or null without such a line. */
+    fun listedAudioPayloads(sdp: List<String>): List<Int>? =
+        sdp.firstOrNull { it.startsWith("m=audio ") }
             ?.split("\\s+".toRegex())
             ?.drop(3)
             ?.mapNotNull { it.toIntOrNull() }
-            .orEmpty()
+
+    fun parseRemoteAudioCodecCandidates(sdp: List<String>): List<RemoteAudioCodecCandidate> {
+        val listedPayloads = listedAudioPayloads(sdp)
+        val mediaPayloads = listedPayloads.orEmpty()
         val offeredOrder = mediaPayloads.withIndex().associate { it.value to it.index }
 
         val attributes = sdp.mapNotNull { line ->
@@ -119,6 +123,9 @@ internal object SipAudioCodecSdpLogger {
                     offeredOrder = offeredOrder[payload] ?: Int.MAX_VALUE,
                 )
             }
+            // An rtpmap whose payload type is not on the m=audio line is not part of the offer or
+            // answer, so it must not decide the codec.
+            .filter { listedPayloads == null || it.payload in listedPayloads }
             .sortedBy { it.offeredOrder }
     }
 

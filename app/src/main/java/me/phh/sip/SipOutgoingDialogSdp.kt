@@ -367,7 +367,7 @@ internal object SipOutgoingDialogSdp {
                 ?.mapNotNull { it.toIntOrNull() }
                 ?.toSet()
                 .orEmpty()
-            val maps = respAttributes.filter { it.startsWith("rtpmap:") && it.contains(codec) }
+            val maps = respAttributes.filter { it.startsWith("rtpmap:") && it.contains(codec, ignoreCase = true) }
             val matches = maps.mapNotNull { m ->
                 val track = m.split("[: ]+".toRegex()).getOrNull(1)?.toIntOrNull()
                 if (track != null && offeredPayloads.contains(track)) Pair(track, m) else null
@@ -401,23 +401,27 @@ internal object SipOutgoingDialogSdp {
                     "falling back to AMR-NB/8000 tracks",
             )
         }
-        val selectedDtmf = lookResponseTrackMatching(
-            SipAudioCodecNegotiator.telephoneEventRtpmapName(selectedAudioCodec),
-        )
-        if (selectedDtmf == null) {
+        // Speech and key tones are separate choices: an answer without a matching telephone-event
+        // still fixes the speech payload. Without one, use the tone payload the answer does list,
+        // else the one this side offered for the codec's clock rate.
+        val dialogAudioCodec = if (selectedAmr != null) selectedAudioCodec else SipAudioCodecs.AMR_NB
+        val (dialogAmrTrack, dialogAmrTrackDesc) =
+            selectedAmr ?: (amrNbTrack to "rtpmap:$amrNbTrack AMR/8000/1")
+        val telephoneEvent = SipAudioCodecNegotiator.telephoneEventRtpmapName(dialogAudioCodec)
+        val offeredDtmfTrack =
+            if (dialogAudioCodec == SipAudioCodecs.AMR_WB) SipOutgoingInviteSdp.DTMF_WB_TRACK else dtmfNbTrack
+        val selectedDtmf = selectedAmr?.let {
+            lookResponseTrackMatching(telephoneEvent) ?: lookResponseTrackMatching("telephone-event/")
+        }
+        val (dialogDtmfTrack, dialogDtmfTrackDesc) =
+            selectedDtmf ?: (offeredDtmfTrack to "rtpmap:$offeredDtmfTrack $telephoneEvent")
+        if (selectedDtmf?.second?.contains(telephoneEvent, ignoreCase = true) != true) {
             Rlog.w(
                 logTag,
-                "Outgoing SDP response lacks compatible ${SipAudioCodecNegotiator.telephoneEventRtpmapName(selectedAudioCodec)}; " +
-                    "falling back to telephone-event/8000",
+                "Outgoing SDP response lacks compatible $telephoneEvent; using $dialogDtmfTrackDesc",
             )
         }
-        val dialogAudioCodec =
-            if (selectedAmr != null && selectedDtmf != null) selectedAudioCodec else SipAudioCodecs.AMR_NB
-        val (dialogAmrTrack, dialogAmrTrackDesc) =
-            selectedAmr?.takeIf { selectedDtmf != null } ?: (amrNbTrack to "rtpmap:$amrNbTrack AMR/8000/1")
-        val (dialogDtmfTrack, dialogDtmfTrackDesc) =
-            selectedDtmf?.takeIf { selectedAmr != null } ?: (dtmfNbTrack to "rtpmap:$dtmfNbTrack telephone-event/8000")
-        val dialogAmrOctetAligned = selectedAmr != null && selectedDtmf != null &&
+        val dialogAmrOctetAligned = selectedAmr != null &&
             SipAmrFmtp.isOctetAligned(responseTrackRequirements(dialogAmrTrack))
         Rlog.d(
             logTag,

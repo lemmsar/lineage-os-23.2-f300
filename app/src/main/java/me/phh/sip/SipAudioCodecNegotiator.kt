@@ -105,9 +105,10 @@ object SipAudioCodecNegotiator {
             it.codec == "TELEPHONE-EVENT" && it.rate == SipAudioCodecs.AMR_WB.rtpClockRate
         }
 
+        // An answer that accepted only AMR-WB has chosen it, with or without its telephone-event.
         val amrWbUsable =
             amrWbCandidate != null &&
-            hasAmrWbTelephoneEvent
+            (hasAmrWbTelephoneEvent || amrNbCandidate == null)
 
         if (amrWbUsable && amrWbMediaCodecAvailable) {
             Rlog.w(

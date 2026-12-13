@@ -195,7 +195,7 @@ internal object SipUpdateSdpAnswerNegotiator {
         additional: String = "",
         notAdditional: String = "",
     ): Pair<Int, String>? {
-        val maps = attributes.filter { it.startsWith("rtpmap:") && it.contains(codec) }
+        val maps = attributes.filter { it.startsWith("rtpmap:") && it.contains(codec, ignoreCase = true) }
         val matches = maps.mapNotNull { m ->
             val track = m.split("[: ]+".toRegex()).getOrNull(1)?.toIntOrNull()
             if (track != null && offeredPayloads.contains(track)) Pair(track, m) else null

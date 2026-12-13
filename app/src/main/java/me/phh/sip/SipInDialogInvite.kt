@@ -79,6 +79,7 @@ internal object SipInDialogInvite {
 
     fun selectMedia(
         attributes: List<String>,
+        offeredPayloads: List<Int>,
         selectedAudioCodec: NegotiatedAudioCodec,
         preferredAmrTrack: Int? = null,
         preferredDtmfTrack: Int? = null,
@@ -86,6 +87,7 @@ internal object SipInDialogInvite {
     ): InDialogInviteMediaSelection? {
         val (amrTrack, amrTrackDesc) = trackMatching(
             attributes = attributes,
+            offeredPayloads = offeredPayloads,
             codec = SipAudioCodecNegotiator.speechCodecRtpmapName(selectedAudioCodec),
             preferredTrack = preferredAmrTrack,
             notAdditional = "octet-align=1",
@@ -93,6 +95,7 @@ internal object SipInDialogInvite {
         ) ?: return null
         val (dtmfTrack, dtmfTrackDesc) = trackMatching(
             attributes = attributes,
+            offeredPayloads = offeredPayloads,
             codec = SipAudioCodecNegotiator.telephoneEventRtpmapName(selectedAudioCodec),
             preferredTrack = preferredDtmfTrack,
             logTag = logTag,
@@ -114,16 +117,17 @@ internal object SipInDialogInvite {
 
     fun trackMatching(
         attributes: List<String>,
+        offeredPayloads: List<Int>,
         codec: String,
         preferredTrack: Int? = null,
         notAdditional: String = "",
         logTag: String,
     ): Pair<Int, String>? {
-        val maps = attributes.filter { it.startsWith("rtpmap") && it.contains(codec) }
+        val maps = attributes.filter { it.startsWith("rtpmap") && it.contains(codec, ignoreCase = true) }
         val matches = maps.map { m ->
             val track = m.split("[: ]+".toRegex())[1].toInt()
             Pair(track, m)
-        }
+        }.filter { it.first in offeredPayloads }
 
         if (preferredTrack != null) {
             val preferredMatch = matches.firstOrNull { it.first == preferredTrack }

@@ -23,6 +23,8 @@ private data class OutgoingInviteSdpMediaOffer(
 )
 
 internal object SipOutgoingInviteSdp {
+    const val DTMF_WB_TRACK = 101
+
     fun build(
         logTag: String,
         rtpSocket: DatagramSocket,
@@ -78,7 +80,7 @@ internal object SipOutgoingInviteSdp {
         val amrWbTrack = 98
         val amrWbOctetAlignedTrack = 99
         val dtmfNbTrack = 100
-        val dtmfWbTrack = 101
+        val dtmfWbTrack = DTMF_WB_TRACK
         val offerAmrWb = amrWbMediaCodecAvailable
         val allTracks = if (offerAmrWb) {
             listOf(amrWbTrack, amrWbOctetAlignedTrack, amrNbTrack, amrNbOctetAlignedTrack, dtmfWbTrack, dtmfNbTrack)

@@ -261,6 +261,7 @@ class SipAmrOctetAlignSdpTest {
 
         val inDialog = SipInDialogInvite.selectMedia(
             attributes = attributes,
+            offeredPayloads = listOf(107, 111),
             selectedAudioCodec = SipAudioCodecs.AMR_WB,
             preferredAmrTrack = 107,
             preferredDtmfTrack = 111,

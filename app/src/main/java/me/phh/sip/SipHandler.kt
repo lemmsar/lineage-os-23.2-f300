@@ -7460,6 +7460,7 @@ fun onWfcDisabled(reason: String) {
 
         val mediaSelection = SipInDialogInvite.selectMedia(
             attributes = attributes,
+            offeredPayloads = SipAudioCodecSdpLogger.listedAudioPayloads(sdp).orEmpty(),
             selectedAudioCodec = call.audioCodec,
             preferredAmrTrack = call.amrTrack,
             preferredDtmfTrack = call.dtmfTrack,

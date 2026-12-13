@@ -133,14 +133,16 @@ internal object SipIncomingInviteMediaSelector {
         amrWbBandwidthAsKbps: Int,
         logTag: String,
     ): IncomingInviteMediaSelection? {
+        val offeredPayloads = SipAudioCodecSdpLogger.listedAudioPayloads(sdp).orEmpty()
+
         fun lookTrackMatching(codec: String, additional: String = "", notAdditional: String = ""): Pair<Int,String>? {
             //TODO: also match on fmtp
-            val maps = attributes.filter { it.startsWith("rtpmap") && it.contains(codec) }
+            val maps = attributes.filter { it.startsWith("rtpmap") && it.contains(codec, ignoreCase = true) }
             val matches = maps.map { m ->
                 val track = m.split("[: ]+".toRegex())[1].toInt()
                 val desc = m
                 Pair(track, desc)
-            }
+            }.filter { it.first in offeredPayloads }
             Rlog.d(logTag, "Matching $codec, got $matches")
             val matches2 = if(matches.size > 1) {
                 matches.sortedBy { m ->
