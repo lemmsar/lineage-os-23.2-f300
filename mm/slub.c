@@ -1401,6 +1401,121 @@ static void setup_object(struct kmem_cache *s, struct page *page,
 		s->ctor(object);
 }
 
+#ifdef CONFIG_SLAB_FREELIST_RANDOM
+/*
+ * Put the numbers of the objects of a slab in a random order, once for each
+ * cache. Without it the cache works as before, in address order.
+ */
+static void init_cache_random_seq(struct kmem_cache *s)
+{
+	unsigned int count = oo_objects(s->oo);
+	unsigned int *seq;
+	unsigned int i, pos;
+
+	if (count < 2 || s->random_seq)
+		return;
+
+	seq = kmalloc(count * sizeof(*seq), GFP_KERNEL);
+	if (!seq) {
+		pr_err("SLUB: Unable to initialize free list for %s\n",
+			s->name);
+		return;
+	}
+
+	/* Fisher-Yates from the inside out: pos <= i, seq[i] is used once */
+	get_random_bytes(seq, count * sizeof(*seq));
+	for (i = 0; i < count; i++) {
+		pos = seq[i] % (i + 1);
+		seq[i] = seq[pos];
+		seq[pos] = i;
+	}
+
+	s->random_count = count;
+	s->random_seq = seq;
+}
+
+static void free_cache_random_seq(struct kmem_cache *s)
+{
+	kfree(s->random_seq);
+	s->random_seq = NULL;
+}
+
+/* Initialize each random sequence freelist per cache */
+static void __init init_freelist_randomization(void)
+{
+	struct kmem_cache *s;
+
+	down_write(&slub_lock);
+	list_for_each_entry(s, &slab_caches, list)
+		init_cache_random_seq(s);
+	up_write(&slub_lock);
+}
+
+/* Get the next entry on the pre-computed freelist randomized */
+static void *next_freelist_entry(struct kmem_cache *s, struct page *page,
+				 void *start, unsigned int *pos)
+{
+	unsigned int idx;
+
+	/*
+	 * If the target page allocation failed, the number of objects on the
+	 * page might be smaller than the usual size defined by the cache.
+	 */
+	do {
+		idx = s->random_seq[*pos];
+		if (++*pos >= s->random_count)
+			*pos = 0;
+	} while (unlikely(idx >= page->objects));
+
+	return start + idx * s->size;
+}
+
+/* Shuffle the single linked freelist based on a random pre-computed sequence */
+static bool shuffle_freelist(struct kmem_cache *s, struct page *page,
+			     void *start)
+{
+	void *cur, *next;
+	unsigned int idx, pos;
+
+	/* More objects than numbers: the order was raised through sysfs */
+	if (page->objects < 2 || !s->random_seq ||
+	    page->objects > s->random_count)
+		return false;
+
+	pos = get_random_int() % s->random_count;
+
+	/* First entry is used as the base of the freelist */
+	cur = next_freelist_entry(s, page, start, &pos);
+	page->freelist = cur;
+
+	for (idx = 1; idx < page->objects; idx++) {
+		setup_object(s, page, cur);
+		next = next_freelist_entry(s, page, start, &pos);
+		set_freepointer(s, cur, next);
+		cur = next;
+	}
+	setup_object(s, page, cur);
+	set_freepointer(s, cur, NULL);
+
+	return true;
+}
+#else
+static inline void init_cache_random_seq(struct kmem_cache *s)
+{
+}
+static inline void free_cache_random_seq(struct kmem_cache *s)
+{
+}
+static inline void init_freelist_randomization(void)
+{
+}
+static inline bool shuffle_freelist(struct kmem_cache *s, struct page *page,
+				    void *start)
+{
+	return false;
+}
+#endif /* CONFIG_SLAB_FREELIST_RANDOM */
+
 static struct page *new_slab(struct kmem_cache *s, gfp_t flags, int node)
 {
 	struct page *page;
@@ -1424,16 +1539,19 @@ static struct page *new_slab(struct kmem_cache *s, gfp_t flags, int node)
 	if (unlikely(s->flags & SLAB_POISON))
 		memset(start, POISON_INUSE, PAGE_SIZE << compound_order(page));
 
-	last = start;
-	for_each_object(p, s, start, page->objects) {
+	if (!shuffle_freelist(s, page, start)) {
+		last = start;
+		for_each_object(p, s, start, page->objects) {
+			setup_object(s, page, last);
+			set_freepointer(s, last, p);
+			last = p;
+		}
 		setup_object(s, page, last);
-		set_freepointer(s, last, p);
-		last = p;
-	}
-	setup_object(s, page, last);
-	set_freepointer(s, last, NULL);
+		set_freepointer(s, last, NULL);
 
-	page->freelist = start;
+		page->freelist = start;
+	}
+
 	page->inuse = page->objects;
 	page->frozen = 1;
 out:
@@ -3133,8 +3251,12 @@ static int kmem_cache_open(struct kmem_cache *s,
 	if (!init_kmem_cache_nodes(s))
 		goto error;
 
-	if (alloc_kmem_cache_cpus(s))
+	if (alloc_kmem_cache_cpus(s)) {
+		/* The caches made earlier get theirs in kmem_cache_init() */
+		if (slab_state >= UP)
+			init_cache_random_seq(s);
 		return 1;
+	}
 
 	free_kmem_cache_nodes(s);
 error:
@@ -3211,6 +3333,7 @@ static inline int kmem_cache_close(struct kmem_cache *s)
 
 	flush_all(s);
 	free_percpu(s->cpu_slab);
+	free_cache_random_seq(s);
 	/* Attempt to free all objects */
 	for_each_node_state(node, N_NORMAL_MEMORY) {
 		struct kmem_cache_node *n = get_node(s, node);
@@ -3851,6 +3974,9 @@ void __init kmem_cache_init(void)
 	}
 
 	slab_state = UP;
+
+	/* Setup random freelists for each cache */
+	init_freelist_randomization();
 
 	/* Provide the correct kmalloc names now that the caches are up */
 	if (KMALLOC_MIN_SIZE <= 32) {
