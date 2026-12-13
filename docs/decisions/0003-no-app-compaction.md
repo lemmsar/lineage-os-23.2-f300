@@ -16,6 +16,9 @@ again in #26 and left out for the same reason.
 
 - Cached apps stay in RAM until lmkd kills them or the kernel reclaims them on its own.
 - `process_madvise()` and the two advice values are not there for apps to reach.
+- `use_compaction` still reads true and ActivityManager still asks for compactions. Each one ends at
+  the check of the process's anonymous memory, which reads 0 without `RssAnon`, so `dumpsys activity`
+  counts it as throttled and none as performed (2026-12-13).
 
 ## Evidence
 

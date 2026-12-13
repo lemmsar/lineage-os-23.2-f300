@@ -124,7 +124,9 @@ vibrator driver's write.
 ## Limits
 
 - No dm-verity target: updated APEXes on /data cannot be mounted ([porting.md](porting.md), APEX).
-- The compat cgroup2 root has no controllers; it has only `cgroup.events` and `cgroup.freeze`.
+- The compat cgroup2 hierarchy has no controllers. Each group below the root has `cgroup.events` and
+  `cgroup.freeze`; the root has neither (as in cgroup2). Android removes the `pid_*` group of a
+  process when it exits and keeps the `uid_*` group above it.
 - No `process_mrelease` (lmkd: "Process reaping is not supported"; a killed app's memory is freed
   when it exits) and no workingset refault counters (lmkd's thrashing detection never triggers).
 - No `statx` (HWUI logs it for font verity checks; harmless) and no fscrypt.
