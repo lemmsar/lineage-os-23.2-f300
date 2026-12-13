@@ -29,6 +29,9 @@ cameraserver: CameraClient (HALv1) ── CameraHardwareInterface ── camera.
 - The camera daemon and JPEG codec blobs get their shims as DT_NEEDED entries:
   `libshim_atomic`, and `libboringssl-compat` for the `EVP_Seal*`/`EVP_Open*` functions BoringSSL
   does not have.
+- The wrapper keeps libcrypto loaded. The HAL loads the JPEG encoder for each photo and unloads it,
+  and libcrypto (a need of the encoder) with it; BoringSSL's thread destructor was then gone when
+  the thread that made the photo ended, and the provider crashed at every close after a photo.
 
 The restored code is a port of Oichkatzelesfrettschen's lineage-22.2 (Android 15) work to Android
 16 (the client API from LineageOS-Sony-MSM8994's lineage-23.2), plus this port's fixes (face
@@ -64,6 +67,11 @@ of view. The front camera keeps 30 fps at every size.
 The wrapper aborts the provider when a vendor call does not return (20 s for
 `take_picture`, 10 s otherwise), init restarts the provider and the camera daemon, and
 cameraserver reports `DEAD_OBJECT` to the app instead of aborting. Untested.
+
+After any restart of the provider the camera can stay closed for 5 to 15 s. The provider opens the
+sensors before the camera daemon listens, and LG's recovery code in the kernel (`msm_post_event`)
+kills a process whose request got no answer in 5 s. init then starts both again, one to three times
+in the tests.
 
 ```sh
 adb shell dumpsys media.camera | grep -E "CONNECT|DISCONNECT|DIED|EVICT|preview-fps|video-size"

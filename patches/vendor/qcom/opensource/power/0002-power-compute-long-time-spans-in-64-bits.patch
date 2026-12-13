@@ -1,0 +1,30 @@
+From b54ceb78957d6b5decc344702afaca17faf79b5f Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 20:49:21 +0900
+Subject: [PATCH] power: compute long time spans in 64 bits
+
+calc_timespan_us() multiplied the difference in seconds by 1000000 in a 32-bit long on 32-bit
+ARM. From about 36 minutes on the result could be negative, so after a long time without a boost
+the next ones were taken for repetitions within 250 ms. They were skipped, and the time of the last
+boost was not updated, until the result became positive again or a longer boost came.
+
+Convert the difference to 64 bits before the multiplication. Nothing changes on 64-bit devices.
+
+Change-Id: I1dc81b0ed11d624cf3e3ede4110360bdeefdcd2c
+---
+ utils.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/utils.c b/utils.c
+index f6b4a5e..514bcba 100644
+--- a/utils.c
++++ b/utils.c
+@@ -384,7 +384,7 @@ int get_soc_id(void) {
+ 
+ long long calc_timespan_us(struct timespec start, struct timespec end) {
+     long long diff_in_us = 0;
+-    diff_in_us += (end.tv_sec - start.tv_sec) * USINSEC;
++    diff_in_us += (long long)(end.tv_sec - start.tv_sec) * USINSEC;
+     diff_in_us += (end.tv_nsec - start.tv_nsec) / NSINUS;
+     return diff_in_us;
+ }

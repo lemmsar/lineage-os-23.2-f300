@@ -36,6 +36,9 @@ Settings > Battery > Charging control (automatic schedule, custom schedule or a 
    second on a held charger that stayed present.
 2. The charge pause is cleared at probe, so a pause does not carry into the next boot or another ROM.
 3. Status is NOT_CHARGING while charging is paused or disabled; `at_charge` writes notify userspace.
+   The limit and the hold for a hot or cold battery are separate reasons: charging runs only when
+   neither is set, and one ending does not lift the other. `at_charge` reads back the limit's
+   request, not the temperature hold.
 4. thermal-engine (an LG G2 binary) writes its charge-current mitigation to the SMB349 module
    parameter; qpnp-charger exposes that parameter and feeds the same limit.
 

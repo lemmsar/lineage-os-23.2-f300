@@ -110,7 +110,12 @@ sets only `bpf_jit_enable` and `bpf_jit_kallsyms`. The sysctl and the blinding n
 `HAVE_EBPF_JIT`, which `net/Kconfig` defines and arch/arm selects.
 
 Also enabled: `PSI`, `CGROUP_FREEZER`, `CPUSETS` (mounted with `cpuset_v2_mode`; a cpuset gets its
-cpus back when mpdecision brings a core online again), `SLAB_FREELIST_HARDENED`.
+cpus back when mpdecision brings a core online again), `SLAB_FREELIST_HARDENED`, `ARM_HARDENED_USERCOPY`.
+
+`ARM_HARDENED_USERCOPY` (own code, after the upstream `HARDENED_USERCOPY`) checks the kernel buffer
+of `copy_from_user()` and `copy_to_user()`: stack, kernel text, SLUB object, compound page, highmem
+mapping and vmalloc area. A bad copy copies nothing and the log names the caller. It costs
+2.9% on warm app starts under memory pressure; cold starts do not differ (16 boots).
 
 Kept off on purpose: `MODULES` (and with it `KPROBES`: no kprobe or tracepoint BPF programs; only
 optional platform programs such as `time_in_state` and `gpu_mem` need them),
@@ -124,7 +129,14 @@ vibrator driver's write.
 ## Limits
 
 - No dm-verity target: updated APEXes on /data cannot be mounted ([porting.md](porting.md), APEX).
-- The compat cgroup2 root has no controllers; it has only `cgroup.events` and `cgroup.freeze`.
-- No `process_mrelease` (lmkd: "Process reaping is not supported"; a killed app's memory is freed
-  when it exits) and no workingset refault counters (lmkd's thrashing detection never triggers).
+- The compat cgroup2 hierarchy has no controllers. Each group below the root has `cgroup.events` and
+  `cgroup.freeze`; the root has neither (as in cgroup2). Android removes the `pid_*` group of a
+  process when it exits and keeps the `uid_*` group above it.
+- No `process_mrelease` (lmkd: "Process reaping is not supported"). A killed app is gone after 35 ms
+  (median), so there is little to gain.
+- No workingset refault counters, so lmkd's thrashing detection never triggers. A backport made cold
+  app starts under memory pressure 11% faster, but tripled swapping and the kills and made warm
+  starts 3.4% slower (16 boots), so it was dropped.
+- No ARM vDSO: one read of the counter takes 313 ns on this SoC, so `clock_gettime()` would only go
+  from 496 to 323 ns.
 - No `statx` (HWUI logs it for font verity checks; harmless) and no fscrypt.

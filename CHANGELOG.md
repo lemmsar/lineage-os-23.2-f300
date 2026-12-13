@@ -57,6 +57,49 @@
   kernel stack when they get a longer word or count than expected; normal use did not do that (#39).
 - Kernel: the video codec is not turned on again by a late interrupt after its firmware was
   unloaded, which failed about once in 250 unloads, sometimes with an L2 error warning (#40).
+- Installing the zip: the install ends with an error, instead of success, when the boot image could
+  not be written or does not read back, and when GApps and other add-ons could not be put back
+  completely. When they cannot be saved first (no space left in TWRP's /tmp), it stops before
+  anything is changed; until now the update went on and left them cut off.
+- `./f300 flash`: boot is written only after the system partition reads back right. The command
+  checks the copies on the phone first, stops when system is still mounted, when a step of the
+  factory reset fails or when the GApps install fails, also if an earlier one had worked, and says
+  what is written by then. The images are made again when the zip next to them is another one, or
+  when a folder from an older version does not say which zip it came from.
+- `./f300 images`: refuses a zip for another device, and no longer makes images without an error
+  from a damaged zip, from one with less system data than it lists, or with a broken boot image.
+- `./f300 build`: a second build in the same `WORK_DIR` stops with a message instead of killing the
+  first one, and builds in other work directories are left alone. An incremental build lists its
+  own source revisions in `build-manifest.xml`, not those of the first build.
+- Kernel: `copy_from_user()` and `copy_to_user()` check the kernel buffer: a driver bug that copies
+  more than its buffer holds now fails the copy, with a log line, instead of reading or overwriting
+  kernel memory (#42).
+- Kernel: traces for Perfetto and atrace show where a wakeup starts (`sched_waking`), a reader that
+  rewinds the trace file no longer gets a stray line, and merged fences keep the signal times of
+  their points (#42).
+- Charging: the charge limit and the hold for a battery that is too hot or too cold no longer undo
+  each other. Before, a phone at its limit could charge on after the battery had cooled down, and a
+  hot battery could be charged again when the limit was turned off (#43).
+- Camera: apps get an error instead of a success when a camera refuses their output sizes, and can
+  try again; the camera is not left busy after a failed open, and the torch state follows the LED
+  (#44, #48).
+- Camera: taking a photo no longer crashes the camera service when the camera closes. Opening the
+  camera again in the seconds after that could fail (#44).
+- Radio: a test emergency call is refused instead of being dialled. A second emergency call is
+  always sent. Requests that the old RIL cannot do are answered, so the caller no longer waits
+  forever, and a failed data connection is handled at once (#44, #48).
+- VoLTE: codec names are compared without regard to case, a key tone stays in the call where the
+  key was pressed, the microphone and the playback recover from an error during a call, and a
+  headset is no longer overridden by the built-in microphone (#47).
+- Vibration: clicks run at their own strength, not at the one of the vibration before (#44).
+- GPS: deleting several kinds of aiding data one after the other deletes all of them (#44).
+- USB: with only adb on, the phone shows up once, as `18d1:4ee7` instead of `1004:631f`. Windows may
+  ask for a driver again (#44).
+- Battery use: the statistics know all 14 CPU steps instead of one, so the estimates per app change
+  and the statistics start again after the update; audio and video have their values from the power
+  profile (#45, #48).
+- Performance: the boost for touches and scrolling also starts after long pauses, and ends when the
+  system asks for it (#48).
 
 ## 23.2-20261210 (security patch 2026-12-01)
 

@@ -1219,9 +1219,9 @@
   <project name="trusty/vendor/google/aosp" remote="aosp" revision="d7d9290a95487f224042ff08a374c4261940b15d" upstream="refs/tags/android-16.0.0_r4" dest-branch="refs/tags/android-16.0.0_r4" groups="pdk,trusty">
     <copyfile src="lk_inc.mk" dest="lk_inc.mk"/>
   </project>
-  <project name="lineage-os-23.2-f300" path="device/lge/f300" remote="f300" revision="86075761ed491c2bb6d504407f5aab4287495978" upstream="device" dest-branch="device"/>
-  <project name="lineage-os-23.2-f300" path="device/lge/g2-common" remote="f300" revision="be00cec4b028391016606b2c1391b322a4b1e8aa" upstream="g2-common" dest-branch="g2-common"/>
-  <project name="lineage-os-23.2-f300" path="kernel/lge/msm8974" remote="f300" revision="0788934d4b98e9eac3d637bdc1e390cc0f56fcf8" upstream="kernel" dest-branch="kernel"/>
-  <project name="lineage-os-23.2-f300" path="vendor/lge/f300" remote="f300" revision="e3b6fd4f30289f1a613a2288c088f9bb332c1174" upstream="vendor" dest-branch="vendor"/>
-  <project name="lineage-os-23.2-f300" path="packages/apps/PhhIms" remote="f300" revision="b1822c1d5a21b965b9576d29e2c0fe9b44e6eae6" upstream="phhims" dest-branch="phhims"/>
+  <project name="lineage-os-23.2-f300" path="device/lge/f300" remote="f300" revision="356a2687566470e607a13cf15aa521c0b5e7a6b1" upstream="device" dest-branch="device"/>
+  <project name="lineage-os-23.2-f300" path="device/lge/g2-common" remote="f300" revision="d78d12e877aeba7dcbd73f7c482bd06f2b9b924a" upstream="g2-common" dest-branch="g2-common"/>
+  <project name="lineage-os-23.2-f300" path="kernel/lge/msm8974" remote="f300" revision="1fcdd4c52ff1d29bb4671dfa98a216dca601e87e" upstream="kernel" dest-branch="kernel"/>
+  <project name="lineage-os-23.2-f300" path="vendor/lge/f300" remote="f300" revision="2f1df250e832cba9d08b8acf6092bb28a72443a5" upstream="vendor" dest-branch="vendor"/>
+  <project name="lineage-os-23.2-f300" path="packages/apps/PhhIms" remote="f300" revision="b5df0f28f08379e4e1d9ed338ef66d75bec2083e" upstream="phhims" dest-branch="phhims"/>
 </manifest>
