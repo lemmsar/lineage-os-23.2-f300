@@ -3980,10 +3980,15 @@ fun onWfcDisabled(reason: String) {
                 Object(),
                 mapOf("call-id" to callId) + SipAudioCodecNegotiator.audioCodecExtras(call.audioCodec),
             )
-            sessionRefresher.updateFromIncomingRequest(
-                callId = callId,
-                requestHeaders = call.callHeaders,
-            )
+            // Only the first ACK starts the timer of the accepted INVITE. The ACK of a re-INVITE, or a
+            // late copy of the first one, must leave the timer of the newer negotiation running.
+            if (call.acceptedSessionTimerStarted.compareAndSet(false, true)) {
+                sessionRefresher.updateFromHeaders(
+                    callId = callId,
+                    headers = call.sessionTimerHeaders,
+                    localRefresher = "uas",
+                )
+            }
 
             if (incomingHangupAfterAck.getAndSet(false)) {
                 Rlog.d(TAG, SipRemoteDialogTermination.deferredLocalByeAfterAckLog())
@@ -4132,6 +4137,27 @@ fun onWfcDisabled(reason: String) {
         val currentCallId = call?.callIdOrNull()
 
         if (call == null || currentCallId != requestCallId) {
+            // A call on hold during call waiting still gets the session refreshes of its peer. A
+            // 481 to one of them would make the peer end that call.
+            val heldCall = callForIncomingInviteDialog(requestCallId)
+            if (heldCall != null && !SipUpdateDialogValidator.isSdpUpdate(request)) {
+                Rlog.d(TAG, "Answering a session refresh UPDATE of a call that is not current: cseq=$requestCseq")
+                if (!SipUpdateResponseWriter.writeOkWithoutSdp(
+                        request = request,
+                        requestCallId = requestCallId,
+                        updateResponseWriter = updateResponseWriterFor(request),
+                        logTag = TAG,
+                    )
+                ) {
+                    reconnectIms("UPDATE 200 response write failed")
+                } else {
+                    sessionRefresher.updateFromIncomingRequest(
+                        callId = requestCallId,
+                        requestHeaders = request.headers,
+                    )
+                }
+                return 0
+            }
             Rlog.w(
                 TAG,
                 SipUpdateDialogValidator.nonCurrentDialogLog(
@@ -4630,11 +4656,16 @@ fun onWfcDisabled(reason: String) {
         val localCseq: AtomicInteger = AtomicInteger(2),
         val localSdpVersion: AtomicInteger = AtomicInteger(2), val outgoingRtpReceived: AtomicBoolean = AtomicBoolean(false), val outgoingConnectedNotified: AtomicBoolean = AtomicBoolean(false),
         val amrFraming: SipAmrRtpFraming = SipAmrRtpFraming(),
+        // Session timer answer to the INVITE of an incoming call, for its 200 OK and the refresh
+        // timer. callHeaders cannot carry it: they also make the 180, 183, 603 and BYE.
+        val sessionTimerHeaders: SipHeadersMap = emptyMap(),
+        val acceptedSessionTimerStarted: AtomicBoolean = AtomicBoolean(false),
     )
 
     private data class PendingWaitingInvite(
         val callId: String,
         val callHeaders: SipHeadersMap,
+        val sessionTimerHeaders: SipHeadersMap,
         val responseWriter: OutputStream,
         val ringingResponseBytes: ByteArray,
         val callerNumber: String,
@@ -5192,6 +5223,7 @@ fun onWfcDisabled(reason: String) {
         val finalBody = if (!omitFinalSdp) call.sdp else ByteArray(0)
         return SipIncomingInviteFinalResponses.acceptedFinalResponse(
             callHeaders = call.callHeaders,
+            sessionTimerHeaders = call.sessionTimerHeaders,
             contact = call.callHeaders["contact"]!!.first(),
             body = finalBody,
             omitFinalSdp = omitFinalSdp,
@@ -7726,6 +7758,7 @@ fun onWfcDisabled(reason: String) {
         dtmfTrackDesc: String,
         rtpRemoteAddr: InetAddress,
         rtpRemotePort: Int,
+        sessionTimerHeaders: SipHeadersMap,
     ): Call {
         val updateState = SipInDialogInvite.callUpdateState(
             request = request,
@@ -7749,6 +7782,7 @@ fun onWfcDisabled(reason: String) {
             rtpRemotePort = updateState.rtpRemotePort,
             remoteContact = updateState.remoteContact,
             amrFraming = call.amrFraming.renegotiated(amrOctetAligned),
+            sessionTimerHeaders = sessionTimerHeaders,
         )
         val updatedCallId = updatedCall.callIdOrEmpty()
         when {
@@ -7861,6 +7895,7 @@ fun onWfcDisabled(reason: String) {
             dtmfTrackDesc = dtmfTrackDesc,
             rtpRemoteAddr = rtpRemoteAddr,
             rtpRemotePort = rtpRemotePort,
+            sessionTimerHeaders = inDialogSessionTimerHeaders,
         )
         sessionRefresher.updateFromIncomingRequest(
             callId = callId,
@@ -7943,6 +7978,7 @@ fun onWfcDisabled(reason: String) {
 
             val duplicateFinalResponse = SipIncomingInviteFinalResponses.duplicateFinalResponse(
                 callHeaders = duplicateFinalCall.callHeaders,
+                sessionTimerHeaders = duplicateFinalCall.sessionTimerHeaders,
                 contact = duplicateFinalCall.callHeaders["contact"]!!.first(),
                 body = duplicateFinalBody,
                 omitFinalSdp = duplicateOmitFinalSdp,
@@ -8208,6 +8244,7 @@ fun onWfcDisabled(reason: String) {
         pendingWaitingInvite = PendingWaitingInvite(
             callId = incomingCallId,
             callHeaders = waitingHeaders,
+            sessionTimerHeaders = SipSessionTimerNegotiation.responseHeadersForIncomingRequest(request.headers, TAG),
             responseWriter = incomingResponseWriter,
             ringingResponseBytes = ringingBytes,
             callerNumber = callerNumber,
@@ -8292,6 +8329,7 @@ fun onWfcDisabled(reason: String) {
             hasEarlyMedia = incomingOffer.sendReliable183,
             remoteContact = pending.remoteContact,
             incomingResponseWriter = pending.responseWriter,
+            sessionTimerHeaders = pending.sessionTimerHeaders,
         )
     }
 
@@ -9263,6 +9301,7 @@ fun onWfcDisabled(reason: String) {
             hasEarlyMedia = sendReliable183,
             remoteContact = extractDestinationFromContact(request.headers["contact"]!![0]),
             incomingResponseWriter = incomingResponseWriter,
+            sessionTimerHeaders = SipSessionTimerNegotiation.responseHeadersForIncomingRequest(request.headers, TAG),
         )
         val installedIncomingCall = currentCall
         val installedIncomingCallId = installedIncomingCall?.callIdOrEmpty().orEmpty()

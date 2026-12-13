@@ -118,11 +118,12 @@ internal object SipSessionTimerNegotiation {
             names = listOf("supported", "k"),
             token = "timer",
         )
+        // RFC 4028 section 9: a UAC that does not support the timer cannot refresh, so the answer
+        // names the UAS whatever the request asked, and does not require the extension.
         val responseRefresher = when {
-            requestedRefresher == "uac" -> "uac"
+            !peerSupportsTimer -> "uas"
             requestedRefresher == "uas" -> "uas"
-            peerSupportsTimer -> "uac"
-            else -> "uas"
+            else -> "uac"
         }
 
         if (responseRefresher == "uas") {

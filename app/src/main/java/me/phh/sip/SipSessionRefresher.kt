@@ -244,11 +244,11 @@ internal class SipSessionRefresher(
                         response.headers,
                     ) ?: state.intervalSeconds,
                 )
-                retryOrTerminate(callId, state, interval, "rejected with 422")
+                retryOrGiveUp(callId, state, interval, "rejected with 422")
                 true
             }
             else -> {
-                retryOrTerminate(
+                retryOrGiveUp(
                     callId,
                     state,
                     state.intervalSeconds,
@@ -267,7 +267,10 @@ internal class SipSessionRefresher(
         terminateAfterRefreshFailure(callId, "response timeout")
     }
 
-    private fun retryOrTerminate(
+    // RFC 4028 section 10 ends the session only when the refresh times out or gets 408 or 481. Any
+    // other failure, such as a peer that does not take UPDATE, leaves the call up: the refreshes
+    // stop, and the peer decides at the expiry.
+    private fun retryOrGiveUp(
         callId: String,
         state: State,
         intervalSeconds: Int,
@@ -283,7 +286,7 @@ internal class SipSessionRefresher(
             )
             return
         }
-        terminateAfterRefreshFailure(callId, reason)
+        cancel(callId, "session refresh $reason; the call stays up")
     }
 
     private fun terminateAfterRefreshFailure(callId: String, reason: String) {

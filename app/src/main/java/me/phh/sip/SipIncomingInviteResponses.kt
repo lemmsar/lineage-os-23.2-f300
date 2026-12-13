@@ -183,10 +183,6 @@ internal enum class IncomingAcceptMediaPrewarmAction {
 }
 
 internal object SipIncomingInviteFinalResponses {
-    private const val TAG = "PHH SipIncoming"
-
-
-
     fun initialFinalResponseRetransmitDelayMs(): Long = 500L
 
     fun maxFinalResponseRetransmitElapsedMs(): Long = 32_000L
@@ -340,6 +336,7 @@ internal object SipIncomingInviteFinalResponses {
 
     fun acceptedFinalResponse(
         callHeaders: Map<String, List<String>>,
+        sessionTimerHeaders: Map<String, List<String>>,
         contact: String,
         body: ByteArray,
         omitFinalSdp: Boolean,
@@ -352,8 +349,6 @@ internal object SipIncomingInviteFinalResponses {
         } else {
             "Content-Length: 0".toSipHeadersMap()
         }
-        val sessionTimerHeaders =
-            SipSessionTimerNegotiation.responseHeadersForIncomingRequest(callHeaders, TAG)
         val responseHeaders =
             callHeaders - "rseq" - "security-verify" - "p-access-network-info" - "content-type" - "content-length" -
                 "session-expires" - "min-se" - "require" +
@@ -372,6 +367,7 @@ internal object SipIncomingInviteFinalResponses {
 
     fun duplicateFinalResponse(
         callHeaders: Map<String, List<String>>,
+        sessionTimerHeaders: Map<String, List<String>>,
         contact: String,
         body: ByteArray,
         omitFinalSdp: Boolean,
@@ -384,8 +380,6 @@ internal object SipIncomingInviteFinalResponses {
         } else {
             "Content-Length: 0".toSipHeadersMap()
         }
-        val sessionTimerHeaders =
-            SipSessionTimerNegotiation.responseHeadersForIncomingRequest(callHeaders, TAG)
         val finalHeaders =
             callHeaders -
                 "rseq" -
