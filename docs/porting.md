@@ -32,7 +32,7 @@ and in `patches/` carry the details.
 | packages/apps/Aperture | With no fixed frame rate offered, video mode throws "Video frame rate not supported" | Accept the automatic frame rate |
 | system/memory/libmeminfo | The GPU memory BPF map does not exist on kernel 3.4; `BpfMapRO` aborts system_server on every `dumpsys meminfo` and memory report | Check the map first; GPU usage reports as unavailable |
 | system/libhidl | Without an enforced VINTF manifest entry every `getService` sleeps 1 s, which adds up past the RIL clients' startup timeouts | A single lookup without a sleep |
-| system/memory/lmkd | With the in-kernel LMK, `LMK_START_MONITORING` sets up PSI monitors and lmkd exits | Ignore it with the in-kernel LMK |
+| system/memory/lmkd | With the in-kernel LMK, `LMK_START_MONITORING` sets up PSI monitors and lmkd exits | Ignore it with the in-kernel LMK (kept for a kernel built with it; lmkd runs in PSI mode here) |
 | hardware/interfaces | The audio service on vndbinder registers the Bluetooth audio provider there, where the Bluetooth stack does not look | `ro.vendor.audio.service.vndbinder=false` keeps it on binder |
 | hardware/interfaces (Bluetooth) | The HAL called the Bluetooth stack from its UART reader, so a stack slow to answer (at boot) stopped the reads and the BCM4334, held off by the tty, stopped responding; it asserted wake only after a pause in the traffic, and bluesleep, which hears of writes only from wake asserts, turned the UART off between scan reports | Calls into the stack on a thread of its own; wake asserted again after 5 s of writes |
 | frameworks/opt/telephony | Single-SIM legacy HAL: the data subscription stays -1 (SystemUI shows mobile data as off) | Complete the switch and publish the subscription |
@@ -80,7 +80,7 @@ Ported from the hammerhead 23.2 tree, for 2 GB of RAM:
 
 | hammerhead | F300 |
 |---|---|
-| legacy lowmemorykiller configuration | adaptive LMK off, adj `0,200,500,700,900,950`, written again at boot completion (lmkd overwrites them during boot) |
+| legacy lowmemorykiller configuration | none: the kernel has no in-kernel LMK, lmkd runs in PSI mode with its defaults ([decision 0002](decisions/0002-lmkd-psi-mode.md)) |
 | VM tuning | `vfs_cache_pressure` 50, `sched_min_granularity_ns` 3 ms; `extra_free_kbytes` 57344 instead of `watermark_scale_factor` (not in kernel 3.4) |
 | graphics memory | `ro.surface_flinger.clear_slots_with_set_layer_buffer=true` |
 | multiuser | off (one user) |

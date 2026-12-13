@@ -18,6 +18,14 @@ kernel.
   kswapd scaling) are not taken.
 - Hammerhead commits from before the series that F300 lacked: `READ_ONCE`/`WRITE_ONCE`, the 3.7
   descriptor-table rework `close_range` needs, `list_first_entry_or_null`.
+- Memory and process management for Android 16's lmkd and ActivityManager (#28 to #30, #32):
+  the android-4.19-q binder driver with the later mainline fixes and the freeze ioctls; pressure
+  stall information (PSI) with triggers; `pidfd_open` and `pidfd_send_signal` with poll; the
+  `/proc/vmstat` and `/proc/zoneinfo` fields lmkd parses under their 4.8 names; `cgroup.freeze` in
+  the compat cgroup2 hierarchy for the cached apps freezer. lmkd runs in PSI mode
+  ([decision 0002](decisions/0002-lmkd-psi-mode.md)); app compaction is not ported
+  ([decision 0003](decisions/0003-no-app-compaction.md)); the freezer stays on
+  ([decision 0004](decisions/0004-cached-apps-freezer.md)).
 - Fixes from Oichkatzelesfrettschen's HTC One M8 and A11 lineage-22.2 kernels: cgroup-bpf effective
   arrays, cgroup lifetime references (instead of hammerhead's skipped `cgroup_rmdir`), the compat
   cgroup2 root as hierarchy 0, `HAVE_EFFICIENT_UNALIGNED_ACCESS` (the verifier rejected the clatd
@@ -67,6 +75,17 @@ kernel.
 - msm_serial_hs_lge: a write that arrives while the UART clock is off or being turned off is
   started when the clock comes back on (or the turn-off is cancelled). Before, it waited in the
   buffer for the next write, and the Bluetooth stack timed out waiting for the reply.
+- The random pools are seeded from the TrustZone PRNG in the machine's `init_early` hook, before
+  the stack protector canary and the first SLUB caches pick their secrets. Before, nothing mixed
+  randomness in that early, and the canary was the same on every boot.
+- lmkd support on 3.4: the vmstat reclaim counters and the zoneinfo node block; PSI's averaging
+  work is queued only once `system_wq` exists (3.4 creates it after the first forks); trigger
+  windows are computed without 32-bit overflow.
+- Writes past buffers on the kernel stack in LG and vendor drivers: the vibrator strength (a 4-byte
+  write into 2 bytes at every boot), the touch and SlimPort debug files, three bcmdhd parsers,
+  the camera CPP FIFO.
+- msm_vidc: the interrupt work leaves when the codec was released and powered off; it used to turn
+  the core on again without firmware.
 
 ## Configuration
 
@@ -90,13 +109,22 @@ kernel: only the BPF loader may write `net.core.bpf_jit_*` (neverallow in system
 sets only `bpf_jit_enable` and `bpf_jit_kallsyms`. The sysctl and the blinding need
 `HAVE_EBPF_JIT`, which `net/Kconfig` defines and arch/arm selects.
 
+Also enabled: `PSI`, `CGROUP_FREEZER`, `CPUSETS` (mounted with `cpuset_v2_mode`; a cpuset gets its
+cpus back when mpdecision brings a core online again), `SLAB_FREELIST_HARDENED`.
+
 Kept off on purpose: `MODULES` (and with it `KPROBES`: no kprobe or tracepoint BPF programs; only
-optional platform programs such as `time_in_state` and `gpu_mem` need them), `CPUSETS` (mpdecision
-hotplug pinning), `NETFILTER_XT_MATCH_OWNER` (`xt_qtaguid` provides the owner match).
+optional platform programs such as `time_in_state` and `gpu_mem` need them),
+`ANDROID_LOW_MEMORY_KILLER` (lmkd kills instead), `NETFILTER_XT_MATCH_OWNER` (`xt_qtaguid` provides
+the owner match).
+
+The stack protector stays at `-fstack-protector`. `-fstack-protector-strong` made app cold starts
+under memory pressure 3.4% slower (16 boots). It is still useful for a test build: it found the
+vibrator driver's write.
 
 ## Limits
 
 - No dm-verity target: updated APEXes on /data cannot be mounted ([porting.md](porting.md), APEX).
-- The compat cgroup2 root has no controllers and no `cgroup.events`; empty `uid_*/pid_*` groups
-  stay.
+- The compat cgroup2 root has no controllers; it has only `cgroup.events` and `cgroup.freeze`.
+- No `process_mrelease` (lmkd: "Process reaping is not supported"; a killed app's memory is freed
+  when it exits) and no workingset refault counters (lmkd's thrashing detection never triggers).
 - No `statx` (HWUI logs it for font verity checks; harmless) and no fscrypt.
