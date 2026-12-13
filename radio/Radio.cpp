@@ -618,13 +618,17 @@ Return<void> Radio::responseAcknowledgement() {
     WRAP_V1_0_CALL(responseAcknowledgement);
 }
 
-// Answers requests the vendor RIL cannot serve: the caller waits for a response.
-static V1_0::RadioResponseInfo notSupported(int32_t serial) {
+// Answers requests the vendor RIL does not get: the caller waits for a response.
+static V1_0::RadioResponseInfo responseInfo(int32_t serial, V1_0::RadioError error) {
     V1_0::RadioResponseInfo info = {};
     info.serial = serial;
     info.type = V1_0::RadioResponseType::SOLICITED;
-    info.error = V1_0::RadioError::REQUEST_NOT_SUPPORTED;
+    info.error = error;
     return info;
+}
+
+static V1_0::RadioResponseInfo notSupported(int32_t serial) {
+    return responseInfo(serial, V1_0::RadioError::REQUEST_NOT_SUPPORTED);
 }
 
 // Methods from ::android::hardware::radio::V1_1::IRadio follow.
@@ -837,6 +841,14 @@ Return<void> Radio::emergencyDial(int32_t serial, const V1_0::Dial& dialInfo,
                                   bool hasKnownUserIntentEmergency, bool isTesting) {
     MAYBE_WRAP_V1_4_CALL(emergencyDial, serial, dialInfo, categories, urns, routing,
                          hasKnownUserIntentEmergency, isTesting);
+
+    // The RIL has no test calls: its dial would call the emergency service. The response does not
+    // allow REQUEST_NOT_SUPPORTED.
+    if (isTesting) {
+        mRadioResponse->mRealRadioResponse->emergencyDialResponse(
+                responseInfo(serial, V1_0::RadioError::INVALID_ARGUMENTS));
+        return Void();
+    }
 
     if (emergency_dial_serial == -1) {
         emergency_dial_serial = serial;
