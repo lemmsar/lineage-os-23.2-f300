@@ -648,6 +648,7 @@ Return<void> Radio::setSimCardPower_1_1(int32_t serial, V1_1::CardPowerState pow
     if(powerUp != V1_1::CardPowerState::POWER_UP_PASS_THROUGH)
         WRAP_V1_0_CALL(setSimCardPower, serial, (bool) powerUp);
 
+    mRadioResponse->mRealRadioResponse->setSimCardPowerResponse_1_1(notSupported(serial));
     return Void();
 }
 
@@ -977,13 +978,14 @@ Return<void> Radio::setAllowedCarriers_1_4(int32_t serial,
         && carriers.allowedCarriersPrioritized))
         && multiSimPolicy == V1_4::SimLockMultiSimPolicy::NO_MULTISIM_POLICY;
 
-    if(supported){
-        V1_0::CarrierRestrictions legacyCarriers = {};
-        legacyCarriers.allowedCarriers = carriers.allowedCarriers;
-        WRAP_V1_0_CALL(setAllowedCarriers, serial, isAllCarriersAllowed, legacyCarriers);
+    if(!supported){
+        mRadioResponse->mRealRadioResponse->setAllowedCarriersResponse_1_4(notSupported(serial));
+        return Void();
     }
 
-    return Void();
+    V1_0::CarrierRestrictions legacyCarriers = {};
+    legacyCarriers.allowedCarriers = carriers.allowedCarriers;
+    WRAP_V1_0_CALL(setAllowedCarriers, serial, isAllCarriersAllowed, legacyCarriers);
 }
 
 Return<void> Radio::getAllowedCarriers_1_4(int32_t serial) {
