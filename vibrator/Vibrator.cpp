@@ -11,6 +11,7 @@
 
 #include <android-base/logging.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -24,6 +25,9 @@ namespace vibrator {
 // tspdrv nforce_timed takes 1..127.
 static constexpr int MAX_INTENSITY = 127;
 static constexpr int MIN_INTENSITY = 1;
+
+// tspdrv stops the motor after this time at the latest.
+static constexpr int32_t MAX_TIMEOUT_MS = 15000;
 
 static constexpr int32_t CLICK_TIMING_MS = 40;
 static constexpr int32_t TICK_TIMING_MS = 20;
@@ -72,7 +76,7 @@ ndk::ScopedAStatus Vibrator::on(int32_t timeoutMs,
 
     if (callback != nullptr) {
         std::thread([=] {
-            usleep(timeoutMs * 1000);
+            usleep(std::min(timeoutMs, MAX_TIMEOUT_MS) * 1000);
             if (!callback->onComplete().isOk()) {
                 LOG(ERROR) << "Failed to call onComplete";
             }
