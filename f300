@@ -84,6 +84,33 @@ read_sum() {  # <dir> <name>: the checksum SHA256SUMS lists for name
   awk -v n="$2" '$2 == n { print $1 }' "$1/SHA256SUMS"
 }
 
+# True if zip2img.py made the images in <dir> from this very zip. The name does not tell: two builds
+# of one day, or a zip downloaded again, have the same one.
+made_from() {  # <dir> <zip>
+  [ -f "$1/SHA256SUMS" ] && [ -s "$1/zip.sha256" ] \
+    && [ "$(cut -d' ' -f1 "$1/zip.sha256")" = "$(hash_file "$2")" ]
+}
+
+# SHA256SUMS only tells that boot.img is the file zip2img.py wrote. This checks that it is a whole
+# boot image that fits the partition, as unpack() of scripts/twrp-image.py does.
+check_boot_img() {  # <boot.img>
+  local size page dt_at h
+  size=$(wc -c < "$1" | tr -d ' ')
+  [ "$size" -le 16777216 ] || die "boot.img is larger than the 16 MB boot partition"
+  [ "$(head -c 8 "$1" | tr -d '\0')" = 'ANDROID!' ] || die "$1 is not a boot image"
+  # From byte 8: size and address of the kernel, the ramdisk and the second stage, the address of
+  # the tags, the page size, the size of the device tree.
+  h=($(od -An -v -tu4 -j8 -N36 "$1"))
+  page=${h[7]:-0}
+  [ "$page" = 2048 ] || [ "$page" = 4096 ] || die "$1 has a broken header"
+  [ "${h[0]}" -gt 0 ] && [ "${h[2]}" -gt 0 ] && [ "${h[4]}" = 0 ] && [ "${h[8]:-0}" -gt 0 ] \
+    || die "$1 lacks a kernel, a ramdisk or a device tree"
+  dt_at=$((page + (h[0] + page - 1) / page * page + (h[2] + page - 1) / page * page))
+  [ $((dt_at + h[8])) -le "$size" ] || die "$1 is truncated"
+  [ "$(tail -c +$((dt_at + 1)) "$1" | head -c 4 | tr -d '\0')" = QCDT ] \
+    || die "$1 has no QCDT device tree (not a boot image of this ROM?)"
+}
+
 cmd_images() {
   local zip=$1 dir=$2
   [ -f "$zip" ] || die "usage: ./f300 images <zip> [<dir>]"
@@ -125,8 +152,45 @@ run_in_twrp() {  # <script>
   [ "$(printf '%s\n' "$out" | tail -1)" = RESULT=0 ]
 }
 
+# Fails unless the output of a command in TWRP has this SHA-256.
+check_in_twrp() {  # <what> <command> <sha256>
+  run_in_twrp "s=\$($2 | sha256sum | cut -d' ' -f1); echo $1 \$s; [ \"\$s\" = $3 ]"
+}
+
+# Unmounts system and fails if system or boot is still mounted somewhere (a busy /system, a bind
+# mount) or if that cannot be told. mountinfo names a filesystem by its device number, which stat
+# prints in hex as its 10th and 11th field (the BusyBox of TWRP has no stat -c).
+unmount_in_twrp() {
+  run_in_twrp "umount /system 2>/dev/null; umount /system_root 2>/dev/null; \
+    for p in system boot; do \
+      set -- \$(stat -L -t $BLK/\$p); [ \$# -ge 11 ] || exit 1; \
+      grep \" \$((0x\${10})):\$((0x\${11})) \" /proc/self/mountinfo; [ \$? = 1 ] || exit 1; \
+    done"
+}
+
+# twrp wipe returns nothing a script can use (TWRP translates its messages), so each step is judged
+# by what it leaves: a file written to the partition before, the old apps and the old settings must
+# be gone.
+factory_reset() {
+  local step dir part mark old finished=""
+  for step in data cache dalvik; do
+    case "$step" in
+      data) dir=/data part=userdata mark=/data/f300-wipe
+        old="/data/app /data/data /data/user /data/user_de /data/system/packages.xml" ;;
+      cache) dir=/cache part=cache mark=/cache/f300-wipe old="" ;;
+      dalvik) dir=/data part=userdata mark="" old="/data/dalvik-cache /cache/dalvik-cache" ;;
+    esac
+    say "factory reset: twrp wipe $step"
+    run_in_twrp "on() { grep -q ' $dir ' /proc/mounts || mount -t ext4 $BLK/$part $dir; }; \
+      on || exit 1; ${mark:+: > $mark || exit 1;} twrp wipe $step; on || exit 1; \
+      for f in $mark $old; do [ ! -e \$f ] || { echo \"\$f is still there\"; exit 1; }; done" \
+      || die "the factory reset stopped at 'twrp wipe $step' (finished:${finished:- nothing}). System and boot are written; do the factory reset in TWRP (Wipe) before you reboot"
+    finished="$finished $step"
+  done
+}
+
 cmd_flash() {
-  local src="" gapps="" wipe=0 answer dir sys_sha boot_sha boot_size gz_sha
+  local src="" gapps="" wipe=0 answer dir zip="" sys_sha boot_sha boot_size gz_sha
   while [ $# -gt 0 ]; do
     case "$1" in
       --gapps) [ $# -ge 2 ] || die "--gapps needs a zip"; gapps=$2; shift ;;
@@ -140,10 +204,16 @@ cmd_flash() {
   [ -z "$gapps" ] || [ -f "$gapps" ] || die "no such file: $gapps"
   command -v adb >/dev/null || die "adb not found"
   if [ -f "$src" ]; then
-    dir=${src%.zip}
-    [ -f "$dir/SHA256SUMS" ] || cmd_images "$src" "$dir"
+    zip=$src dir=${src%.zip}
   else
-    dir=$src
+    dir=${src%/}
+    [ ! -f "$dir.zip" ] || zip=$dir.zip
+  fi
+  # Images made from another zip of this name, or by a version that did not record the zip, are made
+  # again. A folder without its zip is used as it is.
+  if [ -n "$zip" ] && ! made_from "$dir" "$zip"; then
+    [ ! -f "$dir/SHA256SUMS" ] || say "$dir is not known to come from $zip"
+    cmd_images "$zip" "$dir"
   fi
   [ -f "$dir/SHA256SUMS" ] && [ -f "$dir/system.raw.img.gz" ] && [ -f "$dir/boot.img" ] \
     || die "$dir needs boot.img, system.raw.img.gz and SHA256SUMS (./f300 images <zip>)"
@@ -153,8 +223,8 @@ cmd_flash() {
   [ -n "$sys_sha" ] && [ -n "$boot_sha" ] && [ -n "$gz_sha" ] || die "$dir/SHA256SUMS is incomplete"
   [ "$(hash_file "$dir/boot.img")" = "$boot_sha" ] || die "boot.img does not match SHA256SUMS"
   [ "$(hash_file "$dir/system.raw.img.gz")" = "$gz_sha" ] || die "system.raw.img.gz does not match SHA256SUMS"
+  check_boot_img "$dir/boot.img"
   boot_size=$(wc -c < "$dir/boot.img" | tr -d ' ')
-  [ "$boot_size" -le 16777216 ] || die "boot.img is larger than the 16 MB boot partition"
   say "images checked: system $sys_sha, boot $boot_sha"
   if [ "$wipe" = 1 ]; then
     printf "f300: --wipe is a factory reset: apps and settings are erased (internal storage stays). Type yes to continue: "
@@ -169,24 +239,38 @@ cmd_flash() {
   adb push "$dir/boot.img" "$STAGE/boot.img"
   [ -z "$gapps" ] || adb push "$gapps" "$STAGE/gapps.zip"
 
-  say "writing system and boot"
-  run_in_twrp "umount /system 2>/dev/null; umount /system_root 2>/dev/null; zcat $STAGE/system.raw.img.gz | dd of=$BLK/system bs=4194304 \
-    && dd if=$STAGE/boot.img of=$BLK/boot bs=1048576 && sync" || die "writing the partitions failed"
-  say "checking the partitions"
-  run_in_twrp "s=\$(head -c $((SYSTEM_BLOCKS * 4096)) $BLK/system | sha256sum | cut -d' ' -f1); \
-    b=\$(head -c $boot_size $BLK/boot | sha256sum | cut -d' ' -f1); echo system \$s; echo boot \$b; \
-    [ \$s = $sys_sha ] && [ \$b = $boot_sha ]" || die "partition checksums differ from SHA256SUMS; do not reboot, write again"
-
-  if [ "$wipe" = 1 ]; then
-    say "factory reset (twrp wipe data, cache, dalvik)"
-    adb shell 'twrp wipe data; twrp wipe cache; twrp wipe dalvik'
+  # The order matters: nothing is written before the copies are checked and system is unmounted, and
+  # boot is written only after a system that reads back right. The kernel drops the cache of a
+  # partition when dd closes it, so the checks read the flash.
+  say "checking the copies"
+  check_in_twrp system.raw.img.gz "cat $STAGE/system.raw.img.gz" "$gz_sha" \
+    && check_in_twrp boot.img "cat $STAGE/boot.img" "$boot_sha" \
+    || die "the copies on the phone are damaged; nothing was written, try again"
+  if [ -n "$gapps" ]; then
+    check_in_twrp gapps.zip "cat $STAGE/gapps.zip" "$(hash_file "$gapps")" \
+      || die "the copy of the GApps zip on the phone is damaged; nothing was written, try again"
   fi
+  unmount_in_twrp || die "system or boot is still mounted (see above) or TWRP cannot tell; nothing was written. Restart TWRP (Reboot > Recovery) and try again"
+  say "writing system"
+  run_in_twrp "zcat $STAGE/system.raw.img.gz | dd of=$BLK/system bs=4194304 && sync" \
+    || die "writing system failed, boot was not touched; do not reboot, run ./f300 flash again"
+  say "checking system"
+  check_in_twrp system "head -c $((SYSTEM_BLOCKS * 4096)) $BLK/system" "$sys_sha" \
+    || die "system differs from SHA256SUMS, boot was not touched; do not reboot, run ./f300 flash again"
+  say "writing boot"
+  run_in_twrp "dd if=$STAGE/boot.img of=$BLK/boot bs=1048576 && sync" \
+    || die "writing boot failed; do not reboot, run ./f300 flash again"
+  check_in_twrp boot "head -c $boot_size $BLK/boot" "$boot_sha" \
+    || die "boot differs from SHA256SUMS; do not reboot, run ./f300 flash again"
+
+  [ "$wipe" = 0 ] || factory_reset
   if [ -n "$gapps" ]; then
     say "installing $(basename "$gapps")"
     # The MindTheGapps installer compares its arch with ro.bionic.arch, which TWRP 3.7.0 does not set.
-    adb shell "setprop ro.bionic.arch arm; twrp install $STAGE/gapps.zip"
-    run_in_twrp 'grep "Updater process ended" /tmp/recovery.log | tail -1 | grep -q "RC=0"' \
-      || die "GApps install failed; see adb shell cat /tmp/recovery.log"
+    # Only what this install adds to the log counts: the log also holds earlier installs.
+    run_in_twrp "setprop ro.bionic.arch arm; n=\$(wc -c < /tmp/recovery.log); twrp install $STAGE/gapps.zip; \
+      tail -c +\$((n + 1)) /tmp/recovery.log | grep 'Updater process ended' | tail -1 | grep -q 'RC=0'" \
+      || die "GApps install failed; see adb shell cat /tmp/recovery.log. System and boot are written"
   fi
   adb shell "rm -rf $STAGE"
   say "rebooting"
