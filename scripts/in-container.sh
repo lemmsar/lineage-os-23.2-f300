@@ -34,6 +34,9 @@ lunch "$LUNCH"
 # Earlier builds' lineage-<date>-…zip names are hard links to the same OTA package, so they all
 # carry this build's mtime: remove them, leaving this build's name the only one.
 rm -f "$OUT"/lineage-*-UNOFFICIAL-f300.zip "$OUT"/lineage-*-UNOFFICIAL-f300.zip.sha256sum
+# The rule of this file has no inputs, so an incremental build would keep the project revisions of
+# the first one.
+rm -f "$OUT/system/product/etc/build-manifest.xml"
 m -j"$JOBS" bacon
 zip=$(ls "$OUT"/lineage-*-UNOFFICIAL-f300.zip)
 [ "$(echo "$zip" | wc -l)" = 1 ] || { echo "expected one zip in $OUT"; exit 1; }
