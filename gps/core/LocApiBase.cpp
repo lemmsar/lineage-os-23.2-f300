@@ -264,7 +264,7 @@ void LocApiBase::reportSv(HaxxSvStatus &svStatus,
 {
     // print the SV info before delivering
     LOC_LOGV("num sv: %d\n  ephemeris mask: %dxn  almanac mask: %x\n  gps/glo/bds in use"
-             " mask: %x/%x/%x\n      sv: prn         snr       elevation      azimuth",
+             " mask: %x/%x/%llx\n      sv: prn         snr       elevation      azimuth",
              svStatus.num_svs, svStatus.ephemeris_mask,
              svStatus.almanac_mask, svStatus.gps_used_in_fix_mask,
              svStatus.glo_used_in_fix_mask, svStatus.bds_used_in_fix_mask);
