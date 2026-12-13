@@ -1,6 +1,7 @@
 #include "GpsWeekRollover.h"
 
 #include <gtest/gtest.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <string>
@@ -21,6 +22,19 @@ std::string corrected(const char* sentence, int64_t nowMs = kNowMs)
     strcpy(buffer, sentence);
     correctNmeaDate(buffer, nowMs);
     return buffer;
+}
+
+// Replaces the XX after the star.
+std::string withChecksum(const char* sentence)
+{
+    std::string text(sentence);
+    size_t star = text.find('*');
+    unsigned char sum = 0;
+    for (size_t i = 1; i < star; i++)
+        sum ^= (unsigned char)text[i];
+    char hex[3];
+    snprintf(hex, sizeof(hex), "%02X", sum);
+    return text.replace(star + 1, 2, hex);
 }
 
 }  // namespace
@@ -90,6 +104,33 @@ TEST(GpsWeekRolloverTest, KeepsSentencesWithABadChecksum)
 {
     const char* corrupt = "$GPRMC,044436.0,A,3729.523,N,12701.932,E,0.0,,220307,,,A*44";
     EXPECT_EQ(corrupt, corrected(corrupt));
+}
+
+TEST(GpsWeekRolloverTest, KeepsDatesAndTimesThatDoNotExist)
+{
+    for (const char* sentence : {"$GPRMC,044436.0,A,,,,,,,310207,,,A*XX",
+                                 "$GPRMC,044436.0,A,,,,,,,290207,,,A*XX",
+                                 "$GPRMC,044436.0,A,,,,,,,221307,,,A*XX",
+                                 "$GPRMC,284436.0,A,,,,,,,220307,,,A*XX",
+                                 "$GPRMC,046036.0,A,,,,,,,220307,,,A*XX",
+                                 "$GPRMC,044475.0,A,,,,,,,220307,,,A*XX",
+                                 "$GPZDA,044436.00,31,04,2007,00,00*XX",
+                                 "$GPZDA,240000.00,22,03,2007,00,00*XX"}) {
+        std::string valid = withChecksum(sentence);
+        EXPECT_EQ(valid, corrected(valid.c_str()));
+    }
+    EXPECT_NE(withChecksum("$GPRMC,044436.0,A,,,,,,,290204,,,A*XX"),
+              corrected(withChecksum("$GPRMC,044436.0,A,,,,,,,290204,,,A*XX").c_str()));
+}
+
+TEST(GpsWeekRolloverTest, CorrectsSecond60WithinItsDay)
+{
+    EXPECT_EQ(withChecksum("$GPRMC,235960.0,A,,,,,,,131226,,,A*XX"),
+              corrected(withChecksum("$GPRMC,235960.0,A,,,,,,,290407,,,A*XX").c_str(),
+                        1797145200000LL));
+    EXPECT_EQ(withChecksum("$GPZDA,044460.00,13,12,2026,00,00*XX"),
+              corrected(withChecksum("$GPZDA,044460.00,29,04,2007,00,00*XX").c_str(),
+                        1797145200000LL));
 }
 
 TEST(GpsWeekRolloverTest, KeepsMalformedZda)

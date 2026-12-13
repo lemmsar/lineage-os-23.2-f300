@@ -63,6 +63,15 @@ static void msToCivil(int64_t ms, CivilTime* t)
     t->second = (int)(secondOfDay % 60);
 }
 
+// Whether the calendar and the clock have this time: no February 31, no 28:00.
+static bool isRealTime(const CivilTime& t)
+{
+    CivilTime real;
+    msToCivil(civilToMs(t), &real);
+    return real.year == t.year && real.month == t.month && real.day == t.day &&
+           real.hour == t.hour && real.minute == t.minute && real.second == t.second;
+}
+
 int64_t correctGpsWeekRollover(int64_t utcMs, int64_t nowMs)
 {
     if (utcMs <= 0)
@@ -189,6 +198,11 @@ bool correctNmeaDate(char* sentence, int64_t nowMs)
     CivilTime t;
     if (hhmmss == NULL || date == NULL || !parseTimeOfDay(hhmmss, &t) ||
         !(isRmc ? parseRmcDate(date, &t) : parseZdaDate(date, &t)))
+        return false;
+    // Second 60, a leap second or a time rounded up, belongs to the day it is written with.
+    if (t.second == 60)
+        t.second = 59;
+    if (!isRealTime(t))
         return false;
     int64_t utcMs = civilToMs(t);
     int64_t correctedMs = correctGpsWeekRollover(utcMs, nowMs);

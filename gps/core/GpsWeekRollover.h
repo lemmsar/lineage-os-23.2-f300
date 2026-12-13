@@ -13,7 +13,7 @@ int64_t correctGpsWeekRollover(int64_t utcMs);
 
 // Rewrites in place, at the same length, the date of an RMC or ZDA sentence whose time
 // correctGpsWeekRollover() moves, then its checksum. Returns whether the sentence changed; other
-// sentences and those with a bad checksum stay as they are.
+// sentences, and those with a bad checksum or a date or time that does not exist, stay as they are.
 bool correctNmeaDate(char* sentence, int64_t nowMs);
 // Takes nowMs from the system clock.
 bool correctNmeaDate(char* sentence);
