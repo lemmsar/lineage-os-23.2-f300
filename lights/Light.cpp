@@ -87,7 +87,19 @@ Return<Status> Light::setLight(Type type, const LightState& state) {
         return Status::LIGHT_NOT_SUPPORTED;
     }
     it->second(state);
-    return Status::SUCCESS;
+
+    // A stream with an error ignores everything written later, so clear it for the next request.
+    std::lock_guard<std::mutex> lock(mLock);
+    Status status = Status::SUCCESS;
+    for (auto* out : {&mBacklight, &mBlinkPattern, &mRedLed, &mGreenLed, &mBlueLed,
+                      &mButtonBacklight1, &mButtonBacklight2}) {
+        if (!*out) {
+            ALOGE("Failed to write light type %d", static_cast<int>(type));
+            out->clear();
+            status = Status::UNKNOWN;
+        }
+    }
+    return status;
 }
 
 Return<void> Light::getSupportedTypes(getSupportedTypes_cb _hidl_cb) {
