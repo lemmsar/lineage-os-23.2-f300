@@ -227,8 +227,11 @@ hidl_vec<hidl_string> DelimitedStrToVec(std::string delimitedStr){
     std::sregex_token_iterator end;
 
     std::vector<hidl_string> tokens;
-    for ( ; iter != end; ++iter)
-        tokens.push_back(hidl_string(*iter));
+    for ( ; iter != end; ++iter) {
+        // An empty list and leading whitespace give an empty token.
+        if (iter->length() != 0)
+            tokens.push_back(hidl_string(*iter));
+    }
 
     return hidl_vec(tokens);
 }
