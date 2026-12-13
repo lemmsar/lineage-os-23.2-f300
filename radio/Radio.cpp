@@ -828,10 +828,14 @@ Return<void> Radio::setDataProfile_1_4(int32_t serial,
             legacyProfiles.push_back(Get1_0DataProfileInfo(profile));
     }
 
-    if(legacyProfiles.size())
-        WRAP_V1_0_CALL(setDataProfile, serial, hidl_vec(legacyProfiles), mRadioResponse->mDataRoaming);
+    // Nothing to set is a success, as for the profiles skipped above.
+    if(legacyProfiles.empty()) {
+        mRadioResponse->mRealRadioResponse->setDataProfileResponse(
+                responseInfo(serial, V1_0::RadioError::NONE));
+        return Void();
+    }
 
-    return Void();
+    WRAP_V1_0_CALL(setDataProfile, serial, hidl_vec(legacyProfiles), mRadioResponse->mDataRoaming);
 }
 
 Return<void> Radio::emergencyDial(int32_t serial, const V1_0::Dial& dialInfo,
