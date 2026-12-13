@@ -34,7 +34,8 @@ Nfc::Nfc(nfc_nci_device_t* device) : mDevice(device),
     if (mDevice == nullptr) {
         return -1;
     }
-    return mDevice->write(mDevice, data.size(), &data[0]);
+    // The Broadcom HAL returns 0 for a write, INfc the number of bytes.
+    return mDevice->write(mDevice, data.size(), &data[0]) == 0 ? data.size() : 0;
 }
 
 ::android::hardware::Return<NfcStatus> Nfc::coreInitialized(const hidl_vec<uint8_t>& data)  {
@@ -51,7 +52,8 @@ Nfc::Nfc(nfc_nci_device_t* device) : mDevice(device),
     if (mDevice == nullptr) {
         return NfcStatus::FAILED;
     }
-    return mDevice->pre_discover(mDevice) ? NfcStatus::FAILED : NfcStatus::OK;
+    // The Broadcom HAL returns 1 if PREDISCOVER_CPLT will follow, 0 if there is nothing to do.
+    return mDevice->pre_discover(mDevice) ? NfcStatus::OK : NfcStatus::FAILED;
 }
 
 ::android::hardware::Return<NfcStatus> Nfc::close()  {
