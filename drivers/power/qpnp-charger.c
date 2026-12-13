@@ -650,15 +650,21 @@ qpnp_chg_write(struct qpnp_chg_chip *chip, u8 *val,
 	return 0;
 }
 
+/* Interrupt handlers change bits of the same registers as the works do. */
+static DEFINE_SPINLOCK(qpnp_chg_masked_write_lock);
+
 static int
 qpnp_chg_masked_write(struct qpnp_chg_chip *chip, u16 base,
 						u8 mask, u8 val, int count)
 {
+	unsigned long flags;
 	int rc;
 	u8 reg;
 
+	spin_lock_irqsave(&qpnp_chg_masked_write_lock, flags);
 	rc = qpnp_chg_read(chip, &reg, base, count);
 	if (rc) {
+		spin_unlock_irqrestore(&qpnp_chg_masked_write_lock, flags);
 		pr_err("spmi read failed: addr=%03X, rc=%d\n", base, rc);
 		return rc;
 	}
@@ -670,6 +676,7 @@ qpnp_chg_masked_write(struct qpnp_chg_chip *chip, u16 base,
 	pr_debug("Writing 0x%x\n", reg);
 
 	rc = qpnp_chg_write(chip, &reg, base, count);
+	spin_unlock_irqrestore(&qpnp_chg_masked_write_lock, flags);
 	if (rc) {
 		pr_err("spmi write failed: addr=%03X, rc=%d\n", base, rc);
 		return rc;
