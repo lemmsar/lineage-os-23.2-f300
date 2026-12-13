@@ -431,8 +431,10 @@ static int close_wrapped_device(hw_device_t *device)
 
     {
         VendorCallScope scope("close");
-        wrapper_dev->vendor->common.close((hw_device_t*)wrapper_dev->vendor);
+        ret = wrapper_dev->vendor->common.close((hw_device_t*)wrapper_dev->vendor);
     }
+    if (ret)
+        ALOGE("vendor camera close fail: %d", ret);
     if (wrapper_dev->base.ops)
         free(wrapper_dev->base.ops);
     free(wrapper_dev);
@@ -506,6 +508,14 @@ static int open_wrapped_device(const hw_module_t *module, const char *name,
         memset(camera_device, 0, sizeof(*camera_device));
         camera_device->id = cameraid;
 
+        camera_ops = (camera_device_ops_t*)malloc(sizeof(*camera_ops));
+        if (!camera_ops) {
+            ALOGE("camera_ops allocation fail");
+            rv = -ENOMEM;
+            goto fail;
+        }
+        memset(camera_ops, 0, sizeof(*camera_ops));
+
         {
             VendorCallScope scope("open");
             rv = gVendorModule->common.methods->open(
@@ -518,15 +528,6 @@ static int open_wrapped_device(const hw_module_t *module, const char *name,
         }
         ALOGV("%s: got vendor camera device 0x%08X",
                 __FUNCTION__, (uintptr_t)(camera_device->vendor));
-
-        camera_ops = (camera_device_ops_t*)malloc(sizeof(*camera_ops));
-        if (!camera_ops) {
-            ALOGE("camera_ops allocation fail");
-            rv = -ENOMEM;
-            goto fail;
-        }
-
-        memset(camera_ops, 0, sizeof(*camera_ops));
 
         camera_device->base.common.tag = HARDWARE_DEVICE_TAG;
         camera_device->base.common.version = HARDWARE_DEVICE_API_VERSION(1, 0);

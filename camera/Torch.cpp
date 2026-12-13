@@ -88,10 +88,8 @@ void torch_camera_opening()
     {
         std::lock_guard<std::mutex> lock(gTorchLock);
         gOpenCameras++;
-        if (gTorchOn) {
-            write_torch_brightness(false);
+        if (gTorchOn && write_torch_brightness(false) == 0)
             gTorchOn = false;
-        }
     }
     report_torch_status(TORCH_MODE_STATUS_NOT_AVAILABLE);
 }
@@ -99,10 +97,15 @@ void torch_camera_opening()
 void torch_camera_closed()
 {
     bool available;
+    bool on;
     {
         std::lock_guard<std::mutex> lock(gTorchLock);
         available = --gOpenCameras == 0;
+        // Still on only if switching it off for the camera failed.
+        if (available && gTorchOn && write_torch_brightness(false) == 0)
+            gTorchOn = false;
+        on = gTorchOn;
     }
     if (available)
-        report_torch_status(TORCH_MODE_STATUS_AVAILABLE_OFF);
+        report_torch_status(on ? TORCH_MODE_STATUS_AVAILABLE_ON : TORCH_MODE_STATUS_AVAILABLE_OFF);
 }
