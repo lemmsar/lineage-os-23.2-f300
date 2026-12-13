@@ -480,8 +480,8 @@ struct sync_fence *sync_fence_merge(const char *name,
 
 	return fence;
 err:
-	sync_fence_free_pts(fence);
-	kfree(fence);
+	/* the file owns the fence and is already on the global fence list */
+	sync_fence_put(fence);
 	return NULL;
 }
 EXPORT_SYMBOL(sync_fence_merge);
