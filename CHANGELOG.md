@@ -30,6 +30,33 @@
   pointing at a freed lock waiter, or uninitialised stack memory was unlinked from a lock's wait
   list. Also fixed: a page lock that a futex on a packet ring left held, page dirtying in KGSL user
   memory (CVE-2019-10529), and unaligned robust futex lists (#23).
+- Kernel: binder is the android-4.19-q driver with the later mainline fixes (#28). Binder calls
+  are 15 to 35% faster.
+- Kernel: memory pressure is handled by lmkd with pressure stall information (PSI) instead of the
+  in-kernel low memory killer, which is off. App cold starts under memory pressure are 16 to 27%
+  faster and swap reads drop to about a tenth (#29).
+- Kernel: Android's cached apps freezer works: cached apps in the background are frozen. With the
+  screen off, background CPU time was about 15% lower on average in tests (#30).
+- Kernel: `/proc/pressure` averages decay to 0 again, and `pidfd_send_signal()` refuses `SI_USER`
+  siginfo for other processes, as upstream does (#32).
+- Kernel: Wi-Fi firmware events are accepted only from the firmware's event channel, five more
+  Broadcom Wi-Fi parser fixes, and fixes for USB devices plugged in through OTG (uvcvideo,
+  usb-audio, HID, USB core) (#27).
+- Kernel: tombstones of native crashes have registers and a backtrace again (TRACEHOOK) (#27).
+- Kernel: zram and lz4 updated (zsmalloc compaction; a corrupt zram page now fails the read instead
+  of being swapped in half decoded), cpusets work, TCP Small Queues (#27).
+- Kernel: ext4 xattr size check, and FUSE replies spliced from a pipe are always copied instead
+  of moving pipe pages into the page cache (#35).
+- Kernel: the random pools are seeded from the TrustZone PRNG at boot, so the stack protector
+  canary is no longer the same on every boot, and SLUB free list pointers are obfuscated (#36).
+- Kernel: setting the vibrator strength, which Android does at every boot, no longer writes past a
+  variable on the kernel stack. FUSE wakes the server as a synchronous request, which makes a
+  repeated listing of shared storage quicker (2000 files: about 0.3 s instead of 0.35 to 0.56 s)
+  (#38).
+- Kernel: the touch, SlimPort, Wi-Fi and camera CPP drivers no longer write past buffers on the
+  kernel stack when they get a longer word or count than expected; normal use did not do that (#39).
+- Kernel: the video codec is not turned on again by a late interrupt after its firmware was
+  unloaded, which failed about once in 250 unloads, sometimes with an L2 error warning (#40).
 
 ## 23.2-20261210 (security patch 2026-12-01)
 
