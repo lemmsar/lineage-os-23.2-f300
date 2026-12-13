@@ -9,6 +9,7 @@ internal data class smsHeaders(
     val dest: String,
     val callId: String,
     val cseq: String,
+    val rpRef: Byte,
 )
 
 internal fun decodeSmscScaPdu(raw: String?): String? {

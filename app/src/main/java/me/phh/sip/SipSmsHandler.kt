@@ -33,15 +33,7 @@ internal class SipSmsHandler(
     private var smsToken = 0
     private val smsHeadersMap = mutableMapOf<Int, smsHeaders>()
 
-    private data class PendingOutgoingSms(
-        val callId: String,
-        val ref: Int,
-        val successCb: () -> Unit,
-        val failCb: () -> Unit,
-    )
-
-    private val pendingOutgoingSmsByCallId = mutableMapOf<String, PendingOutgoingSms>()
-    private val pendingOutgoingSmsByRef = mutableMapOf<Int, PendingOutgoingSms>()
+    private val pendingOutgoingSms = PendingOutgoingSmsTable()
 
     private fun smsRefToInt(ref: Byte): Int = ref.toInt() and 0xff
 
@@ -51,24 +43,17 @@ internal class SipSmsHandler(
         successCb: () -> Unit,
         failCb: () -> Unit,
     ) {
-        val pending = PendingOutgoingSms(
-            callId = callId,
-            ref = ref and 0xff,
-            successCb = successCb,
-            failCb = failCb,
+        pendingOutgoingSms.add(
+            PendingOutgoingSms(
+                callId = callId,
+                ref = ref,
+                successCb = successCb,
+                failCb = failCb,
+            ),
         )
 
-        smsLock.withLock {
-            pendingOutgoingSmsByCallId[callId] = pending
-            pendingOutgoingSmsByRef[pending.ref] = pending
-        }
-
         timeoutScheduler(carrierSettings.smsPolicy.rpResultWaitMs) {
-            val expired = smsLock.withLock {
-                pendingOutgoingSmsByCallId.remove(callId)?.also {
-                    pendingOutgoingSmsByRef.remove(it.ref)
-                }
-            }
+            val expired = pendingOutgoingSms.take(callId)
 
             if (expired != null) {
                 Rlog.w(
@@ -86,29 +71,15 @@ internal class SipSmsHandler(
         }
     }
 
-    private fun removePendingOutgoingSms(request: SipRequest, sms: SipSms): PendingOutgoingSms? {
-        val inReplyTo = request.headers["in-reply-to"]?.getOrNull(0)
-        val ref = smsRefToInt(sms.ref)
-
-        return smsLock.withLock {
-            val pending = inReplyTo?.let { pendingOutgoingSmsByCallId.remove(it) }
-                ?: pendingOutgoingSmsByRef.remove(ref)
-
-            if (pending != null) {
-                pendingOutgoingSmsByCallId.remove(pending.callId)
-                pendingOutgoingSmsByRef.remove(pending.ref)
-            }
-
-            pending
-        }
-    }
-
     private fun completePendingOutgoingSms(
         request: SipRequest,
         sms: SipSms,
         success: Boolean,
     ): Boolean {
-        val pending = removePendingOutgoingSms(request, sms) ?: return false
+        val pending = pendingOutgoingSms.takeForResult(
+            inReplyTo = request.headers["in-reply-to"]?.getOrNull(0),
+            ref = smsRefToInt(sms.ref),
+        ) ?: return false
 
         Rlog.d(
             tag,
@@ -130,11 +101,7 @@ internal class SipSmsHandler(
     }
 
     private fun failPendingOutgoingSmsForSipResponse(callId: String, response: SipResponse) {
-        val pending = smsLock.withLock {
-            pendingOutgoingSmsByCallId.remove(callId)?.also {
-                pendingOutgoingSmsByRef.remove(it.ref)
-            }
-        } ?: return
+        val pending = pendingOutgoingSms.take(callId) ?: return
 
         Rlog.w(
             tag,
@@ -151,11 +118,7 @@ internal class SipSmsHandler(
     }
 
     private fun failPendingOutgoingSmsForWriteFailure(callId: String, reason: String) {
-        val pending = smsLock.withLock {
-            pendingOutgoingSmsByCallId.remove(callId)?.also {
-                pendingOutgoingSmsByRef.remove(it.ref)
-            }
-        } ?: return
+        val pending = pendingOutgoingSms.take(callId) ?: return
 
         Rlog.w(
             tag,
@@ -171,17 +134,9 @@ internal class SipSmsHandler(
     }
 
     fun clearState(reason: String = "IMS state reset") {
-        val pending = smsLock.withLock {
-            val drained = pendingOutgoingSmsByCallId.values
-                .distinctBy { it.callId }
-                .toList()
-            smsHeadersMap.clear()
-            pendingOutgoingSmsByCallId.clear()
-            pendingOutgoingSmsByRef.clear()
-            drained
-        }
+        smsLock.withLock { smsHeadersMap.clear() }
 
-        pending.forEach { outgoing ->
+        pendingOutgoingSms.takeAll().forEach { outgoing ->
             responseCallbackRemover(outgoing.callId)
             Rlog.w(
                 tag,
@@ -221,7 +176,7 @@ internal class SipSmsHandler(
                 val cseq = request.headers["cseq"]!![0]
                 val token = smsLock.withLock {
                     val nextToken = smsToken++
-                    smsHeadersMap[nextToken] = smsHeaders(dest, callId, cseq)
+                    smsHeadersMap[nextToken] = smsHeaders(dest, callId, cseq, sms.ref)
                     nextToken
                 }
 
@@ -289,7 +244,6 @@ internal class SipSmsHandler(
     fun sendSms(
         smsSmsc: String?,
         pdu: ByteArray,
-        ref: Int,
         successCb: (() -> Unit),
         failCb: (() -> Unit),
     ) {
@@ -404,6 +358,7 @@ internal class SipSmsHandler(
         // PhoneNumberUtils.numberToCalledPartyBCD("") return null and crashes
         // SipSmsEncodeSms(), so keep it null when we genuinely do not know it.
         val rpSmsc = smsc?.let { if (it.startsWith("+")) it else "+$it" }
+        val ref = PendingOutgoingSmsTable.allocateRef()
         val data = SipSmsEncodeSms(ref.toByte(), rpSmsc, pdu)
         Rlog.d(
             tag,
@@ -447,6 +402,9 @@ internal class SipSmsHandler(
             userAgent = userAgentProvider(),
         )
 
+        // This throws without a connection. Ask before the SMS waits for a result, so that the caller
+        // reports the failure and the timeout does not report it again.
+        val writer = writerProvider()
         val callId = msg.headers["call-id"]!![0]
         rememberPendingOutgoingSms(callId, ref, successCb, failCb)
 
@@ -456,7 +414,7 @@ internal class SipSmsHandler(
                     Rlog.d(
                         tag,
                         "Outgoing SMS SIP MESSAGE accepted; waiting for RP result " +
-                            "ref=${ref and 0xff} callId=$callId status=${resp.statusCode}",
+                            "ref=$ref callId=$callId status=${resp.statusCode}",
                     )
                     true
                 }
@@ -471,7 +429,6 @@ internal class SipSmsHandler(
         }
 
         Rlog.d(tag, "Sending ${msg.safeLogSummary()}")
-        val writer = writerProvider()
         val writeLabel = "outgoing SMS MESSAGE ref=$ref"
         if (!writeSmsSipBytesWithFlush(writer, writeLabel, msg.toByteArray())) {
             responseCallbackRemover(callId)
@@ -480,10 +437,11 @@ internal class SipSmsHandler(
         }
     }
 
-    fun sendSmsAck(token: Int, ref: Int, error: Boolean) {
+    fun sendSmsAck(token: Int, error: Boolean) {
         Rlog.d(tag, "sending sms ack")
-        val body = SipSmsEncodeAck(ref.toByte())
         val headers = smsLock.withLock { smsHeadersMap.remove(token) } ?: return
+        // The RP-ACK repeats the reference of the RP-DATA it confirms (TS 24.011 section 8.2.3).
+        val body = SipSmsEncodeAck(headers.rpRef)
 
         // Do not send ACK on framework error. Should we send an error report?
         if (error) {
@@ -521,7 +479,7 @@ internal class SipSmsHandler(
 
         Rlog.d(tag, "Sending ${msg.safeLogSummary()}")
         val writer = writerProvider()
-        val writeLabel = "outgoing SMS ACK ref=$ref"
+        val writeLabel = "outgoing SMS ACK ref=${smsRefToInt(headers.rpRef)}"
         if (!writeSmsSipBytesWithFlush(writer, writeLabel, msg.toByteArray())) {
             responseCallbackRemover(callId)
             sipWriteFailureListener(writeLabel)

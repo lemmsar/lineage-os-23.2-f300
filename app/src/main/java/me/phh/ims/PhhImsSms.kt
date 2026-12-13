@@ -57,7 +57,6 @@ class PhhImsSms(val slotId: Int) : ImsSmsImplBase() {
             sipHandler.sendSms(
                 smsc,
                 pdu,
-                messageRef,
                 {
                     // success cb
                     onSendSmsResultSuccess(token, messageRef)
@@ -94,7 +93,7 @@ class PhhImsSms(val slotId: Int) : ImsSmsImplBase() {
 
         // open notification on error?
         val error = result != ImsSmsImplBase.DELIVER_STATUS_OK
-        sipHandler.sendSmsAck(token, messageRef, error)
+        sipHandler.sendSmsAck(token, error)
     }
     override fun acknowledgeSmsReport(token: Int, messageRef: Int, result: Int) {
         // called when android acks onSmsStatusReportReceived?

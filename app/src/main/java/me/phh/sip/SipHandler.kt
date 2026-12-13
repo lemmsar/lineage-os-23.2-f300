@@ -9277,7 +9277,6 @@ fun onWfcDisabled(reason: String) {
     fun sendSms(
         smsSmsc: String?,
         pdu: ByteArray,
-        ref: Int,
         successCb: (() -> Unit),
         failCb: (() -> Unit),
     ) {
@@ -9293,7 +9292,7 @@ fun onWfcDisabled(reason: String) {
         }
         myHandler.post {
             try {
-                smsHandler.sendSms(smsSmsc, pdu, ref, successCb, failCb)
+                smsHandler.sendSms(smsSmsc, pdu, successCb, failCb)
             } catch (t: Throwable) {
                 Rlog.w(TAG, "Failed to send IMS SMS", t)
                 failCb()
@@ -9301,10 +9300,10 @@ fun onWfcDisabled(reason: String) {
         }
     }
 
-    fun sendSmsAck(token: Int, ref: Int, error: Boolean) {
+    fun sendSmsAck(token: Int, error: Boolean) {
         myHandler.post {
             try {
-                smsHandler.sendSmsAck(token, ref, error)
+                smsHandler.sendSmsAck(token, error)
             } catch (t: Throwable) {
                 Rlog.w(TAG, "Failed to send IMS SMS acknowledgement", t)
             }
