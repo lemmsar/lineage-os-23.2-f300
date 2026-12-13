@@ -2153,6 +2153,12 @@ static void venus_hfi_core_clear_interrupt(struct venus_hfi_device *device)
 
 	mutex_lock(&device->write_lock);
 	mutex_lock(&device->clk_pwr_lock);
+	/*
+	 * The core may have been released and its firmware unloaded since
+	 * the interrupt. Do not power it on again: there is nothing to clear.
+	 */
+	if (device->state == VENUS_STATE_DEINIT && !device->power_enabled)
+		goto err_clk_gating_off;
 	rc = venus_hfi_clk_gating_off(device);
 	if (rc) {
 		dprintk(VIDC_ERR,
