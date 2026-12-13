@@ -45,6 +45,9 @@ extern void *vm_map_ram(struct page **pages, unsigned int count,
 extern void vm_unmap_aliases(void);
 
 #ifdef CONFIG_MMU
+#ifdef CONFIG_ARM_HARDENED_USERCOPY
+bool vmalloc_usercopy_ok(unsigned long addr, unsigned long n);
+#endif
 extern void __init vmalloc_init(void);
 #else
 static inline void vmalloc_init(void)

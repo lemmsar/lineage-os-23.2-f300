@@ -434,11 +434,20 @@ extern unsigned long __must_check __clear_user_std(void __user *addr, unsigned l
 extern unsigned long __must_check __strncpy_from_user(char *to, const char __user *from, unsigned long count);
 extern unsigned long __must_check __strnlen_user(const char __user *s, long n);
 
+#ifdef CONFIG_ARM_HARDENED_USERCOPY
+bool arm_usercopy_ok(const void *ptr, unsigned long n, bool atomic_copy);
+#else
+static inline bool arm_usercopy_ok(const void *ptr, unsigned long n, bool atomic_copy)
+{
+	return true;
+}
+#endif
+
 static inline unsigned long __must_check copy_from_user(void *to, const void __user *from, unsigned long n)
 {
 	if (access_ok(VERIFY_READ, from, n))
 		n = __copy_from_user(to, from, n);
-	else /* security hole - plug it */
+	else if (arm_usercopy_ok(to, n, false))
 		memset(to, 0, n);
 	return n;
 }
@@ -450,8 +459,17 @@ static inline unsigned long __must_check copy_to_user(void __user *to, const voi
 	return n;
 }
 
+#ifdef CONFIG_ARM_HARDENED_USERCOPY
+unsigned long __must_check arm_copy_to_user_inatomic(void __user *, const void *,
+						    unsigned long);
+unsigned long __must_check arm_copy_from_user_inatomic(void *, const void __user *,
+						      unsigned long);
+#define __copy_to_user_inatomic arm_copy_to_user_inatomic
+#define __copy_from_user_inatomic arm_copy_from_user_inatomic
+#else
 #define __copy_to_user_inatomic __copy_to_user
 #define __copy_from_user_inatomic __copy_from_user
+#endif
 
 static inline unsigned long __must_check clear_user(void __user *to, unsigned long n)
 {

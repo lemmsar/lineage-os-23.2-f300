@@ -92,6 +92,10 @@
 #define ZERO_OR_NULL_PTR(x) ((unsigned long)(x) <= \
 				(unsigned long)ZERO_SIZE_PTR)
 
+#ifdef CONFIG_ARM_HARDENED_USERCOPY
+bool slub_usercopy_ok(const struct page *page, const void *ptr, unsigned long n);
+#endif
+
 /*
  * struct kmem_cache related prototypes
  */
