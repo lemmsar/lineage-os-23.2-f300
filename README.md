@@ -29,7 +29,7 @@ Path | Contents
 `sepolicy/` | SELinux policy.
 
 The vendor blobs come from the device tree: its `proprietary-files.txt` and
-`extract-files.sh` fill `vendor/lge/<device>`.
+`extract-files.py` fill `vendor/lge/<device>`.
 
 LG G2
 -----
