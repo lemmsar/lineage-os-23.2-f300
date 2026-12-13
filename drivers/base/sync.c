@@ -213,9 +213,32 @@ static int _sync_pt_has_signaled(struct sync_pt *pt)
 	return pt->status;
 }
 
+/*
+ * Status and timestamp are written together under active_list_lock when the
+ * point signals; take both under it.
+ */
+static int sync_pt_get_status(struct sync_pt *pt, ktime_t *timestamp)
+{
+	unsigned long flags;
+	int status;
+
+	spin_lock_irqsave(&pt->parent->active_list_lock, flags);
+	status = pt->status;
+	*timestamp = pt->timestamp;
+	spin_unlock_irqrestore(&pt->parent->active_list_lock, flags);
+
+	return status;
+}
+
 static struct sync_pt *sync_pt_dup(struct sync_pt *pt)
 {
-	return pt->parent->ops->dup(pt);
+	struct sync_pt *new_pt = pt->parent->ops->dup(pt);
+
+	/* a copy of a signaled point keeps the time at which it signaled */
+	if (new_pt)
+		new_pt->status = sync_pt_get_status(pt, &new_pt->timestamp);
+
+	return new_pt;
 }
 
 /* Adds a sync pt to the active queue.  Called when added to a fence */
@@ -812,6 +835,7 @@ err_put_fd:
 static int sync_fill_pt_info(struct sync_pt *pt, void *data, int size)
 {
 	struct sync_pt_info *info = data;
+	ktime_t timestamp;
 	int ret;
 
 	if (size < sizeof(struct sync_pt_info))
@@ -831,8 +855,8 @@ static int sync_fill_pt_info(struct sync_pt *pt, void *data, int size)
 	strlcpy(info->obj_name, pt->parent->name, sizeof(info->obj_name));
 	strlcpy(info->driver_name, pt->parent->ops->driver_name,
 		sizeof(info->driver_name));
-	info->status = pt->status;
-	info->timestamp_ns = ktime_to_ns(pt->timestamp);
+	info->status = sync_pt_get_status(pt, &timestamp);
+	info->timestamp_ns = ktime_to_ns(timestamp);
 
 	return info->len;
 }
