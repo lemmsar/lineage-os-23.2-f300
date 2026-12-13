@@ -58,7 +58,6 @@
 
 namespace android::hardware::radio::implementation {
 sp<RadioIndication> xxRadioIndication = new RadioIndication();
-int32_t emergency_dial_serial = -1;
 
 Radio::Radio(sp<V1_0::IRadio> realRadio) : mRealRadio(realRadio) {}
 
@@ -68,6 +67,7 @@ Return<void> Radio::setResponseFunctions(const sp<V1_0::IRadioResponse>& radioRe
     mRadioResponse->mRealRadioResponse = V1_4::IRadioResponse::castFrom(radioResponse);
     mRadioIndication->mRealRadioIndication = V1_4::IRadioIndication::castFrom(radioIndication);
     xxRadioIndication->mRealRadioIndication = V1_4::IRadioIndication::castFrom(radioIndication);
+    mRadioResponse->mEmergencyDialSerials.clear();
     WRAP_V1_0_CALL(setResponseFunctions, mRadioResponse, mRadioIndication);
 }
 
@@ -850,12 +850,8 @@ Return<void> Radio::emergencyDial(int32_t serial, const V1_0::Dial& dialInfo,
         return Void();
     }
 
-    if (emergency_dial_serial == -1) {
-        emergency_dial_serial = serial;
-        WRAP_V1_0_CALL(dial, serial, dialInfo);
-    }
-
-    return Void();
+    mRadioResponse->mEmergencyDialSerials.insert(serial);
+    WRAP_V1_0_CALL(dial, serial, dialInfo);
 }
 
 Return<void> Radio::startNetworkScan_1_4(int32_t serial, const V1_2::NetworkScanRequest&) {
