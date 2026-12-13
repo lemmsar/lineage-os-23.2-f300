@@ -8,8 +8,8 @@
     <item name="wifi.on">1.07</item>
     <item name="wifi.active">50.97</item>
     <item name="wifi.scan">92.88</item>
-    <item name="dsp.audio">0.1</item>
-    <item name="dsp.video">0.1</item>
+    <item name="audio">0.1</item>
+    <item name="video">0.1</item>
     <item name="radio.active">190.0</item>
     <item name="radio.scanning">11.0</item>
     <item name="gps.on">102.94</item>
@@ -18,6 +18,8 @@
         <value>6.0</value>
     </array>
     <item name="cpu.clusters.cores">4</item>
+    <!-- No separate value is known; the dump of the profile for statsd needs the item -->
+    <item name="cpu.cluster_power.cluster0">0</item>
     <array name="cpu.core_speeds.cluster0">
         <value>300000</value>
         <value>422400</value>
