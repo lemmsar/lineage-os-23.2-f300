@@ -3,7 +3,7 @@
  * Released under the General Public License (GPL).
  *
  * This file contains the linked list implementations for
- * DEBUG_LIST.
+ * DEBUG_LIST and the reports for LIST_HARDENED.
  */
 
 #include <linux/export.h>
@@ -12,6 +12,7 @@
 #include <linux/kernel.h>
 #include <linux/bug.h>
 
+#ifdef CONFIG_DEBUG_LIST
 /*
  * Insert a new entry between two known consecutive entries.
  *
@@ -82,3 +83,22 @@ void list_del(struct list_head *entry)
 	entry->prev = LIST_POISON2;
 }
 EXPORT_SYMBOL(list_del);
+#else
+void __list_add_report(struct list_head *new, struct list_head *prev,
+		       struct list_head *next)
+{
+	WARN(1, "list_add corruption. new=%p, prev=%p, prev->next=%p, "
+		"next=%p, next->prev=%p.\n",
+		new, prev, prev->next, next, next->prev);
+}
+EXPORT_SYMBOL(__list_add_report);
+
+void __list_del_report(struct list_head *entry)
+{
+	WARN(1, "list_del corruption. entry=%p, prev=%p, prev->next=%p, "
+		"next=%p, next->prev=%p.\n",
+		entry, entry->prev, entry->prev->next,
+		entry->next, entry->next->prev);
+}
+EXPORT_SYMBOL(__list_del_report);
+#endif

@@ -27,6 +27,52 @@ static inline void INIT_LIST_HEAD(struct list_head *list)
 	list->prev = list;
 }
 
+#if defined(CONFIG_LIST_HARDENED) && !defined(CONFIG_DEBUG_LIST)
+extern __cold void __list_add_report(struct list_head *new,
+				     struct list_head *prev,
+				     struct list_head *next);
+extern __cold void __list_del_report(struct list_head *entry);
+
+/*
+ * Checks the neighbours of an entry before it goes into or out of a list, and
+ * reports a list that is corrupt. The caller then leaves the list alone: an
+ * attacker must not get a write to an address of their choice out of it.
+ */
+static __always_inline bool __list_add_valid(struct list_head *new,
+					     struct list_head *prev,
+					     struct list_head *next)
+{
+	if (likely(next->prev == prev && prev->next == next &&
+		   new != prev && new != next))
+		return true;
+	__list_add_report(new, prev, next);
+	return false;
+}
+
+/*
+ * NULL, LIST_POISON1 and LIST_POISON2 are not looked for: reading the
+ * neighbours there faults, or finds user memory and can change nothing else.
+ */
+static __always_inline bool __list_del_entry_valid(struct list_head *entry)
+{
+	if (likely(entry->prev->next == entry && entry->next->prev == entry))
+		return true;
+	__list_del_report(entry);
+	return false;
+}
+#else
+static inline bool __list_add_valid(struct list_head *new,
+				    struct list_head *prev,
+				    struct list_head *next)
+{
+	return true;
+}
+static inline bool __list_del_entry_valid(struct list_head *entry)
+{
+	return true;
+}
+#endif
+
 /*
  * Insert a new entry between two known consecutive entries.
  *
@@ -38,6 +84,9 @@ static inline void __list_add(struct list_head *new,
 			      struct list_head *prev,
 			      struct list_head *next)
 {
+	if (!__list_add_valid(new, prev, next))
+		return;
+
 	next->prev = new;
 	new->next = next;
 	new->prev = prev;
@@ -98,12 +147,15 @@ static inline void __list_del(struct list_head * prev, struct list_head * next)
 #ifndef CONFIG_DEBUG_LIST
 static inline void __list_del_entry(struct list_head *entry)
 {
+	if (!__list_del_entry_valid(entry))
+		return;
+
 	__list_del(entry->prev, entry->next);
 }
 
 static inline void list_del(struct list_head *entry)
 {
-	__list_del(entry->prev, entry->next);
+	__list_del_entry(entry);
 	entry->next = LIST_POISON1;
 	entry->prev = LIST_POISON2;
 }
