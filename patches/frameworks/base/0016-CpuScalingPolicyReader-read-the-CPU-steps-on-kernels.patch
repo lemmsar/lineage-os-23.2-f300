@@ -1,0 +1,79 @@
+From f0eba7a663904952d6289b9d736b428e4782e9dd Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sun, 13 Dec 2026 20:54:43 +0900
+Subject: [PATCH] CpuScalingPolicyReader: read the CPU steps on kernels without
+ policy directories
+
+The 3.4 kernel has cpufreq under each CPU and no cpufreq/policyN, so the
+reader returned one step of unknown frequency. BatteryStats then read only
+the first line of time_in_state, the time at 300 MHz, and left out the
+other 13 steps of the power profile: the CPU use of apps was estimated
+from the lowest step only.
+
+Use the steps of cpu0 as one policy, which is what the power profile of
+such a device describes. On a kernel with policy directories nothing
+changes. The stored battery statistics start again once, because the
+number of steps no longer matches.
+
+Change-Id: I6a46905827eea4e5b1b0200bb84c344e3c2bfc0f
+---
+ .../internal/os/CpuScalingPolicyReader.java   |  9 ++++++-
+ .../os/CpuScalingPolicyReaderTest.java        | 25 +++++++++++++++++++
+ 2 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/core/java/com/android/internal/os/CpuScalingPolicyReader.java b/core/java/com/android/internal/os/CpuScalingPolicyReader.java
+index 720577ead..95ccea0c0 100644
+--- a/core/java/com/android/internal/os/CpuScalingPolicyReader.java
++++ b/core/java/com/android/internal/os/CpuScalingPolicyReader.java
+@@ -109,9 +109,16 @@ public class CpuScalingPolicyReader {
+         }
+ 
+         if (cpusByPolicy.size() == 0) {
++            // Old kernels have no policy directories, only cpuN/cpufreq. Take the steps of the
++            // first CPU for all of them, as one cluster.
++            int[] freqs = readIntsFromFile(new File(cpuFreqDir.getParentFile(),
++                    "cpu0/cpufreq/" + FILE_NAME_SCALING_AVAILABLE_FREQUENCIES));
++            if (freqs.length == 0) {
++                freqs = new int[]{0};  // Unknown frequency
++            }
+             // There just has to be at least one CPU - otherwise, what's executing this code?
+             cpusByPolicy.put(0, new int[]{0});
+-            freqsByPolicy.put(0, new int[]{0});
++            freqsByPolicy.put(0, freqs);
+         }
+ 
+         return new CpuScalingPolicies(cpusByPolicy, freqsByPolicy);
+diff --git a/core/tests/coretests/src/com/android/internal/os/CpuScalingPolicyReaderTest.java b/core/tests/coretests/src/com/android/internal/os/CpuScalingPolicyReaderTest.java
+index ca97472e2..803a4e101 100644
+--- a/core/tests/coretests/src/com/android/internal/os/CpuScalingPolicyReaderTest.java
++++ b/core/tests/coretests/src/com/android/internal/os/CpuScalingPolicyReaderTest.java
+@@ -79,4 +79,29 @@ public class CpuScalingPolicyReaderTest {
+         assertThat(info.getFrequencies(9)).isEqualTo(new int[]{0});     // Unknown
+         assertThat(info.getScalingStepCount()).isEqualTo(8);
+     }
++
++    @Test
++    public void readFromSysFs_noPolicyDirectories() throws IOException {
++        File cpuDir = Files.createTempDirectory("CpuScalingPolicyReaderTest").toFile();
++        File cpuFreqDir = new File(cpuDir, "cpufreq");
++        FileUtils.createDir(cpuFreqDir);
++        CpuScalingPolicyReader reader = new CpuScalingPolicyReader(cpuFreqDir.getPath());
++
++        CpuScalingPolicies info = reader.read();
++        assertThat(info.getPolicies()).isEqualTo(new int[]{0});
++        assertThat(info.getFrequencies(0)).isEqualTo(new int[]{0});     // Unknown
++
++        File cpu0 = new File(cpuDir, "cpu0");
++        FileUtils.createDir(cpu0);
++        File cpu0Freq = new File(cpu0, "cpufreq");
++        FileUtils.createDir(cpu0Freq);
++        FileUtils.stringToFile(new File(cpu0Freq, "scaling_available_frequencies"),
++                "300000 422400 \n");
++
++        info = reader.read();
++        assertThat(info.getPolicies()).isEqualTo(new int[]{0});
++        assertThat(info.getRelatedCpus(0)).isEqualTo(new int[]{0});
++        assertThat(info.getFrequencies(0)).isEqualTo(new int[]{300000, 422400});
++        assertThat(info.getScalingStepCount()).isEqualTo(2);
++    }
+ }

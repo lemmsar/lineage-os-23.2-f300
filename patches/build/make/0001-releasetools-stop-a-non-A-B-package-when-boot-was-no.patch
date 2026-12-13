@@ -1,0 +1,135 @@
+From 20d3d94da464308de3b5dab87cfda41b70d5d15c Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 20:50:46 +0900
+Subject: [PATCH] releasetools: stop a non-A/B package when /boot was not
+ written
+
+The updater goes on when package_extract_file fails: it logs the error,
+runs the rest of the script and returns success. A full package whose
+boot image did not reach /boot so ended as installed, with the new system
+next to the old or a half-written kernel.
+
+Abort with a message after a failed write of a raw image. After boot.img
+also compare the partition with the image; patch_partition_check reads only
+as many bytes as the image has, so the rest of the partition does not
+matter.
+
+Change-Id: I6252807088bf827b80958de0adc8d6ee842d96e4
+---
+ tools/releasetools/edify_generator.py | 10 ++++++----
+ tools/releasetools/non_ab_ota.py      | 18 +++++++++++++++---
+ tools/releasetools/test_non_ab_ota.py | 25 ++++++++++++++++++++++++-
+ 3 files changed, 45 insertions(+), 8 deletions(-)
+
+diff --git a/tools/releasetools/edify_generator.py b/tools/releasetools/edify_generator.py
+index 8063c48..548aef0 100644
+--- a/tools/releasetools/edify_generator.py
++++ b/tools/releasetools/edify_generator.py
+@@ -439,11 +439,13 @@ class EdifyGenerator(object):
+       if partition_type == "EMMC":
+         if mapfn:
+           args["map"] = mapfn
+-          self.script.append(
+-              'package_extract_file("%(fn)s", %(device)s, "%(map)s");' % args)
++          cmd = 'package_extract_file("%(fn)s", %(device)s, "%(map)s")' % args
+         else:
+-          self.script.append(
+-              'package_extract_file("%(fn)s", %(device)s);' % args)
++          cmd = 'package_extract_file("%(fn)s", %(device)s)' % args
++        # The updater goes on after a failed write unless the script checks it.
++        self.script.append(
++            '%s ||\n    abort("Failed to write %s to %s; install the package '
++            'again before rebooting.");' % (cmd, fn, mount_point))
+       else:
+         raise ValueError(
+             "don't know how to write \"%s\" partitions" % p.fs_type)
+diff --git a/tools/releasetools/non_ab_ota.py b/tools/releasetools/non_ab_ota.py
+index 2d1075e..5f39bcd 100644
+--- a/tools/releasetools/non_ab_ota.py
++++ b/tools/releasetools/non_ab_ota.py
+@@ -118,6 +118,18 @@ def CopyInstallTools(output_zip):
+       output_zip.write(install_source, install_target)
+ 
+ 
++def WriteBootImage(script, boot_img, info):
++  """Writes the boot.img of the package to /boot, then reads it back: the
++  updater must not report success while an old or a broken kernel is left."""
++  script.WriteRawImage("/boot", "boot.img")
++  boot_type, boot_device_expr = common.GetTypeAndDeviceExpr("/boot", info)
++  boot_expr = 'concat("{}:",{},":{}:{}")'.format(
++      boot_type, boot_device_expr, boot_img.size, boot_img.sha1)
++  script.AppendExtra(
++      'patch_partition_check({0}, {0}) ||\n    abort("/boot does not read back as '
++      'boot.img; install the package again before rebooting.");'.format(boot_expr))
++
++
+ def WriteFullOTAPackage(input_zip, output_file):
+   target_info = common.BuildInfo(OPTIONS.info_dict, OPTIONS.oem_dicts)
+ 
+@@ -269,7 +281,7 @@ else if get_stage("%(bcb_dev)s") == "3/3" then
+ 
+   device_specific.FullOTA_PostValidate()
+ 
+-  script.WriteRawImage("/boot", "boot.img")
++  WriteBootImage(script, boot_img, target_info)
+ 
+   script.ShowProgress(0.1, 10)
+   device_specific.FullOTA_InstallEnd()
+@@ -509,7 +521,7 @@ else
+ 
+   if OPTIONS.two_step:
+     common.ZipWriteStr(output_zip, "boot.img", target_boot.data)
+-    script.WriteRawImage("/boot", "boot.img")
++    WriteBootImage(script, target_boot, source_info)
+     logger.info("writing full boot image (forced by two-step mode)")
+ 
+   if not OPTIONS.two_step:
+@@ -517,7 +529,7 @@ else
+       if include_full_boot:
+         logger.info("boot image changed; including full.")
+         script.Print("Installing boot image...")
+-        script.WriteRawImage("/boot", "boot.img")
++        WriteBootImage(script, target_boot, source_info)
+       else:
+         # Produce the boot image by applying a patch to the current
+         # contents of the boot partition, and write it back to the
+diff --git a/tools/releasetools/test_non_ab_ota.py b/tools/releasetools/test_non_ab_ota.py
+index 5207e2f..73eb547 100644
+--- a/tools/releasetools/test_non_ab_ota.py
++++ b/tools/releasetools/test_non_ab_ota.py
+@@ -20,7 +20,9 @@ import zipfile
+ import common
+ import test_utils
+ 
+-from non_ab_ota import NonAbOtaPropertyFiles, WriteFingerprintAssertion
++from edify_generator import EdifyGenerator
++from non_ab_ota import (NonAbOtaPropertyFiles, WriteBootImage,
++                        WriteFingerprintAssertion)
+ from test_utils import PropertyFilesTestCase
+ 
+ 
+@@ -170,3 +172,24 @@ class NonAbOTATest(test_utils.ReleaseToolsTestCase):
+         [('AssertSomeThumbprint', 'build-thumbprint',
+           'source-build-thumbprint')],
+         script_writer.lines)
++
++  def _edify_generator(self):
++    fstab = common.LoadRecoveryFSTab(
++        lambda _: ('/dev/boot /boot emmc defaults defaults\n'
++                   '/dev/system /system ext4 ro wait\n'), 2, 'recovery.fstab')
++    info = {'fstab': fstab}
++    return EdifyGenerator(3, info), info
++
++  def test_WriteBootImage(self):
++    script, info = self._edify_generator()
++    boot_img = common.File('boot.img', b'boot')
++    WriteBootImage(script, boot_img, info)
++    expr = 'concat("EMMC:","/dev/boot",":4:%s")' % boot_img.sha1
++    self.assertEqual(
++        ['package_extract_file("boot.img", "/dev/boot") ||\n'
++         '    abort("Failed to write boot.img to /boot; install the package '
++         'again before rebooting.");',
++         'patch_partition_check(%s, %s) ||\n'
++         '    abort("/boot does not read back as boot.img; install the package '
++         'again before rebooting.");' % (expr, expr)],
++        script.script)

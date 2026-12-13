@@ -1,0 +1,93 @@
+From 2d89b09d4465324100ffe70fb27f9bd49dd6c618 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 20:50:46 +0900
+Subject: [PATCH] releasetools: stop when the add-on backup failed
+
+The scripts ignored the result of backuptool.sh, so an update went on when
+it could not save GApps and other add-ons, or could not put them back.
+
+Abort after a failed backup, when nothing on the phone was changed yet.
+After a failed restore still write the new boot image, as the system is
+already the new one, and then end with an error that says what to do.
+
+Change-Id: Ice3ef9f9d10dbbb30d5984b7975cffd9f88c720c
+---
+ tools/releasetools/edify_generator.py | 21 +++++++++++++++++----
+ tools/releasetools/non_ab_ota.py      |  3 +++
+ tools/releasetools/test_non_ab_ota.py | 12 ++++++++++++
+ 3 files changed, 32 insertions(+), 4 deletions(-)
+
+diff --git a/tools/releasetools/edify_generator.py b/tools/releasetools/edify_generator.py
+index 548aef0..f2c32ce 100644
+--- a/tools/releasetools/edify_generator.py
++++ b/tools/releasetools/edify_generator.py
+@@ -157,6 +157,11 @@ class EdifyGenerator(object):
+     self.script.append(self.WordWrap(cmd))
+ 
+   def RunBackup(self, command, dynamic=False):
++    # Without a complete backup the update would lose add-ons, so stop while the
++    # old system is still there. A failed restore must not keep the new boot
++    # image from being written; AssertBackupRestored() reports it at the end.
++    check = (' == 0 ||\n    abort("Failed to back up the add-ons (addon.d) of '
++             '/system; nothing was changed.")' if command == "backup" else '')
+     systemEntry = self.fstab["/system"]
+     if dynamic:
+       for p in ["vendor", "product", "system_ext"]:
+@@ -164,11 +169,19 @@ class EdifyGenerator(object):
+         if fstabEntry:
+           self.script.append('map_partition("%s");' % (fstabEntry.device,))
+ 
+-      self.script.append(('run_program("/tmp/install/bin/backuptool.sh", "%s", map_partition("%s"), "%s");' % (
+-          command, systemEntry.device, systemEntry.fs_type)))
++      self.script.append(('run_program("/tmp/install/bin/backuptool.sh", "%s", map_partition("%s"), "%s")%s;' % (
++          command, systemEntry.device, systemEntry.fs_type, check)))
+     else:
+-      self.script.append(('run_program("/tmp/install/bin/backuptool.sh", "%s", "%s", "%s");' % (
+-          command, systemEntry.device, systemEntry.fs_type)))
++      self.script.append(('run_program("/tmp/install/bin/backuptool.sh", "%s", "%s", "%s")%s;' % (
++          command, systemEntry.device, systemEntry.fs_type, check)))
++
++  def AssertBackupRestored(self):
++    """Abort if backuptool.sh could not restore every file; it leaves
++    /tmp/backupdir.failed then."""
++    self.script.append(
++        'run_program("/sbin/sh", "-c", "[ ! -e /tmp/backupdir.failed ]") == 0 ||\n'
++        '    abort("The update is installed, but not all add-ons (addon.d) could '
++        'be restored; install them again.");')
+ 
+   def ShowProgress(self, frac, dur):
+     """Update the progress bar, advancing it over 'frac' over the next
+diff --git a/tools/releasetools/non_ab_ota.py b/tools/releasetools/non_ab_ota.py
+index 5f39bcd..82e2c5c 100644
+--- a/tools/releasetools/non_ab_ota.py
++++ b/tools/releasetools/non_ab_ota.py
+@@ -295,6 +295,9 @@ else if get_stage("%(bcb_dev)s") == "3/3" then
+     script.ShowProgress(0.1, 10)
+     script.FormatPartition("/data")
+ 
++  if OPTIONS.backuptool:
++    script.AssertBackupRestored()
++
+   if OPTIONS.two_step:
+     script.AppendExtra("""
+ set_stage("%(bcb_dev)s", "");
+diff --git a/tools/releasetools/test_non_ab_ota.py b/tools/releasetools/test_non_ab_ota.py
+index 73eb547..ed514d0 100644
+--- a/tools/releasetools/test_non_ab_ota.py
++++ b/tools/releasetools/test_non_ab_ota.py
+@@ -193,3 +193,15 @@ class NonAbOTATest(test_utils.ReleaseToolsTestCase):
+          '    abort("/boot does not read back as boot.img; install the package '
+          'again before rebooting.");' % (expr, expr)],
+         script.script)
++
++  def test_RunBackup(self):
++    script, _ = self._edify_generator()
++    script.RunBackup('backup')
++    script.RunBackup('restore')
++    run = 'run_program("/tmp/install/bin/backuptool.sh", "%s", "/dev/system", "ext4")'
++    self.assertEqual(
++        [run % 'backup' + ' == 0 ||\n'
++         '    abort("Failed to back up the add-ons (addon.d) of /system; '
++         'nothing was changed.");',
++         run % 'restore' + ';'],
++        script.script)

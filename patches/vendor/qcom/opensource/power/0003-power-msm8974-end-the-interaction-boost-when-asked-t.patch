@@ -1,0 +1,64 @@
+From d23fac90cc366cb3f0379886b7951b2dbfccd73c Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 20:49:48 +0900
+Subject: [PATCH] power: msm8974: end the interaction boost when asked to
+
+setBoost() with a negative duration cancels the boost; the voice assistant session sends it when
+its window is shown or the session ends. The interaction boost treated it like an unknown
+duration: within 250 ms it was ignored, later it started another boost of 500 ms.
+
+Keep the handle of the interaction lock and release it on a negative duration, if its time has not
+run out. A boost requested right after that is taken at once. The launch boost has its own handle
+and stays.
+
+Change-Id: Ia9d7484e127a4e1803f7719b8ccc90f8990bd184
+---
+ power-8974.c | 21 +++++++++++++++++++--
+ 1 file changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/power-8974.c b/power-8974.c
+index f7f72d5..0405629 100644
+--- a/power-8974.c
++++ b/power-8974.c
+@@ -45,7 +45,9 @@ static pthread_mutex_t boost_lock = PTHREAD_MUTEX_INITIALIZER;
+ static void interaction_boost(void* data) {
+     static struct timespec previous;
+     static int previous_ms;
++    static int handle = 0;
+     struct timespec now;
++    long long elapsed_us;
+     int duration_ms = kDefaultInteractionMs;
+ 
+     if (data && *(int*)data > 0) {
+@@ -54,14 +56,29 @@ static void interaction_boost(void* data) {
+ 
+     clock_gettime(CLOCK_MONOTONIC, &now);
+     pthread_mutex_lock(&boost_lock);
++    elapsed_us = calc_timespan_us(previous, now);
++
++    /* A negative duration cancels the boost. One that has run out is released already. */
++    if (data && *(int*)data < 0) {
++        if (handle > 0 && elapsed_us < previous_ms * 1000LL) release_request(handle);
++        handle = 0;
++        previous_ms = 0;
++        pthread_mutex_unlock(&boost_lock);
++        return;
++    }
++
+     /* Touch events come in bursts: renew at most once per kMinBoostIntervalUs unless longer. */
+-    if (calc_timespan_us(previous, now) < kMinBoostIntervalUs && duration_ms <= previous_ms) {
++    if (elapsed_us < kMinBoostIntervalUs && duration_ms <= previous_ms) {
+         pthread_mutex_unlock(&boost_lock);
+         return;
+     }
+     previous = now;
+     previous_ms = duration_ms;
+-    interaction(duration_ms, ARRAY_SIZE(interaction_resources), interaction_resources);
++#ifdef INTERACTION_BOOST
++    handle = interaction_with_handle(handle, duration_ms, ARRAY_SIZE(interaction_resources),
++                                     interaction_resources);
++    if (handle < 0) handle = 0;
++#endif
+     pthread_mutex_unlock(&boost_lock);
+ }
+ 

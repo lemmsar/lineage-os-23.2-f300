@@ -1,0 +1,98 @@
+From 056ccd96bc0bb1ca6ce05b241234cf1d5dede2db Mon Sep 17 00:00:00 2001
+From: lemmsar <lemmsar@gmail.com>
+Date: Sun, 13 Dec 2026 20:28:20 +0900
+Subject: [PATCH] camera2 legacy: report a failed configuration and allow the
+ next one
+
+- endConfigure() dropped the result of configureOutputs(). With a surface
+  that was released after createStream(), or a device in a wrong state, the
+  app got onConfigured() for a session that has no outputs. Throw the error
+  as the camera service does, so the app gets onConfigureFailed().
+- When an output was not supported, createStream() threw and the
+  configuration stayed open, because the caller gives up then without
+  endConfigure(). Every later session of that camera failed with
+  "configuration change already in progress". End it at each such error.
+- configure() waits without a limit for the request thread. An interrupt
+  while that thread waited for the last requests left the caller, which
+  holds the camera device lock, waiting for good; so would a request thread
+  that has quit.
+
+Change-Id: I5c58209cb07a772ab0bda94e6141a427fd207e25
+---
+ .../camera2/legacy/CameraDeviceUserShim.java     | 16 ++++++++++++++--
+ .../camera2/legacy/RequestThreadManager.java     |  7 ++++++-
+ 2 files changed, 20 insertions(+), 3 deletions(-)
+
+diff --git a/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java b/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
+index 69b440652..2a33206cc 100644
+--- a/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
++++ b/core/java/android/hardware/camera2/legacy/CameraDeviceUserShim.java
+@@ -639,7 +639,7 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+             }
+             mConfiguring = false;
+         }
+-        mLegacyDevice.configureOutputs(surfaces);
++        LegacyExceptionUtils.throwOnServiceError(mLegacyDevice.configureOutputs(surfaces));
+ 
+         return new int[0]; // Offline mode is not supported
+     }
+@@ -663,6 +663,8 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+             }
+             int index = mSurfaces.indexOfKey(streamId);
+             if (index < 0) {
++                // The caller gives this configuration up without calling endConfigure().
++                mConfiguring = false;
+                 String err = "Cannot delete stream, stream id " + streamId + " doesn't exist.";
+                 Log.e(TAG, err);
+                 throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT, err);
+@@ -688,7 +690,13 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+                 Log.e(TAG, err);
+                 throw new ServiceSpecificException(ICameraService.ERROR_INVALID_OPERATION, err);
+             }
+-            validateOutputConfiguration(outputConfiguration);
++            try {
++                validateOutputConfiguration(outputConfiguration);
++            } catch (ServiceSpecificException e) {
++                // The caller gives this configuration up without calling endConfigure().
++                mConfiguring = false;
++                throw e;
++            }
+             int id = ++mSurfaceIdCounter;
+             mSurfaces.put(id, outputConfiguration.getSurface());
+             return id;
+@@ -759,6 +767,10 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
+             boolean isMultiResolution) {
+         String err = "Creating input stream is not supported on legacy devices";
+         Log.e(TAG, err);
++        synchronized(mConfigureLock) {
++            // The caller gives this configuration up without calling endConfigure().
++            mConfiguring = false;
++        }
+         throw new ServiceSpecificException(ICameraService.ERROR_INVALID_OPERATION, err);
+     }
+ 
+diff --git a/core/java/android/hardware/camera2/legacy/RequestThreadManager.java b/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
+index b8c313b03..100967c08 100644
+--- a/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
++++ b/core/java/android/hardware/camera2/legacy/RequestThreadManager.java
+@@ -830,6 +830,7 @@ public class RequestThreadManager {
+                         Log.e(TAG, "Interrupted while waiting for requests to complete.");
+                         mDeviceState.setError(
+                                 CameraDeviceImpl.CameraDeviceCallbacks.ERROR_CAMERA_DEVICE);
++                        config.condition.open();
+                         break;
+                     }
+ 
+@@ -1224,7 +1225,11 @@ public class RequestThreadManager {
+         Handler handler = mRequestThread.waitAndGetHandler();
+         final ConditionVariable condition = new ConditionVariable(/*closed*/false);
+         ConfigureHolder holder = new ConfigureHolder(condition, outputs);
+-        handler.sendMessage(handler.obtainMessage(MSG_CONFIGURE_OUTPUTS, 0, 0, holder));
++        if (!handler.sendMessage(handler.obtainMessage(MSG_CONFIGURE_OUTPUTS, 0, 0, holder))) {
++            Log.e(TAG, "Cannot configure outputs, the request thread has quit.");
++            mDeviceState.setError(CameraDeviceImpl.CameraDeviceCallbacks.ERROR_CAMERA_DEVICE);
++            return;
++        }
+         condition.block();
+     }
+ 

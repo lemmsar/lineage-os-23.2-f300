@@ -1,0 +1,127 @@
+From e1f60b9f53f13ec343b71ba62a0c48a5c18e61d3 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 20:50:34 +0900
+Subject: [PATCH] backuptool: report a failed backup or restore
+
+A file that cp could not copy completely (no space left in /tmp or on
+/system) stayed there cut off and nothing noticed: backuptool.sh always
+returned 0, so the update went on, wrote the new system and put the cut
+files of GApps and other add-ons back.
+
+Remove the partial copy and leave /tmp/backupdir.failed. The addon.d
+scripts call backup_file and restore_file in a pipe and lose their return
+value, so a file has to carry it. backuptool.sh returns 1 if the file is
+there, or if a backup exists and the new system cannot be mounted. After a
+failed backup the incomplete copy is deleted. The names and arguments of
+the functions stay the same, directories in the lists of add-ons are still
+only skipped, and another major version is still no error.
+
+Change-Id: I09a3254badca3ab71fdcfb7d8d701843d4284220
+---
+ prebuilt/common/bin/backuptool.functions | 15 +++++++++++++--
+ prebuilt/common/bin/backuptool.sh        | 20 ++++++++++++++++----
+ 2 files changed, 29 insertions(+), 6 deletions(-)
+
+diff --git a/prebuilt/common/bin/backuptool.functions b/prebuilt/common/bin/backuptool.functions
+index 7a91507..0bc1139 100644
+--- a/prebuilt/common/bin/backuptool.functions
++++ b/prebuilt/common/bin/backuptool.functions
+@@ -4,13 +4,24 @@
+ #
+ 
+ copy_file() {
+-  cp -dp "$1" "$2"
++  if ! cp -dp "$1" "$2"; then
++    # Directories are not supported, the error of cp is all they ever got
++    [ -d "$1" ] && [ ! -L "$1" ] && return 1
++    # A part of a file is worse than none
++    rm -f "$2"
++    echo "Copying $1 to $2 failed"
++    # backuptool.sh looks for this file: the return value gets lost in the addon.d scripts
++    touch "$C.failed"
++    return 1
++  fi
+   # symlinks don't have a context
+   if [ ! -L "$1" ]; then
+     # it is assumed that every label starts with 'u:object_r' and has no white-spaces
+     local context=`ls -Z "$1" | grep -o 'u:object_r:[^ ]*' | head -1`
+     chcon "$context" "$2"
+   fi
++  # The file is there, also when its label could not be set
++  return 0
+ }
+ 
+ backup_file() {
+@@ -34,7 +45,7 @@ restore_file() {
+     if [ ! -d "$DIR" ]; then
+       mkdir -p "$DIR";
+     fi
+-    copy_file "$C/$DIR/$FILE" $(get_output_path "$1");
++    copy_file "$C/$DIR/$FILE" $(get_output_path "$1") || return 1
+     if [ -n "$2" ]; then
+       echo "Deleting obsolete file $2"
+       rm $(get_output_path "$2");
+diff --git a/prebuilt/common/bin/backuptool.sh b/prebuilt/common/bin/backuptool.sh
+index ff6ef6a..f01178a 100755
+--- a/prebuilt/common/bin/backuptool.sh
++++ b/prebuilt/common/bin/backuptool.sh
+@@ -14,8 +14,11 @@ export ADDOND_VERSION=3
+ # Partitions to mount for backup/restore in V3
+ export all_V3_partitions="vendor system_ext"
+ 
++# $C.failed marks an incomplete backup or restore, also for the updater-script
++[ "$1" = "backup" ] && rm -f $C.failed
++
+ # Scripts in /system/addon.d expect to find backuptool.functions in /tmp
+-cp -f /tmp/install/bin/backuptool.functions /tmp
++cp -f /tmp/install/bin/backuptool.functions /tmp || touch $C.failed
+ 
+ get_script_version() {
+   version=$(grep "^# ADDOND_VERSION=" $1 | cut -d= -f2)
+@@ -25,9 +28,9 @@ get_script_version() {
+ 
+ # Preserve /system/addon.d in /tmp/addon.d
+ preserve_addon_d() {
+-  if [ -d $S/addon.d/ ]; then
++  if [ -d $S/addon.d/ ] && [ -n "$(ls $S/addon.d/)" ]; then
+     mkdir -p /tmp/addon.d/
+-    cp -a $S/addon.d/* /tmp/addon.d/
++    cp -a $S/addon.d/* /tmp/addon.d/ || touch $C.failed
+     chmod 755 /tmp/addon.d/*.sh
+   fi
+ }
+@@ -36,7 +39,7 @@ preserve_addon_d() {
+ restore_addon_d() {
+   if [ -d /tmp/addon.d/ ]; then
+     mkdir -p $S/addon.d/
+-    cp -a /tmp/addon.d/* $S/addon.d/
++    cp -a /tmp/addon.d/* $S/addon.d/ || touch $C.failed
+     rm -rf /tmp/addon.d/
+   fi
+ }
+@@ -184,6 +187,11 @@ case "$1" in
+     fi
+     umount_extra product
+     unmount_system
++    if [ -e $C.failed ]; then
++      # /system is still as it was: the updater-script stops here
++      rm -rf $C /tmp/addon.d
++      exit 1
++    fi
+   ;;
+   restore)
+     mount_system
+@@ -194,9 +202,13 @@ case "$1" in
+       restore_addon_d
+       rm -rf $C
+       sync
++    elif [ -d $C ]; then
++      echo "The backup cannot be restored"
++      touch $C.failed
+     fi
+     umount_extra product
+     unmount_system
++    [ -e $C.failed ] && exit 1
+   ;;
+   *)
+     echo "Usage: $0 {backup|restore}"

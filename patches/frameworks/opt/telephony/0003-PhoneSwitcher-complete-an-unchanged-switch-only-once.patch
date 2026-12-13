@@ -1,0 +1,59 @@
+From 838f6c728ab4449c8bc9bf1fb8b90cb406c156a7 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 20:38:32 +0900
+Subject: [PATCH] PhoneSwitcher: complete an unchanged switch only once on
+ single SIM legacy HALs
+
+On a single SIM device with HAL_COMMAND_ALLOW_DATA no command is sent and the switch is completed
+locally. That also happened each time an app added or released a network request, or the radio came
+on: each time the same active data subscription was published to every listener in the system, and
+the network requests and network scores were evaluated again.
+
+Complete the switch locally only when the preferred data phone or subscription differs from the
+last completed switch. The first switch, a SIM that is loaded late, removed or replaced are still
+completed. Multi SIM devices and HALs with setPreferredDataModem are unchanged.
+
+Change-Id: I8257b53bc7508df1bc6aa40bf19130e7cfdc85d0
+---
+ .../internal/telephony/data/PhoneSwitcher.java      | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
+index e69e147..07824a3 100644
+--- a/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
++++ b/src/java/com/android/internal/telephony/data/PhoneSwitcher.java
+@@ -324,6 +324,11 @@ public class PhoneSwitcher extends Handler {
+     protected static final int HAL_COMMAND_PREFERRED_DATA = 2;
+     protected int mHalCommandToUse = HAL_COMMAND_UNKNOWN;
+ 
++    // Preferred data phone and subscription of the last completed data switch. The defaults never
++    // match, so the first switch always completes.
++    private int mSwitchedDataPhoneId = SubscriptionManager.DEFAULT_PHONE_INDEX;
++    private int mSwitchedDataSubId = DEFAULT_SUBSCRIPTION_ID;
++
+     protected RadioConfig mRadioConfig;
+ 
+     private static final int MAX_LOCAL_LOG_LINES = 256;
+@@ -1251,9 +1256,11 @@ public class PhoneSwitcher extends Handler {
+             // Skip ALLOW_DATA for single SIM device
+             if (mActiveModemCount > 1) {
+                 PhoneFactory.getPhone(phoneId).mCi.setDataAllowed(isPhoneActive(phoneId), message);
+-            } else {
++            } else if (mSwitchedDataPhoneId != mPreferredDataPhoneId
++                    || mSwitchedDataSubId != mPreferredDataSubId.get()) {
+                 // Nothing to send, but the switch is done: complete it so that the active data
+-                // subscription is published (SystemUI otherwise shows mobile data as off).
++                // subscription is published (SystemUI otherwise shows mobile data as off). Once
++                // is enough: this also runs each time a network request is added or released.
+                 AsyncResult.forMessage(message, null, null);
+                 message.sendToTarget();
+             }
+@@ -1866,6 +1873,8 @@ public class PhoneSwitcher extends Handler {
+                     mLastSwitchPreferredDataReason == DataSwitch.Reason.DATA_SWITCH_REASON_AUTO);
+         }
+         mCurrentDdsSwitchFailure.get(phoneId).clear();
++        mSwitchedDataPhoneId = mPreferredDataPhoneId;
++        mSwitchedDataSubId = mPreferredDataSubId.get();
+         // Notify all registrants
+         mActivePhoneRegistrants.notifyRegistrants();
+         notifyPreferredDataSubIdChanged();

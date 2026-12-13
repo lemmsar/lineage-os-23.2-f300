@@ -71,6 +71,35 @@
 - `./f300 build`: a second build in the same `WORK_DIR` stops with a message instead of killing the
   first one, and builds in other work directories are left alone. An incremental build lists its
   own source revisions in `build-manifest.xml`, not those of the first build.
+- Kernel: `copy_from_user()` and `copy_to_user()` check the kernel buffer: a driver bug that copies
+  more than its buffer holds now fails the copy, with a log line, instead of reading or overwriting
+  kernel memory (#42).
+- Kernel: traces for Perfetto and atrace show where a wakeup starts (`sched_waking`), a reader that
+  rewinds the trace file no longer gets a stray line, and merged fences keep the signal times of
+  their points (#42).
+- Charging: the charge limit and the hold for a battery that is too hot or too cold no longer undo
+  each other. Before, a phone at its limit could charge on after the battery had cooled down, and a
+  hot battery could be charged again when the limit was turned off (#43).
+- Camera: apps get an error instead of a success when a camera refuses their output sizes, and can
+  try again; the camera is not left busy after a failed open, and the torch state follows the LED
+  (#44, #48).
+- Camera: taking a photo no longer crashes the camera service when the camera closes. Opening the
+  camera again in the seconds after that could fail (#44).
+- Radio: a test emergency call is refused instead of being dialled. A second emergency call is
+  always sent. Requests that the old RIL cannot do are answered, so the caller no longer waits
+  forever, and a failed data connection is handled at once (#44, #48).
+- VoLTE: codec names are compared without regard to case, a key tone stays in the call where the
+  key was pressed, the microphone and the playback recover from an error during a call, and a
+  headset is no longer overridden by the built-in microphone (#47).
+- Vibration: clicks run at their own strength, not at the one of the vibration before (#44).
+- GPS: deleting several kinds of aiding data one after the other deletes all of them (#44).
+- USB: with only adb on, the phone shows up once, as `18d1:4ee7` instead of `1004:631f`. Windows may
+  ask for a driver again (#44).
+- Battery use: the statistics know all 14 CPU steps instead of one, so the estimates per app change
+  and the statistics start again after the update; audio and video have their values from the power
+  profile (#45, #48).
+- Performance: the boost for touches and scrolling also starts after long pauses, and ends when the
+  system asks for it (#48).
 
 ## 23.2-20261210 (security patch 2026-12-01)
 
