@@ -37,7 +37,8 @@ object SipAudioRecordStarter {
             logTag,
             "AudioRecord started, state=${audioRecord.recordingState} " +
                 "audioMode=${audioManager.mode} (was $previousAudioMode) " +
-                "preferredDevice=${audioRecord.preferredDevice?.type}"
+                "preferredDevice=${audioRecord.preferredDevice?.type} " +
+                "routedDevice=${audioRecord.routedDevice?.type}"
         )
         return true
     }
