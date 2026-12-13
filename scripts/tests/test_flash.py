@@ -335,5 +335,40 @@ class Flash(Sandbox):
 BY_NAME_BOOT, BY_NAME_SYSTEM = (f"phone/{BY_NAME}/{name}" for name in ("boot", "system"))
 
 
+@unittest.skipUnless(sys.platform == "linux", "./f300 build needs Linux")
+class Build(Sandbox):
+    def setUp(self):
+        super().setUp()
+        self.tool("bin/docker", DOCKER)
+        os.mkdir(os.path.join(self.dir, "manifests"))
+        # ./f300 build checks the pins first; here there are none.
+        self.write("scripts/manifest.py", b"")
+        for args in (["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@example.com",
+                                                    "commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run(["git", "-C", self.dir, *args], check=True)
+
+    def build(self, work, **env):
+        p = self.run_f300("build", WORK_DIR=os.path.join(self.dir, work), **env)
+        names = [line.split("--name ")[1].split()[0] for line in self.calls("run ")]
+        return p, names
+
+    def test_container_per_work_dir(self):
+        for work in ("one", "two", "one/../one"):
+            self.assertEqual(self.build(work)[0].returncode, 0)
+        names = self.build("two")[1]
+        self.assertEqual(len(names), 4)
+        self.assertEqual((names[0], names[1]), (names[2], names[3]))
+        self.assertNotEqual(names[0], names[1])
+        self.assertEqual([c for c in self.calls("rm") if "-f" in c.split()], [])
+
+    def test_running_build_is_left_alone(self):
+        name = self.build("one")[1][0]
+        p, names = self.build("one", RUNNING=name)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn(f"still running; wait for it or stop it: docker rm -f {name}", p.stderr)
+        self.assertEqual(names, [name])
+        self.assertEqual(len(self.build("two", RUNNING=name)[1]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

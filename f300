@@ -51,7 +51,7 @@ prepare_clone() {
 }
 
 cmd_build() {
-  local sync=1 branch
+  local sync=1 branch container
   while [ $# -gt 0 ]; do
     case "$1" in
       --no-sync) sync=0 ;;
@@ -69,8 +69,13 @@ cmd_build() {
   docker build -q -t "$NAME-env" --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" "$TOP/docker" >/dev/null
   local log="$WORK_DIR/logs/build-$(date +%Y%m%d-%H%M%S).log"
   say "building $branch ($CPUS cores, $MEMORY, nice $NICE); log: $log"
-  docker rm -f "$NAME-build" >/dev/null 2>&1 || true
-  docker run --rm --name "$NAME-build" --cpus="$CPUS" --memory="$MEMORY" --memory-swap="$MEMORY" \
+  # One container name per WORK_DIR: two builds never write to the same tree, and a build leaves the
+  # containers of other work directories alone. rm without -f removes a stopped leftover only.
+  container=$NAME-build-$(cd "$WORK_DIR" && hash_file <(pwd -P) | cut -c1-12)
+  docker rm "$container" >/dev/null 2>&1 || true
+  ! docker container inspect "$container" >/dev/null 2>&1 \
+    || die "a build in $WORK_DIR is still running; wait for it or stop it: docker rm -f $container"
+  docker run --rm --name "$container" --cpus="$CPUS" --memory="$MEMORY" --memory-swap="$MEMORY" \
     -v "$TOP:/mnt/$NAME:ro" -v "$WORK_DIR/src:/src" -v "$WORK_DIR/ccache:/ccache" -v "$WORK_DIR/dist:/dist" \
     -e MANIFEST_BRANCH="$branch" -e SYNC="$sync" -e JOBS="$JOBS" -e SYNC_JOBS="${SYNC_JOBS:-8}" -e CCACHE_SIZE="${CCACHE_SIZE:-60G}" \
     "$NAME-env" nice -n "$NICE" "/mnt/$NAME/scripts/in-container.sh" 2>&1 | tee "$log"
