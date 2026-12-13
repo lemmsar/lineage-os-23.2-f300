@@ -7274,37 +7274,26 @@ fun onWfcDisabled(reason: String) {
             try {
                 // RFC 4733 telephone-event. Keep one RTP timestamp for the whole event,
                 // increase duration, and repeat the final packet with the E bit set.
-                val dtmfCall = currentCall ?: call
                 val timestamp = SipDtmfTimestampAllocator.allocate(
-                    audioCodec = dtmfCall.audioCodec,
+                    audioCodec = call.audioCodec,
                     durationMs = durationMs,
                     mediaTimestampSamples = rtpTimestampSamples,
                     dtmfTimestampSamples = rtpDtmfTimestampSamples,
                 )
-                val durationSamples = (durationMs.coerceAtLeast(160) * dtmfCall.audioCodec.sampleRate) / 1000
+                val durationSamples = (durationMs.coerceAtLeast(160) * call.audioCodec.sampleRate) / 1000
                 val steps = SipDtmfEventMapper.durationSteps(durationSamples)
-                Rlog.d(TAG, "Sending RTP DTMF event=$event char=$c payload=${dtmfCall.dtmfTrack} durationMs=$durationMs timestamp=$timestamp sequenceBase=${rtpSequenceNumber.get()} remote=${dtmfCall.rtpRemoteAddr}:${dtmfCall.rtpRemotePort}")
-                for ((index, duration) in steps.withIndex()) {
-                    val sendCall = currentCall ?: return@thread
-                    val sequenceNumber = rtpSequenceNumber.getAndIncrement()
-                    val buf = SipDtmfRtpPacketBuilder.buildTelephoneEventPacket(
-                        payloadType = sendCall.dtmfTrack,
-                        sequenceNumber = sequenceNumber,
-                        timestamp = timestamp,
-                        event = event,
-                        duration = duration,
-                        repeatIndex = index,
-                    )
-                    if (!RtpPacketSender.send(
-                        tag = TAG,
-                        rtpSocket = sendCall.rtpSocket,
-                        bytes = buf,
-                        remoteAddr = sendCall.rtpRemoteAddr,
-                        remotePort = sendCall.rtpRemotePort,
-                        label = "RTP DTMF event=$event char=$c seq=$sequenceNumber ts=$timestamp duration=$duration end=${index >= 3}",
-                    )) return@thread
-                    Thread.sleep(20)
-                }
+                Rlog.d(TAG, "Sending RTP DTMF event=$event char=$c payload=${call.dtmfTrack} durationMs=$durationMs timestamp=$timestamp sequenceBase=${rtpSequenceNumber.get()} remote=${call.rtpRemoteAddr}:${call.rtpRemotePort}")
+                SipDtmfRtpSender.sendEvent(
+                    logTag = TAG,
+                    char = c,
+                    event = event,
+                    timestamp = timestamp,
+                    durationSteps = steps,
+                    callId = call.callIdOrEmpty(),
+                    currentCall = { currentCall },
+                    callStopped = callStopped,
+                    rtpSequenceNumber = rtpSequenceNumber,
+                )
             } catch (t: Throwable) {
                 Rlog.e(TAG, "Failed to send RTP DTMF char=$c", t)
             }
