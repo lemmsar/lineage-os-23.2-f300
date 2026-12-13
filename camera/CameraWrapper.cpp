@@ -24,6 +24,8 @@
 #define LOG_TAG "CameraWrapper"
 #include <cutils/log.h>
 
+#include <dlfcn.h>
+
 #include <utils/threads.h>
 #include <hardware/hardware.h>
 #include <hardware/camera.h>
@@ -113,9 +115,18 @@ static int check_vendor_module()
 
     rv = hw_get_module_by_class("camera", "vendor",
             (const hw_module_t**)&gVendorModule);
-    if (rv)
+    if (rv) {
         ALOGE("failed to open vendor camera module");
-    return rv;
+        return rv;
+    }
+
+    // The vendor HAL loads its JPEG encoder for each photo and unloads it again, and libcrypto,
+    // which the encoder needs, with it. BoringSSL leaves a destructor for the data of the thread
+    // behind, and the thread that made the photo crashed on it when the camera closed. Keep
+    // libcrypto loaded.
+    if (!dlopen("libcrypto.so", RTLD_NOW | RTLD_NODELETE))
+        ALOGW("libcrypto is not kept loaded: %s", dlerror());
+    return 0;
 }
 
 /*******************************************************************
