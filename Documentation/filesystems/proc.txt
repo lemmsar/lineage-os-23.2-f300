@@ -142,6 +142,7 @@ Table 1-1: Process specific entries in /proc
  stack		Report full stack trace, enable via CONFIG_STACKTRACE
  smaps		a extension based on maps, showing the memory consumption of
 		each mapping
+ smaps_rollup	the sums of smaps over all mappings
 ..............................................................................
 
 For example, to get the status information of a process, all you have to do is
@@ -434,6 +435,11 @@ userspace, and will show the name passed in by userspace.
 
 This file is only present if the CONFIG_MMU kernel configuration option is
 enabled.
+
+The /proc/PID/smaps_rollup file has the sums over all mappings of the process
+for the fields of /proc/PID/smaps from Rss to Swap, and for Locked.  It is
+cheaper to read for a reader that only wants the totals, and the sums are not
+rounded per mapping.
 
 The /proc/PID/clear_refs is used to reset the PG_Referenced and ACCESSED/YOUNG
 bits on both physical and virtual pages associated with a process.

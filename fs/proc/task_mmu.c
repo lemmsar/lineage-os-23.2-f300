@@ -514,23 +514,31 @@ static int smaps_pte_range(pmd_t *pmd, unsigned long addr, unsigned long end,
 	return 0;
 }
 
+/* Add the pages of @vma from @start on to @mss.  The caller holds mmap_sem. */
+static void smap_gather_stats(struct vm_area_struct *vma,
+			      struct mem_size_stats *mss, unsigned long start)
+{
+	struct mm_walk smaps_walk = {
+		.pmd_entry = smaps_pte_range,
+		.mm = vma->vm_mm,
+		.private = mss,
+	};
+
+	mss->vma = vma;
+	if (vma->vm_mm && !is_vm_hugetlb_page(vma))
+		walk_page_range(start, vma->vm_end, &smaps_walk);
+}
+
 static int show_smap(struct seq_file *m, void *v, int is_pid)
 {
 	struct proc_maps_private *priv = m->private;
 	struct task_struct *task = priv->task;
 	struct vm_area_struct *vma = v;
 	struct mem_size_stats mss;
-	struct mm_walk smaps_walk = {
-		.pmd_entry = smaps_pte_range,
-		.mm = vma->vm_mm,
-		.private = &mss,
-	};
 
 	memset(&mss, 0, sizeof mss);
-	mss.vma = vma;
 	/* mmap_sem is held in m_start */
-	if (vma->vm_mm && !is_vm_hugetlb_page(vma))
-		walk_page_range(vma->vm_start, vma->vm_end, &smaps_walk);
+	smap_gather_stats(vma, &mss, vma->vm_start);
 
 	show_map_vma(m, vma, is_pid);
 
@@ -623,6 +631,110 @@ const struct file_operations proc_tid_smaps_operations = {
 	.read		= seq_read,
 	.llseek		= seq_lseek,
 	.release	= seq_release_private,
+};
+
+/*
+ * /proc/PID/smaps_rollup: the sums of /proc/PID/smaps over all mappings, for
+ * a reader that only wants the totals.
+ */
+static int show_smaps_rollup(struct seq_file *m, void *v)
+{
+	struct task_struct *task = get_proc_task(m->private);
+	struct mem_size_stats mss;
+	struct vm_area_struct *vma;
+	struct mm_struct *mm;
+	unsigned long first = 0, last = 0;
+	u64 locked = 0;
+	int ret = 0;
+
+	if (!task)
+		return -ESRCH;
+
+	/* Like smaps, check the reader each time and not only at open. */
+	mm = mm_for_maps(task);
+	put_task_struct(task);
+	if (!mm || IS_ERR(mm))
+		return mm ? PTR_ERR(mm) : 0;
+
+	memset(&mss, 0, sizeof mss);
+	down_read(&mm->mmap_sem);
+
+	vma = mm->mmap;
+	if (vma)
+		first = vma->vm_start;
+	while (vma) {
+		u64 pss = mss.pss;
+
+		smap_gather_stats(vma, &mss, max(vma->vm_start, last));
+		if (vma->vm_flags & VM_LOCKED)
+			locked += mss.pss - pss;
+		last = vma->vm_end;
+
+		/*
+		 * The low memory killer may have taken the process meanwhile.
+		 * Its memory is not freed before mmput() below.
+		 */
+		if (atomic_read(&mm->mm_users) == 1)
+			ret = -ESRCH;
+		else if (fatal_signal_pending(current))
+			ret = -EINTR;
+		if (ret)
+			break;
+
+		/* Let a waiting writer, and the faults behind it, go first. */
+		if (!list_empty_careful(&mm->mmap_sem.wait_list)) {
+			up_read(&mm->mmap_sem);
+			cond_resched();
+			down_read(&mm->mmap_sem);
+			vma = find_vma(mm, last);
+		} else {
+			vma = vma->vm_next;
+		}
+	}
+	up_read(&mm->mmap_sem);
+	if (ret)
+		goto out;
+
+	seq_printf(m,
+		   "%08lx-%08lx ---p 00000000 00:00 0                  [rollup]\n"
+		   "Rss:            %8lu kB\n"
+		   "Pss:            %8lu kB\n"
+		   "Shared_Clean:   %8lu kB\n"
+		   "Shared_Dirty:   %8lu kB\n"
+		   "Private_Clean:  %8lu kB\n"
+		   "Private_Dirty:  %8lu kB\n"
+		   "Referenced:     %8lu kB\n"
+		   "Anonymous:      %8lu kB\n"
+		   "AnonHugePages:  %8lu kB\n"
+		   "Swap:           %8lu kB\n"
+		   "Locked:         %8lu kB\n",
+		   first, last,
+		   mss.resident >> 10,
+		   (unsigned long)(mss.pss >> (10 + PSS_SHIFT)),
+		   mss.shared_clean  >> 10,
+		   mss.shared_dirty  >> 10,
+		   mss.private_clean >> 10,
+		   mss.private_dirty >> 10,
+		   mss.referenced >> 10,
+		   mss.anonymous >> 10,
+		   mss.anonymous_thp >> 10,
+		   mss.swap >> 10,
+		   (unsigned long)(locked >> (10 + PSS_SHIFT)));
+out:
+	mmput(mm);
+	return ret;
+}
+
+static int smaps_rollup_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, show_smaps_rollup, inode);
+}
+
+const struct file_operations proc_pid_smaps_rollup_operations = {
+	.open		= smaps_rollup_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= single_release,
 };
 
 static int clear_refs_pte_range(pmd_t *pmd, unsigned long addr,
