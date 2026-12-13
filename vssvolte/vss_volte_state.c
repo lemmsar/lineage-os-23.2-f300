@@ -207,10 +207,11 @@ static unsigned int lookup(uint32_t svc_id, int *rc_out) {
     return num_services;
 }
 
-static long now_ms(void) {
+/* 64 bits: milliseconds overflow a 32-bit long after 24.8 days of uptime. */
+static int64_t now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static int send_modem_info(qmi_client_type clnt, const char *value, unsigned int timeout_ms,
@@ -267,7 +268,7 @@ static int parse_args(int argc, char **argv, struct options *opts) {
 static int find_service(const uint32_t *ids, unsigned int n_ids, unsigned int wait_ms,
                         uint32_t *service_id) {
     int rc = QMI_SERVICE_ERR;
-    long deadline_ms = now_ms() + wait_ms;
+    int64_t deadline_ms = now_ms() + wait_ms;
     for (;;) {
         for (unsigned int i = 0; i < n_ids; i++) {
             if (lookup(ids[i], &rc)) {
@@ -295,21 +296,21 @@ static enum exit_code send_volte_state(uint32_t service_id, const char *value,
     }
 
     struct qmi_response resp = {-1, -1};
-    long start_ms = now_ms();
+    int64_t start_ms = now_ms();
     rc = send_modem_info(clnt, value, timeout_ms, &resp);
-    long elapsed_ms = now_ms() - start_ms;
+    long long elapsed_ms = now_ms() - start_ms;
     qcci.client_release(clnt);
 
     if (rc != QMI_NO_ERR) {
         log_msg(ANDROID_LOG_ERROR,
-            "service %u msg 0x%04x item 0x%08x value \"%s\": send failed %d %s (%ld ms)",
+            "service %u msg 0x%04x item 0x%08x value \"%s\": send failed %d %s (%lld ms)",
             service_id, VSS_SET_MODEM_INFO_MSG_ID, LGE_MODEM_INFO_SKT_VTCALL_STATE, value, rc,
             qcci_err_name(rc), elapsed_ms);
         return EXIT_SEND_FAILED;
     }
     int ok = resp.result == 0;
     log_msg(ok ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
-        "service %u msg 0x%04x item 0x%08x value \"%s\": result %d error %d %s (%ld ms)", service_id,
+        "service %u msg 0x%04x item 0x%08x value \"%s\": result %d error %d %s (%lld ms)", service_id,
         VSS_SET_MODEM_INFO_MSG_ID, LGE_MODEM_INFO_SKT_VTCALL_STATE, value, resp.result, resp.error,
         qmi_err_name(resp.error), elapsed_ms);
     return ok ? EXIT_OK : EXIT_MODEM_ERROR;
