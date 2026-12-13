@@ -55,8 +55,21 @@ adb shell twrp install /data/media/0/lineage-23.2-…-UNOFFICIAL-f300.zip    # o
 The zip checks the device name, the bootloader (`aboot` with `mdss_mdp.panel=`) and the TrustZone
 version (`TZ.BF.2.0-2.0.0086` or `0091`), writes the system and boot partitions and runs the
 addon.d scripts, so GApps installed on /system stay across updates. TWRP's adb returns no exit
-status: the install worked if `adb shell grep "Updater process ended" /tmp/recovery.log` shows
-`RC=0`.
+status: the install worked if
+
+```sh
+adb shell 'grep -e "^Installing zip" -e "Updater process ended" /tmp/recovery.log | tail -n 2'
+```
+
+prints the name of this zip and, below it, a line with `RC=0` (the log also holds the earlier
+installs since TWRP started). Otherwise read the messages at the end of the log:
+
+- "Failed to back up the add-ons": nothing was changed. Restart TWRP, which empties its /tmp, and
+  try again. If that does not help, the add-ons do not fit there or cannot be read: use
+  `./f300 flash <zip> --gapps <GApps zip>` ([below](#with-f300)).
+- "not all add-ons (addon.d) could be restored": the new system and boot are written; install GApps
+  again before you reboot.
+- "Failed to write boot.img" or "/boot does not read back": do not reboot; install the zip again.
 
 First install over another ROM or Android version (an upgrade over its data is untested):
 
@@ -76,8 +89,8 @@ empty; setting it spares the comparison a shell error.
 rebuilt from the zip's block-based OTA (`system.new.dat.br` + `system.transfer.list`) into a raw
 ext4 image padded to the system filesystem (655360 blocks of 4096 bytes); boot.img is written as
 is. dd skips the zip's checks of the device, bootloader and TrustZone ([above](#from-twrp)): use
-it only on an F300 whose bootloader and TrustZone the zip accepts. It also skips the addon.d
-scripts: pass `--gapps` on every update.
+it only on an F300 whose bootloader and TrustZone the zip accepts (`./f300 images` refuses a zip
+for another device). It also skips the addon.d scripts: pass `--gapps` on every update.
 
 ```sh
 ./f300 images lineage-23.2-…-UNOFFICIAL-f300.zip      # -> lineage-23.2-…-UNOFFICIAL-f300/ (./f300 build makes it too)
@@ -86,17 +99,26 @@ scripts: pass `--gapps` on every update.
 ```
 
 `./f300 images` (scripts/zip2img.py; needs python3 and the `brotli` tool or Python module) writes
-`boot.img`, `system.raw.img.gz` and `SHA256SUMS`. `./f300 flash`:
-1. checks the files against `SHA256SUMS` and that boot.img fits the 16 MB boot partition; with
-   `--wipe` it asks for confirmation;
+`boot.img`, `system.raw.img.gz`, `SHA256SUMS` and `zip.sha256`, the zip the images were made from.
+`./f300 flash` takes the folder or the zip. When the zip lies next to the folder and `zip.sha256`
+does not name it (a newer build of the same day, or a folder made before `zip.sha256` existed), it
+makes the images again; a folder without its zip is used as it is. Then it:
+
+1. checks the files against `SHA256SUMS` and that boot.img is a complete boot image that fits the
+   16 MB boot partition; with `--wipe` it asks for confirmation;
 2. reboots to TWRP;
-3. copies the images (and GApps) to `/data/media/0/f300-flash` (about 1 GB of internal storage);
-4. writes system and boot with dd and compares the partitions with `SHA256SUMS`; it stops before
-   anything else when they differ;
-5. with `--wipe`: `twrp wipe data`, `cache` and `dalvik` (a factory reset;
-   internal storage stays);
-6. installs GApps, if given;
-7. removes the copies and reboots.
+3. copies the images (and GApps) to `/data/media/0/f300-flash` (about 1 GB of internal storage)
+   and checks the copies;
+4. unmounts system and stops if system or boot is still mounted;
+5. writes system with dd and compares the partition with `SHA256SUMS`, then does the same with
+   boot;
+6. with `--wipe`: `twrp wipe data`, `cache` and `dalvik` (a factory reset;
+   internal storage stays), each checked;
+7. installs GApps, if given, and checks that the installer reported success;
+8. removes the copies and reboots.
+
+It stops at the first step that fails, before the reboot, and says what is written by then. Do not
+reboot the phone then: TWRP keeps running, so fix the cause and run the command again.
 
 ## By hand
 
@@ -109,31 +131,45 @@ python3 scripts/zip2img.py lineage-23.2-…-UNOFFICIAL-f300.zip <dir>
 It unpacks `system.new.dat.br` with brotli and rebuilds the raw ext4 image: every "new" range of
 `system.transfer.list`, in order, takes the next blocks of `system.new.dat` ("erase" and "zero"
 ranges stay zero). It pads the image to the full filesystem (655360 x 4096 bytes), so its sha256
-can be compared with the partition, and writes `boot.img`, `system.raw.img.gz` and `SHA256SUMS`.
+can be compared with the partition, and writes `boot.img`, `system.raw.img.gz`, `SHA256SUMS` and
+`zip.sha256`.
 
-On the phone, in TWRP:
+On the phone, in TWRP, one block at a time: go on only when its output is as described, and do not
+reboot before everything is.
 
 ```sh
 adb reboot recovery
 adb shell mkdir -p /data/media/0/f300-flash
 adb push <dir>/system.raw.img.gz <dir>/boot.img /data/media/0/f300-flash/
 
-adb shell 'umount /system 2>/dev/null; umount /system_root 2>/dev/null; zcat /data/media/0/f300-flash/system.raw.img.gz | dd of=/dev/block/platform/msm_sdcc.1/by-name/system bs=4194304'
-adb shell 'dd if=/data/media/0/f300-flash/boot.img of=/dev/block/platform/msm_sdcc.1/by-name/boot bs=1048576'
-adb shell sync
+# The copies must have the checksums in SHA256SUMS: a damaged system.raw.img.gz would be written
+# without an error.
+adb shell 'cd /data/media/0/f300-flash && sha256sum system.raw.img.gz boot.img'
 
-# Both must print the checksums in SHA256SUMS (system.raw.img, boot.img; boot: the size of
-# boot.img in bytes).
+# Must print "not mounted". Never write to a mounted partition: if it prints "STILL MOUNTED",
+# restart TWRP and start again.
+adb shell 'umount /system 2>/dev/null; umount /system_root 2>/dev/null
+  set -- $(stat -L -t /dev/block/platform/msm_sdcc.1/by-name/system)
+  [ $# -ge 11 ] && ! grep " $((0x${10})):$((0x${11})) " /proc/self/mountinfo &&
+    echo "not mounted" || echo "STILL MOUNTED"'
+
+# System. Must print the checksum of system.raw.img in SHA256SUMS.
+adb shell 'zcat /data/media/0/f300-flash/system.raw.img.gz | dd of=/dev/block/platform/msm_sdcc.1/by-name/system bs=4194304; sync'
 adb shell 'head -c 2684354560 /dev/block/platform/msm_sdcc.1/by-name/system | sha256sum'
-adb shell 'head -c <boot.img size> /dev/block/platform/msm_sdcc.1/by-name/boot | sha256sum'
 
-# First install only: factory reset (internal storage stays).
+# Boot, only after system is right. Must print the checksum of boot.img in SHA256SUMS.
+adb shell 'dd if=/data/media/0/f300-flash/boot.img of=/dev/block/platform/msm_sdcc.1/by-name/boot bs=1048576; sync'
+adb shell 'head -c $(wc -c < /data/media/0/f300-flash/boot.img) /dev/block/platform/msm_sdcc.1/by-name/boot | sha256sum'
+
+# First install only: factory reset (internal storage stays). Must print no error.
 adb shell 'twrp wipe data; twrp wipe cache; twrp wipe dalvik'
 
 # GApps (every install: the new system image has none). The MindTheGapps installer compares its
-# arch with ro.bionic.arch, which TWRP 3.7.0 leaves empty. The install ends with "Done!".
+# arch with ro.bionic.arch, which TWRP 3.7.0 leaves empty. Must end with "Done!", and the last
+# command must print RC=0.
 adb push MindTheGapps-16.0.0-arm-….zip /data/media/0/f300-flash/gapps.zip
 adb shell 'setprop ro.bionic.arch arm; twrp install /data/media/0/f300-flash/gapps.zip'
+adb shell 'grep "Updater process ended" /tmp/recovery.log | tail -n 1'
 
 # Optional: authorize this computer for adb before the first boot (after the factory reset,
 # which removes /data/misc/adb).
@@ -146,7 +182,7 @@ adb shell rm -rf /data/media/0/f300-flash
 adb reboot
 ```
 
-If a checksum differs, write the partition again before rebooting.
+If a checksum of a partition differs, write that partition again before you go on.
 
 ## GApps
 

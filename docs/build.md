@@ -10,7 +10,8 @@ Settings live in `config.env` (copy of `config.env.example`): `WORK_DIR`, `CPUS`
 and `CCACHE_SIZE` (default 60G).
 
 `WORK_DIR` holds `src/` (the source tree), `ccache/`, `dist/` (zips, sha256 and the flash images)
-and `logs/`.
+and `logs/`. Only one build at a time runs in a `WORK_DIR`: the container is named after it, and
+`./f300 build` stops with a message, without touching that container, while it still runs.
 
 ## Resources
 
@@ -37,7 +38,8 @@ and `logs/`.
       when one differs from the expected tree;
    5. `lunch lineage_f300-bp4a-userdebug && m bacon`; the zip and its sha256 go to `/dist`;
    6. `scripts/zip2img.py` makes the flash images next to it (`dist/<zip name>/`:
-      `boot.img`, `system.raw.img.gz`, `SHA256SUMS`; see [flashing.md](flashing.md)).
+      `boot.img`, `system.raw.img.gz`, `SHA256SUMS`, `zip.sha256`; see
+      [flashing.md](flashing.md)).
 
 repo reads the **committed** manifest; `patches/` is read from the working tree.
 
@@ -95,8 +97,9 @@ This follows the branch heads, so patches may stop applying when LineageOS moves
 
 `./f300 test` runs `python3 -m unittest discover -s scripts/tests` on any host with Python 3: no
 Docker, network or phone. The tests feed synthetic data to `zip2img.py`, `twrp-image.py`,
-`manifest.py`, `repin.py` and the legacy patch list of `apply-patches.sh`, using the standard
-library only.
+`manifest.py`, `repin.py` and the legacy patch list of `apply-patches.sh`, and run `./f300 flash`
+and `./f300 build` with stand-ins for adb, TWRP's commands and Docker, using the standard library
+only.
 `./f300 test -v` names each test.
 
 ## Logs across boots

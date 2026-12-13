@@ -57,6 +57,20 @@
   kernel stack when they get a longer word or count than expected; normal use did not do that (#39).
 - Kernel: the video codec is not turned on again by a late interrupt after its firmware was
   unloaded, which failed about once in 250 unloads, sometimes with an L2 error warning (#40).
+- Installing the zip: the install ends with an error, instead of success, when the boot image could
+  not be written or does not read back, and when GApps and other add-ons could not be put back
+  completely. When they cannot be saved first (no space left in TWRP's /tmp), it stops before
+  anything is changed; until now the update went on and left them cut off.
+- `./f300 flash`: boot is written only after the system partition reads back right. The command
+  checks the copies on the phone first, stops when system is still mounted, when a step of the
+  factory reset fails or when the GApps install fails, also if an earlier one had worked, and says
+  what is written by then. The images are made again when the zip next to them is another one, or
+  when a folder from an older version does not say which zip it came from.
+- `./f300 images`: refuses a zip for another device, and no longer makes images without an error
+  from a damaged zip, from one with less system data than it lists, or with a broken boot image.
+- `./f300 build`: a second build in the same `WORK_DIR` stops with a message instead of killing the
+  first one, and builds in other work directories are left alone. An incremental build lists its
+  own source revisions in `build-manifest.xml`, not those of the first build.
 
 ## 23.2-20261210 (security patch 2026-12-01)
 
