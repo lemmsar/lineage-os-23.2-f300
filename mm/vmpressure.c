@@ -51,7 +51,19 @@ static const unsigned long vmpressure_win = SWAP_CLUSTER_MAX * 16;
 static const unsigned int vmpressure_level_med = 60;
 static const unsigned int vmpressure_level_critical = 95;
 
-static struct vmpressure global_vmpressure;
+static void vmpressure_work_fn(struct work_struct *work);
+
+/*
+ * Initialized at build time: kswapd starts at device_initcall time and can
+ * report reclaim here before any late initcall has run.
+ */
+static struct vmpressure global_vmpressure = {
+	.sr_lock	= __MUTEX_INITIALIZER(global_vmpressure.sr_lock),
+	.events		= LIST_HEAD_INIT(global_vmpressure.events),
+	.events_lock	= __MUTEX_INITIALIZER(global_vmpressure.events_lock),
+	.work		= __WORK_INITIALIZER(global_vmpressure.work,
+					     vmpressure_work_fn),
+};
 BLOCKING_NOTIFIER_HEAD(vmpressure_notifier);
 
 int vmpressure_notifier_register(struct notifier_block *nb)
@@ -455,10 +467,3 @@ void vmpressure_init(struct vmpressure *vmpr)
 	INIT_LIST_HEAD(&vmpr->events);
 	INIT_WORK(&vmpr->work, vmpressure_work_fn);
 }
-
-int vmpressure_global_init(void)
-{
-	vmpressure_init(&global_vmpressure);
-	return 0;
-}
-late_initcall(vmpressure_global_init);
