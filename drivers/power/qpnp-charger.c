@@ -430,6 +430,8 @@ struct qpnp_chg_chip {
 	struct delayed_work		arb_stop_work;
 #ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
 	unsigned long			next_held_chg_gone_check;
+	struct mutex			pause_lock;
+	unsigned int			pause_holds;
 #endif
 	struct delayed_work		eoc_work;
 #ifndef CONFIG_LGE_PM
@@ -1212,28 +1214,39 @@ qpnp_chg_usb_suspend_enable(struct qpnp_chg_chip *chip, int enable)
 
 #ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
 #define CHGR_CHG_PAUSE BIT(6)
+/*
+ * Who holds charging. The PMIC has one pause bit for all of them, and it is
+ * set as long as anyone does.
+ */
+#define PAUSE_HOLD_USER	BIT(0)	/* at_charge: charging control */
+#define PAUSE_HOLD_TEMP	BIT(1)	/* battery temperature scenario */
+
+/*
+ * On an error the holds stay as they were. The pause bit may have changed all
+ * the same, so the temperature poll writes it again while a charger is present.
+ */
 static int
-qpnp_chg_charge_pause(struct qpnp_chg_chip *chip, int enable)
+qpnp_chg_charge_pause(struct qpnp_chg_chip *chip, unsigned int hold,
+			bool enable)
 {
-	return qpnp_chg_masked_write(chip, chip->chgr_base + CHGR_CHG_CTRL,
-			CHGR_CHG_PAUSE,
-			enable ? CHGR_CHG_PAUSE : 0, 1);
-}
+	unsigned int holds;
+	int rc;
 
-static bool
-qpnp_chg_charge_paused(struct qpnp_chg_chip *chip)
-{
-	u8 chg_ctrl;
+	mutex_lock(&chip->pause_lock);
+	holds = enable ? chip->pause_holds | hold : chip->pause_holds & ~hold;
+	rc = qpnp_chg_masked_write(chip, chip->chgr_base + CHGR_CHG_CTRL,
+			CHGR_CHG_PAUSE, holds ? CHGR_CHG_PAUSE : 0, 1);
+	if (!rc)
+		chip->pause_holds = holds;
+	mutex_unlock(&chip->pause_lock);
 
-	if (qpnp_chg_read(chip, &chg_ctrl, chip->chgr_base + CHGR_CHG_CTRL, 1))
-		return false;
-	return chg_ctrl & CHGR_CHG_PAUSE;
+	return rc;
 }
 
 static bool
 qpnp_chg_charging_held(struct qpnp_chg_chip *chip)
 {
-	return chip->charging_disabled || qpnp_chg_charge_paused(chip);
+	return chip->charging_disabled || chip->pause_holds;
 }
 #endif
 
@@ -5112,8 +5125,9 @@ module_param_call(smb349_thermal_mitigation, qpnp_set_smb349_compat_chg_current,
 #ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
 /*
  * The charging control HAL reads at_charge back and skips a write that matches
- * it, so it reports the pause state rather than whether the battery is
- * charging, which stays true while paused.
+ * it, so it reports what was written to it: not whether the battery is
+ * charging, and not a hold of the temperature scenario, which would make the
+ * HAL skip the write that asks for its own.
  */
 static ssize_t at_chg_status_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
@@ -5123,7 +5137,8 @@ static ssize_t at_chg_status_show(struct device *dev,
 		return -EINVAL;
 	}
 
-	return snprintf(buf, PAGE_SIZE, "%d\n", !qpnp_chg_charge_paused(qpnp_chg));
+	return snprintf(buf, PAGE_SIZE, "%d\n",
+			!(qpnp_chg->pause_holds & PAUSE_HOLD_USER));
 }
 #else
 static ssize_t at_chg_status_show(struct device *dev,
@@ -5173,12 +5188,12 @@ static ssize_t at_chg_status_store(struct device *dev,
 	if (strncmp(buf, "0", 1) == 0) {
 		/* stop charging */
 		pr_info("[Diag] stop charging start\n");
-		ret = qpnp_chg_charge_pause(qpnp_chg, true);
+		ret = qpnp_chg_charge_pause(qpnp_chg, PAUSE_HOLD_USER, true);
 
 	} else if (strncmp(buf, "1", 1) == 0) {
 		/* start charging */
 		pr_info("[Diag] start charging start\n");
-		ret = qpnp_chg_charge_pause(qpnp_chg, false);
+		ret = qpnp_chg_charge_pause(qpnp_chg, PAUSE_HOLD_USER, false);
 	}
 #else
 	return -ENODEV;
@@ -5789,10 +5804,6 @@ static void qpnp_monitor_batt_temp(struct work_struct *work)
 			(res.force_update == true && res.state == CHG_BATT_DECCUR_STATE &&
 			res.dc_current != DC_CURRENT_DEF)) {
 			qpnp_chg_ibatmax_set(chip, res.dc_current);
-		} else if (res.change_lvl == STS_CHE_NORMAL_TO_STPCHG ||
-			(res.force_update == true &&
-			res.state == CHG_BATT_STPCHG_STATE)) {
-			qpnp_chg_charge_pause(chip, res.disable_chg);
 		} else if (res.change_lvl == STS_CHE_DECCUR_TO_NORAML) {
 #ifdef CONFIG_LGE_THERMALE_CHG_CONTROL
 			qpnp_chg_ibatmax_set(chip,res.dc_current);
@@ -5801,24 +5812,25 @@ static void qpnp_monitor_batt_temp(struct work_struct *work)
 #endif
 		} else if (res.change_lvl == STS_CHE_DECCUR_TO_STPCHG) {
 			qpnp_chg_ibatmax_set(chip,chip->max_bat_chg_current);
-			qpnp_chg_charge_pause(chip, res.disable_chg);
-		} else if (res.change_lvl == STS_CHE_STPCHG_TO_NORMAL) {
-#ifdef CONFIG_LGE_THERMALE_CHG_CONTROL
-			qpnp_chg_ibatmax_set(chip,res.dc_current);
-#endif
-			qpnp_chg_charge_pause(chip, res.disable_chg);
 		}
 #ifdef CONFIG_LGE_THERMALE_CHG_CONTROL
-		else if (res.force_update == true && res.state == CHG_BATT_NORMAL_STATE &&
-					res.dc_current != DC_CURRENT_DEF) {
+		else if (res.change_lvl == STS_CHE_STPCHG_TO_NORMAL ||
+			(res.force_update == true && res.state == CHG_BATT_NORMAL_STATE &&
+			res.dc_current != DC_CURRENT_DEF)) {
 			qpnp_chg_ibatmax_set(chip,res.dc_current);
-			qpnp_chg_charge_pause(chip, res.disable_chg);
-			}
+		}
 #endif
 
 		chip->pseudo_ui_chg = res.pseudo_chg_ui;
 		chip->not_chg = res.state;
 	}
+
+	/*
+	 * Written with each poll, not only on a change: an earlier write, or
+	 * the clear at probe, may have failed and left the bit out of step.
+	 */
+	if (req.is_charger)
+		qpnp_chg_charge_pause(chip, PAUSE_HOLD_TEMP, res.disable_chg);
 
 	if ((chip->btm_state ^ res.btm_state) || (temp_before != req.batt_temp)){
 		is_changed = true;
@@ -5972,6 +5984,9 @@ qpnp_charger_probe(struct spmi_device *spmi)
 			qpnp_chg_reduce_power_stage_work);
 #endif
 	mutex_init(&chip->batfet_vreg_lock);
+#ifdef CONFIG_LGE_CHARGER_TEMP_SCENARIO
+	mutex_init(&chip->pause_lock);
+#endif
 	INIT_WORK(&chip->batfet_lcl_work,
 			qpnp_chg_batfet_lcl_work);
 #ifndef CONFIG_LGE_PM
@@ -6350,7 +6365,7 @@ qpnp_charger_probe(struct spmi_device *spmi)
 	 * The charge-pause bit (at_charge) can survive a reboot; clear it so a
 	 * pause from before the reboot cannot leave this boot unable to charge.
 	 */
-	qpnp_chg_charge_pause(chip, false);
+	qpnp_chg_charge_pause(chip, PAUSE_HOLD_USER | PAUSE_HOLD_TEMP, false);
 #endif
 	qpnp_chg_set_appropriate_vddmax(chip);
 
