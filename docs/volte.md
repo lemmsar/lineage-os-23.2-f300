@@ -31,8 +31,10 @@ imported as one commit, and the f300 commits on top.
 PhhIms (`me.phh.ims`, a privileged system app signed with the platform key) is an MMTEL
 `ImsService`. It asks telephony for the IMS PDN, registers with SIP and IMS AKA (the SIM computes
 the AKA answer through the RIL), and carries calls itself: SIP, AMR and AMR-WB over RTP, encoded
-and decoded in the app, with audio through Android's VoIP path (`MODE_IN_COMMUNICATION`), noise
-suppression (rnnoise) and echo cancellation (WebRTC AEC3). Its git submodules are projects of
+and decoded in the app, with audio through Android's VoIP path (`MODE_IN_COMMUNICATION`). Echo
+cancellation (WebRTC AEC3) is built in but off unless `persist.phh.ims.webrtc_aec_delay_ms` is above
+0. The rnnoise library is in the app but nothing calls it: the app does no noise suppression of its
+own. Its git submodules are projects of
 their own in `manifests/pinned.xml`, at the commits the gitlinks name: `app/jni/rnnoise`
 (amikhasenko/rnnoise), `app/jni/webrtc-aec3` (ewan-xu/AEC3) and `app/jni/webrtc-aec3/base/abseil`
 (abseil/abseil-cpp).
@@ -145,7 +147,7 @@ starts (reboot after changing it); the others when SIP connects.
 | `persist.sys.phhims.pcscf` | unset | a numeric P-CSCF address to register with (overrides PCO, the policy's `pcscf_address` and the ISIM list) |
 | `persist.sys.phhims.ipsec_debug` | 0 | `1`: the security associations, the AKA answer layout, key lengths, the headers of each REGISTER and of non-2xx answers to it; `2` also logs RES, CK and IK in full: test SIMs only |
 | `persist.ims.pcscf_fallback` | unset | P-CSCF address or name (resolved on the IMS network) when neither the network nor the ISIM gives one |
-| `persist.sys.phhims.uplink_gain_q8`, `persist.phh.ims.webrtc_aec_delay_ms`, `persist.phh.ims.webrtc_aec_strength_pct` | upstream | microphone gain, echo canceller |
+| `persist.sys.phhims.uplink_gain_q8`, `persist.phh.ims.webrtc_aec_delay_ms`, `persist.phh.ims.webrtc_aec_strength_pct` | upstream | microphone gain; echo canceller delay (0, the default: the canceller is off) and strength |
 
 Logs go to the radio buffer:
 
