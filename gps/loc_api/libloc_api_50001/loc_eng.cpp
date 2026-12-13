@@ -1305,7 +1305,8 @@ struct LocEngDelAidData : public LocMsg {
         if (mType & GPS_DELETE_TIME) {
             mLocEng->xtra_module_data.gps_time_known = false;
         }
-        mLocEng->aiding_data_for_deletion = mType;
+        // The engine may still be on and an earlier request not sent yet.
+        mLocEng->aiding_data_for_deletion |= mType;
         update_aiding_data_for_deletion(*mLocEng);
     }
     inline void locallog() const {
