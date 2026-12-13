@@ -29,6 +29,7 @@ struct RadioResponse : public V1_4::IRadioResponse {
     // Serials of requests the RIL has not answered yet and gets as another request. The service
     // has a single thread.
     std::set<int32_t> mEmergencyDialSerials;
+    std::set<int32_t> mNetworkScanSerials;
     // Methods from ::android::hardware::radio::V1_0::IRadioResponse follow.
     Return<void> getIccCardStatusResponse(const V1_0::RadioResponseInfo& info,
                                           const V1_0::CardStatus& cardStatus) override;

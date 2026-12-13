@@ -342,6 +342,10 @@ hidl_vec<V1_4::CellInfo> convertOperatorInfoToCellInfo1_4(const hidl_vec<V1_0::O
 
 Return<void> RadioResponse::getAvailableNetworksResponse(
         const V1_0::RadioResponseInfo& info, const hidl_vec<V1_0::OperatorInfo>& networkInfos) {
+    if (!mNetworkScanSerials.erase(info.serial)) {
+        return mRealRadioResponse->getAvailableNetworksResponse(info, networkInfos);
+    }
+
     V1_4::NetworkScanResult scanResult = {};
     scanResult.status = V1_1::ScanStatus::COMPLETE;
     scanResult.error = info.error;

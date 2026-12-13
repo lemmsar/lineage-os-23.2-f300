@@ -68,6 +68,7 @@ Return<void> Radio::setResponseFunctions(const sp<V1_0::IRadioResponse>& radioRe
     mRadioIndication->mRealRadioIndication = V1_4::IRadioIndication::castFrom(radioIndication);
     xxRadioIndication->mRealRadioIndication = V1_4::IRadioIndication::castFrom(radioIndication);
     mRadioResponse->mEmergencyDialSerials.clear();
+    mRadioResponse->mNetworkScanSerials.clear();
     WRAP_V1_0_CALL(setResponseFunctions, mRadioResponse, mRadioIndication);
 }
 
@@ -864,9 +865,8 @@ Return<void> Radio::startNetworkScan_1_4(int32_t serial, const V1_2::NetworkScan
     info.type = V1_0::RadioResponseType::SOLICITED;
     info.error = V1_0::RadioError::NONE;
     mRadioResponse->mRealRadioResponse->startNetworkScanResponse_1_4(info);
+    mRadioResponse->mNetworkScanSerials.insert(serial);
     WRAP_V1_0_CALL(getAvailableNetworks, serial);
-
-    return Void();
 }
 
 Return<void> Radio::getPreferredNetworkTypeBitmap(int32_t serial) {
