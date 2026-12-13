@@ -56,7 +56,7 @@ static int tspdrv_vib_get_time(struct timed_output_dev *dev)
 	if(hrtimer_active(&vib_timer)) {
 		ktime_t r = hrtimer_get_remaining(&vib_timer);
 		struct timeval t = ktime_to_timeval(r);
-		return t.tv_sec * 1000 + t.tv_sec / 1000;
+		return t.tv_sec * 1000 + t.tv_usec / 1000;
 	}	
 
 	return 0;
