@@ -111,11 +111,15 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
             break;
     }
 
-    ndk::ScopedAStatus status = on(timeMs, callback);
+    // The driver reads the amplitude when it starts the motor.
+    ndk::ScopedAStatus status = setAmplitude(amplitude);
     if (!status.isOk()) {
         return status;
     }
-    setAmplitude(amplitude);
+    status = on(timeMs, callback);
+    if (!status.isOk()) {
+        return status;
+    }
 
     *_aidl_return = timeMs;
     return ndk::ScopedAStatus::ok();
