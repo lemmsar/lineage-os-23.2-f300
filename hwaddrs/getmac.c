@@ -78,13 +78,27 @@ int createAddrFile(char* filepath) {
 	return open(filepath, O_WRONLY|O_CREAT|O_EXCL, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
 }
 
+// Writes content to a new file and returns 0. An incomplete file is removed again, and -1 returned.
+int writeAddrFile(char* filepath, const char* content, size_t length) {
+	int ret = -1;
+	int writefd = createAddrFile(filepath);
+
+	if (writefd < 0) return -1;
+
+	if (write(writefd, content, length) == (ssize_t) length) ret = 0;
+	if (close(writefd) != 0) ret = -1;
+
+	if (ret != 0) unlink(filepath);
+	else chmod(filepath,S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+	return ret;
+}
+
 // Writes a file using an address from the misc partition
 // Generates a random address if the one read contains only zeroes or cannot be read
 void writeAddr(char* filepath, off_t offset, int key) {
 	uint8_t macbytes[6];
-	char macbuf[19];
+	char macbuf[33];
 	int i, macnums = 0;
-	int writefd;
 
 	if (readMiscAddr(offset, macbytes) == 0) {
 		for (i = 0; i < 6; i++) macnums |= macbytes[i];
@@ -100,42 +114,28 @@ void writeAddr(char* filepath, off_t offset, int key) {
 		macbytes[5] = (uint8_t) rand() % 256;
 	}
 
-	writefd = createAddrFile(filepath);
-	if (writefd < 0) return;
-
-	if (key == 1) write(writefd, "cur_etheraddr=", 14);
-	sprintf(macbuf, "%02x:%02x:%02x:%02x:%02x:%02x\n",
+	sprintf(macbuf, "%s%02x:%02x:%02x:%02x:%02x:%02x\n", key == 1 ? "cur_etheraddr=" : "",
 			macbytes[0], macbytes[1], macbytes[2], macbytes[3], macbytes[4], macbytes[5]);
-	write(writefd, &macbuf, 18);
-	close(writefd);
-	chmod(filepath,S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+	writeAddrFile(filepath, macbuf, strlen(macbuf));
 }
 
 // Simple file copy
-void copyAddr(char* source, char* dest) {
-	char buffer;
+int copyAddr(char* source, char* dest) {
+	char buffer[1024];
+	ssize_t length;
 	int sourcefd = open(source, O_RDONLY);
-	int destfd;
 
-	if (sourcefd < 0) return; // doesn't exist/error
+	if (sourcefd < 0) return -1; // doesn't exist/error
 
-	destfd = createAddrFile(dest);
-	if (destfd < 0) {
-		close(sourcefd);
-		return;
-	}
-
-	while (read(sourcefd, &buffer, 1) == 1) {
-		if (write(destfd, &buffer, 1) != 1) break;
-	}
-
+	length = read(sourcefd, buffer, sizeof(buffer));
 	close(sourcefd);
-	close(destfd);
-	chmod(dest,S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
+	return length > 0 ? writeAddrFile(dest, buffer, length) : -1;
 }
 
+// Returns the number of address files that could not be made; init logs the exit status.
 int main() {
 	char *datamiscpath, *persistpath;
+	int failed = 0;
 	srand(time(NULL));
 
 	datamiscpath = "/data/misc/wifi/config";
@@ -144,7 +144,7 @@ int main() {
 		if (checkAddr(persistpath, 1) == 0) {
 			writeAddr(persistpath, MISC_WIFI_ADDR_OFFSET, 1);
 		}
-		copyAddr(persistpath, datamiscpath);
+		if (copyAddr(persistpath, datamiscpath) != 0) failed++;
 	}
 
 	datamiscpath = "/data/misc/bluetooth/bdaddr";
@@ -153,8 +153,8 @@ int main() {
 		if (checkAddr(persistpath, 0) == 0) {
 			writeAddr(persistpath, MISC_BT_ADDR_OFFSET, 0);
 		}
-		copyAddr(persistpath, datamiscpath);
+		if (copyAddr(persistpath, datamiscpath) != 0) failed++;
 	}
 
-	return 0;
+	return failed;
 }
