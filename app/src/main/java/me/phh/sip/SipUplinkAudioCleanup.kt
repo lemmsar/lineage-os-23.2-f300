@@ -9,10 +9,25 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 object SipUplinkAudioCleanup {
+    fun releaseRecord(
+        logTag: String,
+        audioRecord: AudioRecord,
+    ) {
+        try {
+            audioRecord.stop()
+        } catch (t: Throwable) {
+            Rlog.d(logTag, "AudioRecord stop failed during encode cleanup", t)
+        }
+        try {
+            audioRecord.release()
+        } catch (t: Throwable) {
+            Rlog.d(logTag, "AudioRecord release failed during encode cleanup", t)
+        }
+    }
+
     fun cleanup(
         logTag: String,
         context: Context,
-        audioRecord: AudioRecord,
         encoder: MediaCodec,
         callStopped: AtomicBoolean,
         callGeneration: AtomicInteger,
@@ -26,16 +41,6 @@ object SipUplinkAudioCleanup {
                 "genMismatch=${callGeneration.get() != generation}, " +
                 "totalPacketsSent=$totalPacketsSent"
         )
-        try {
-            audioRecord.stop()
-        } catch (t: Throwable) {
-            Rlog.d(logTag, "AudioRecord stop failed during encode cleanup", t)
-        }
-        try {
-            audioRecord.release()
-        } catch (t: Throwable) {
-            Rlog.d(logTag, "AudioRecord release failed during encode cleanup", t)
-        }
         try {
             encoder.stop()
         } catch (t: Throwable) {
@@ -59,6 +64,9 @@ object SipUplinkAudioCleanup {
                 "Skipping audio mode restore from stale encode media generation: " +
                     "callStopped=$stopped genMismatch=$genMismatch totalPacketsSent=$totalPacketsSent",
             )
+        } else if (!stopped) {
+            // The microphone was given up, but the call still plays the other side.
+            Rlog.i(logTag, "Keeping audio mode of the running call: totalPacketsSent=$totalPacketsSent")
         } else {
             SipAudioModeRestorer.restoreAfterImsCall(
                 logTag = logTag,

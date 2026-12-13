@@ -20,4 +20,10 @@ public final class Rlog {
 	public static int w(String tag, String msg, Throwable tr) {
 		return log(tag, msg);
 	}
+	public static int e(String tag, String msg) {
+		return log(tag, msg);
+	}
+	public static int e(String tag, String msg, Throwable tr) {
+		return log(tag, msg);
+	}
 }

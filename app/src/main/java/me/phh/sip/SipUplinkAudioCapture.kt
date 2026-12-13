@@ -3,13 +3,11 @@ package me.phh.sip
 
 import android.content.Context
 import android.media.AudioRecord
-import android.media.MediaCodec
 import android.telephony.Rlog
 
 data class SipUplinkAudioCapture(
     val audioRecord: AudioRecord,
     val bufferSize: Int,
-    val previousAudioMode: Int,
 )
 
 object SipUplinkAudioCaptureStarter {
@@ -17,21 +15,13 @@ object SipUplinkAudioCaptureStarter {
         logTag: String,
         context: Context,
         audioCodec: NegotiatedAudioCodec,
-        encoder: MediaCodec,
+        isActive: () -> Boolean,
     ): SipUplinkAudioCapture? {
         // DANGER: Don't open the mic before the user acknowledged opening the call!
 
         val minBufferSize = SipAudioRecordFactory.minBufferSize(audioCodec)
         if (minBufferSize <= 0) {
             Rlog.e(logTag, "AudioRecord.getMinBufferSize failed: $minBufferSize")
-            try {
-                encoder.stop()
-            } catch (_: Throwable) {
-            }
-            try {
-                encoder.release()
-            } catch (_: Throwable) {
-            }
             return null
         }
 
@@ -42,14 +32,6 @@ object SipUplinkAudioCaptureStarter {
             )
         } catch (t: Throwable) {
             Rlog.e(logTag, "AudioRecord creation failed with bufferSize=$minBufferSize", t)
-            try {
-                encoder.stop()
-            } catch (_: Throwable) {
-            }
-            try {
-                encoder.release()
-            } catch (_: Throwable) {
-            }
             return null
         }
         Rlog.d(logTag, "AudioRecord created with minBufferSize=$minBufferSize, state=${audioRecord.state}")
@@ -60,17 +42,17 @@ object SipUplinkAudioCaptureStarter {
             audioRecord = audioRecord,
         )
 
-        val previousAudioMode = SipAudioRecordStarter.startForImsUplink(
-            logTag = logTag,
-            audioManager = audioManager,
-            audioRecord = audioRecord,
-            encoder = encoder,
-        ) ?: return null
+        if (!SipAudioRecordStarter.startForImsUplink(
+                logTag = logTag,
+                audioManager = audioManager,
+                audioRecord = audioRecord,
+                isActive = isActive,
+            )
+        ) return null
 
         return SipUplinkAudioCapture(
             audioRecord = audioRecord,
             bufferSize = minBufferSize,
-            previousAudioMode = previousAudioMode,
         )
     }
 }

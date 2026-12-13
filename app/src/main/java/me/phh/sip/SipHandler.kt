@@ -4635,63 +4635,65 @@ fun onWfcDisabled(reason: String) {
         audioCodec: NegotiatedAudioCodec,
         encoder: android.media.MediaCodec,
         generation: Int,
-    ): Boolean {
-        val capture = SipUplinkAudioCaptureStarter.start(
-            logTag = TAG,
-            context = ctxt,
-            audioCodec = audioCodec,
-            encoder = encoder,
-        ) ?: return false
-        val audioRecord = capture.audioRecord
-        val minBufferSize = capture.bufferSize
-        val prevAudioMode = capture.previousAudioMode
-        // Start with live microphone capture, not early-media playout. AEC3's
-        // external-delay counters must not inherit pre-answer render history.
-        echoCancellation.start(
-            sampleRateHz = audioCodec.sampleRate,
-            generation = generation,
-        )
-        SipUplinkAudioLoop.run(
-            logTag = TAG,
-            audioRecord = audioRecord,
-            bufferSize = minBufferSize,
-            encoder = encoder,
-            audioCodec = audioCodec,
-            echoCancellation = echoCancellation,
-            callStopped = callStopped,
-            callGeneration = callGeneration,
-            generation = generation,
-            gainQ8 = imsUplinkGainQ8,
-            nextSequenceNumber = { rtpSequenceNumber.getAndIncrement() },
-            nextTimestamp = { rtpTimestampSamples.getAndAdd(audioCodec.rtpTimestampStep) },
-            sendFrame = sendFrame@{ sequenceNumber, timestamp, storageFrame, marker, frameType, frameSize, frameCount ->
-                val sendCall = currentCall ?: return@sendFrame false
-                SipUplinkMediaRtpSender.sendStorageFrame(
-                    logTag = TAG,
-                    audioCodec = audioCodec,
-                    payloadType = sendCall.amrTrack,
-                    sequenceNumber = sequenceNumber,
-                    timestamp = timestamp,
-                    storageFrame = storageFrame,
-                    octetAligned = sendCall.amrFraming.octetAligned,
-                    marker = marker,
-                    rtpSocket = sendCall.rtpSocket,
-                    remoteAddr = sendCall.rtpRemoteAddr,
-                    remotePort = sendCall.rtpRemotePort,
-                    frameType = frameType,
-                    frameSize = frameSize,
-                    realFrameCount = frameCount,
-                )
-            },
-        )
-        echoCancellation.stop(
-            generation = generation,
-            reason = "uplink capture ended",
-        )
+    ) {
+        val prevAudioMode = ctxt.getSystemService(AudioManager::class.java).mode
+        val isActive = { !callStopped.get() && callGeneration.get() == generation }
+        SipUplinkCaptureRetry.run(logTag = TAG, isActive = isActive) capture@{
+            val capture = SipUplinkAudioCaptureStarter.start(
+                logTag = TAG,
+                context = ctxt,
+                audioCodec = audioCodec,
+                isActive = isActive,
+            ) ?: return@capture false
+            // Start with live microphone capture, not early-media playout. AEC3's
+            // external-delay counters must not inherit pre-answer render history.
+            echoCancellation.start(
+                sampleRateHz = audioCodec.sampleRate,
+                generation = generation,
+            )
+            val audioRead = SipUplinkAudioLoop.run(
+                logTag = TAG,
+                audioRecord = capture.audioRecord,
+                bufferSize = capture.bufferSize,
+                encoder = encoder,
+                audioCodec = audioCodec,
+                echoCancellation = echoCancellation,
+                callStopped = callStopped,
+                callGeneration = callGeneration,
+                generation = generation,
+                gainQ8 = imsUplinkGainQ8,
+                nextSequenceNumber = { rtpSequenceNumber.getAndIncrement() },
+                nextTimestamp = { rtpTimestampSamples.getAndAdd(audioCodec.rtpTimestampStep) },
+                sendFrame = sendFrame@{ sequenceNumber, timestamp, storageFrame, marker, frameType, frameSize, frameCount ->
+                    val sendCall = currentCall ?: return@sendFrame false
+                    SipUplinkMediaRtpSender.sendStorageFrame(
+                        logTag = TAG,
+                        audioCodec = audioCodec,
+                        payloadType = sendCall.amrTrack,
+                        sequenceNumber = sequenceNumber,
+                        timestamp = timestamp,
+                        storageFrame = storageFrame,
+                        octetAligned = sendCall.amrFraming.octetAligned,
+                        marker = marker,
+                        rtpSocket = sendCall.rtpSocket,
+                        remoteAddr = sendCall.rtpRemoteAddr,
+                        remotePort = sendCall.rtpRemotePort,
+                        frameType = frameType,
+                        frameSize = frameSize,
+                        realFrameCount = frameCount,
+                    )
+                },
+            )
+            echoCancellation.stop(
+                generation = generation,
+                reason = "uplink capture ended",
+            )
+            SipUplinkAudioCleanup.releaseRecord(TAG, capture.audioRecord)
+            audioRead
+        }
         SipUplinkAudioCleanup.cleanup(
             logTag = TAG,
             context = ctxt,
-            audioRecord = audioRecord,
             encoder = encoder,
             callStopped = callStopped,
             callGeneration = callGeneration,
@@ -4699,7 +4701,6 @@ fun onWfcDisabled(reason: String) {
             totalPacketsSent = rtpSequenceNumber.get(),
             previousAudioMode = prevAudioMode,
         )
-        return true
     }
 
 

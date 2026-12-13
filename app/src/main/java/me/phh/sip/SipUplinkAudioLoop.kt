@@ -8,6 +8,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 internal object SipUplinkAudioLoop {
+    /**
+     * Sends the audio of [audioRecord] until the call ends or the record fails. Returns whether the
+     * record delivered any audio.
+     */
     fun run(
         logTag: String,
         audioRecord: AudioRecord,
@@ -30,7 +34,7 @@ internal object SipUplinkAudioLoop {
             frameSize: Int,
             realFrameCount: Int,
         ) -> Boolean,
-    ) {
+    ): Boolean {
         Rlog.d(
             logTag,
             "IMS uplink gain q8=$gainQ8 ${SipUplinkGain.propertySummary()}",
@@ -43,13 +47,19 @@ internal object SipUplinkAudioLoop {
             bufferSize + (audioCodec.sampleRate / 100 * 2),
         )
 
-        while (true) {
-            if (callStopped.get() || callGeneration.get() != generation) break
+        val isActive = { !callStopped.get() && callGeneration.get() == generation }
+        val read = { audioRecord.read(buffer, 0, buffer.size) }
+        var audioRead = false
 
-            val nRead = audioRecord.read(buffer, 0, buffer.size)
+        while (isActive()) {
+            val nRead = SipUplinkCaptureRetry.readPcm(read = read, isActive = isActive)
 
-            if (callStopped.get() || callGeneration.get() != generation) break
-            if (nRead <= 0) continue
+            if (!isActive()) break
+            if (nRead <= 0) {
+                Rlog.w(logTag, "AudioRecord.read failed: nRead=$nRead state=${audioRecord.recordingState}")
+                break
+            }
+            audioRead = true
 
             val aecSize = echoCancellation.processCapture(
                 pcm = buffer,
@@ -90,5 +100,6 @@ internal object SipUplinkAudioLoop {
             firstPacket = drainState.firstPacket
             realFrameCount = drainState.realFrameCount
         }
+        return audioRead
     }
 }
