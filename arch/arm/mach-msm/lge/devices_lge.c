@@ -145,16 +145,9 @@ void get_dt_cn_prop_str(const char *name, char *value)
 }
 
 #ifdef CONFIG_ANDROID_RAM_CONSOLE
-static struct ram_console_platform_data ram_console_pdata = {
-	.bootinfo = "UTS_VERSION\n",
-};
-
 static struct platform_device ram_console_device = {
 	.name = "ram_console",
 	.id = -1,
-	.dev = {
-		.platform_data = &ram_console_pdata,
-	}
 };
 #endif /*CONFIG_ANDROID_RAM_CONSOLE*/
 
