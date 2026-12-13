@@ -1,18 +1,18 @@
 # ADSP
-etc/firmware/adsp.b00:vendor/firmware/adsp.b00
-etc/firmware/adsp.b01:vendor/firmware/adsp.b01
-etc/firmware/adsp.b02:vendor/firmware/adsp.b02
-etc/firmware/adsp.b03:vendor/firmware/adsp.b03
-etc/firmware/adsp.b04:vendor/firmware/adsp.b04
-etc/firmware/adsp.b05:vendor/firmware/adsp.b05
-etc/firmware/adsp.b06:vendor/firmware/adsp.b06
-etc/firmware/adsp.b07:vendor/firmware/adsp.b07
-etc/firmware/adsp.b08:vendor/firmware/adsp.b08
-etc/firmware/adsp.b09:vendor/firmware/adsp.b09
-etc/firmware/adsp.b10:vendor/firmware/adsp.b10
-etc/firmware/adsp.b11:vendor/firmware/adsp.b11
-etc/firmware/adsp.b12:vendor/firmware/adsp.b12
-etc/firmware/adsp.mdt:vendor/firmware/adsp.mdt
+system/etc/firmware/adsp.b00:vendor/firmware/adsp.b00
+system/etc/firmware/adsp.b01:vendor/firmware/adsp.b01
+system/etc/firmware/adsp.b02:vendor/firmware/adsp.b02
+system/etc/firmware/adsp.b03:vendor/firmware/adsp.b03
+system/etc/firmware/adsp.b04:vendor/firmware/adsp.b04
+system/etc/firmware/adsp.b05:vendor/firmware/adsp.b05
+system/etc/firmware/adsp.b06:vendor/firmware/adsp.b06
+system/etc/firmware/adsp.b07:vendor/firmware/adsp.b07
+system/etc/firmware/adsp.b08:vendor/firmware/adsp.b08
+system/etc/firmware/adsp.b09:vendor/firmware/adsp.b09
+system/etc/firmware/adsp.b10:vendor/firmware/adsp.b10
+system/etc/firmware/adsp.b11:vendor/firmware/adsp.b11
+system/etc/firmware/adsp.b12:vendor/firmware/adsp.b12
+system/etc/firmware/adsp.mdt:vendor/firmware/adsp.mdt
 
 # Bluetooth
 vendor/firmware/BCM4334B0_002.001.013.0271.0333.hcd
@@ -24,7 +24,7 @@ vendor/firmware/BCM20791B5_002.006.013.0011.0098_Generic_PreI2C_NCD_Signed_confi
 # Common proprietary files - from D80230d build LRX22G, unless pinned
 
 # ADSP
-bin/adsprpcd:vendor/bin/adsprpcd
+system/bin/adsprpcd:vendor/bin/adsprpcd
 vendor/lib/libadsprpc.so
 vendor/lib/libfastcvadsp_stub.so
 vendor/lib/libfastcvopt.so
@@ -37,13 +37,13 @@ vendor/lib/rfsa/adsp/libfastcvadsp.so
 vendor/lib/rfsa/adsp/libscveT2T_skel.so
 
 # Audio
-etc/acdbdata/Bluetooth_cal.acdb
-etc/acdbdata/General_cal.acdb
-etc/acdbdata/Global_cal.acdb
-etc/acdbdata/Handset_cal.acdb
-etc/acdbdata/Hdmi_cal.acdb
-etc/acdbdata/Headset_cal.acdb
-etc/acdbdata/Speaker_cal.acdb
+system/etc/acdbdata/Bluetooth_cal.acdb
+system/etc/acdbdata/General_cal.acdb
+system/etc/acdbdata/Global_cal.acdb
+system/etc/acdbdata/Handset_cal.acdb
+system/etc/acdbdata/Hdmi_cal.acdb
+system/etc/acdbdata/Headset_cal.acdb
+system/etc/acdbdata/Speaker_cal.acdb
 vendor/lib/libacdbloader.so
 vendor/lib/libacdbmapper.so
 vendor/lib/libacdbrtac.so
@@ -60,23 +60,23 @@ vendor/lib/soundfx/libqcvirt.so
 vendor/lib/libaptX_encoder.so|b03772672144d4b750a5672c2922aded93bb0512
 
 # Camera
-bin/mm-qcamera-daemon:vendor/bin/mm-qcamera-daemon
-lib/hw/camera.vendor.msm8974.so:vendor/lib/hw/camera.vendor.msm8974.so
-lib/libHDR.so:vendor/lib/libHDR.so
-lib/libmm-qcamera.so:vendor/lib/libmm-qcamera.so
-lib/libmmcamera_interface.so:vendor/lib/libmmcamera_interface.so
-lib/libmmjpeg_interface.so:vendor/lib/libmmjpeg_interface.so
-lib/libmorphoimageconverter_4.so:vendor/lib/libmorphoimageconverter_4.so
-lib/libmorpho_image_stab31.so:vendor/lib/libmorpho_image_stab31.so
-lib/libmorpho_memory_allocator.so:vendor/lib/libmorpho_memory_allocator.so
-lib/libmorpho_noise_reduction.so:vendor/lib/libmorpho_noise_reduction.so
-lib/libmorpho_panorama_gp.so:vendor/lib/libmorpho_panorama_gp.so
-lib/libmorpho_panorama_wa_4.so:vendor/lib/libmorpho_panorama_wa_4.so
-lib/libmorpho_panorama_wa_viewer.so:vendor/lib/libmorpho_panorama_wa_viewer.so
-lib/libmorpho_sensor_fusion_4.so:vendor/lib/libmorpho_sensor_fusion_4.so
-lib/libmorpho_video_denoiser.so:vendor/lib/libmorpho_video_denoiser.so
-lib/libqomx_core.so:vendor/lib/libqomx_core.so
-lib/libVDObjectTrackerAPI.so:vendor/lib/libVDObjectTrackerAPI.so
+system/bin/mm-qcamera-daemon:vendor/bin/mm-qcamera-daemon
+system/lib/hw/camera.vendor.msm8974.so:vendor/lib/hw/camera.vendor.msm8974.so
+system/lib/libHDR.so:vendor/lib/libHDR.so
+system/lib/libmm-qcamera.so:vendor/lib/libmm-qcamera.so
+system/lib/libmmcamera_interface.so:vendor/lib/libmmcamera_interface.so
+system/lib/libmmjpeg_interface.so:vendor/lib/libmmjpeg_interface.so
+system/lib/libmorphoimageconverter_4.so:vendor/lib/libmorphoimageconverter_4.so
+system/lib/libmorpho_image_stab31.so:vendor/lib/libmorpho_image_stab31.so
+system/lib/libmorpho_memory_allocator.so:vendor/lib/libmorpho_memory_allocator.so
+system/lib/libmorpho_noise_reduction.so:vendor/lib/libmorpho_noise_reduction.so
+system/lib/libmorpho_panorama_gp.so:vendor/lib/libmorpho_panorama_gp.so
+system/lib/libmorpho_panorama_wa_4.so:vendor/lib/libmorpho_panorama_wa_4.so
+system/lib/libmorpho_panorama_wa_viewer.so:vendor/lib/libmorpho_panorama_wa_viewer.so
+system/lib/libmorpho_sensor_fusion_4.so:vendor/lib/libmorpho_sensor_fusion_4.so
+system/lib/libmorpho_video_denoiser.so:vendor/lib/libmorpho_video_denoiser.so
+system/lib/libqomx_core.so:vendor/lib/libqomx_core.so
+system/lib/libVDObjectTrackerAPI.so:vendor/lib/libVDObjectTrackerAPI.so
 vendor/lib/libchromaflash.so
 vendor/lib/libjpegdhw.so
 vendor/lib/libjpegehw.so
@@ -138,7 +138,7 @@ vendor/lib/libactuator_rohm_bu64243gwz_camcorder.so
 vendor/lib/libactuator_rohm_bu64243gwz_camera.so
 
 # Camera chromatix
-lib/libchromatix_imx135_liveshot.so:vendor/lib/libchromatix_imx135_liveshot.so
+system/lib/libchromatix_imx135_liveshot.so:vendor/lib/libchromatix_imx135_liveshot.so
 vendor/lib/libchromatix_imx132_common.so
 vendor/lib/libchromatix_imx132_default_video.so
 vendor/lib/libchromatix_imx132_mms_video.so
@@ -158,13 +158,13 @@ vendor/lib/libchromatix_imx135_video_hd.so
 vendor/lib/libchromatix_imx135_video_qtr.so
 
 # Camera firmware
-etc/firmware/cpp_firmware_v1_1_1.fw:vendor/firmware/cpp_firmware_v1_1_1.fw
-etc/firmware/cpp_firmware_v1_1_6.fw:vendor/firmware/cpp_firmware_v1_1_6.fw
-etc/firmware/cpp_firmware_v1_2_0.fw:vendor/firmware/cpp_firmware_v1_2_0.fw
-etc/firmware/cpp_firmware_v1_2_1.fw:vendor/firmware/cpp_firmware_v1_2_1.fw
+system/etc/firmware/cpp_firmware_v1_1_1.fw:vendor/firmware/cpp_firmware_v1_1_1.fw
+system/etc/firmware/cpp_firmware_v1_1_6.fw:vendor/firmware/cpp_firmware_v1_1_6.fw
+system/etc/firmware/cpp_firmware_v1_2_0.fw:vendor/firmware/cpp_firmware_v1_2_0.fw
+system/etc/firmware/cpp_firmware_v1_2_1.fw:vendor/firmware/cpp_firmware_v1_2_1.fw
 
 # DRM
-bin/qseecomd:vendor/bin/qseecomd
+system/bin/qseecomd:vendor/bin/qseecomd
 vendor/lib/libdrmdecrypt.so
 vendor/lib/libdrmdiag.so
 vendor/lib/libdrmfs.so
@@ -183,8 +183,8 @@ vendor/lib/libizat_core.so|8d1b8f5c26cc9bcdacb402e253048211a6c07ba1
 vendor/lib/liblbs_core.so|3dea19e84a0d226ea3e5c92ec169f7e0fdbe5699
 
 # Graphics - from onyx OOS 3.1.4 (LA.BF.1.1.3_rb1.12)
-etc/firmware/a330_pfp.fw:vendor/firmware/a330_pfp.fw
-etc/firmware/a330_pm4.fw:vendor/firmware/a330_pm4.fw
+system/etc/firmware/a330_pfp.fw:vendor/firmware/a330_pfp.fw
+system/etc/firmware/a330_pm4.fw:vendor/firmware/a330_pm4.fw
 vendor/lib/egl/eglsubAndroid.so|b8a5790c5b4ba4cf0018c94066104610c821ed8e
 vendor/lib/egl/libEGL_adreno.so|cd29673e990dba8158e961e287a79dfbd852d095
 vendor/lib/egl/libGLESv1_CM_adreno.so|ae86d16ba499ac6cdd3cecb91ae6b16b4c303984
@@ -203,8 +203,8 @@ vendor/lib/libscale.so|b44f44c633fa404d10e76aaa23593b516e08e2b8
 vendor/lib/libuiblur.so
 
 # IR
-lib/hw/consumerir.msm8974.so:vendor/lib/hw/consumerir.msm8974.so
-lib/libcir_driver.so:vendor/lib/libcir_driver.so
+system/lib/hw/consumerir.msm8974.so:vendor/lib/hw/consumerir.msm8974.so
+system/lib/libcir_driver.so:vendor/lib/libcir_driver.so
 
 # Media
 vendor/lib/libDivxDrm.so
@@ -222,25 +222,25 @@ vendor/lib/libSHIMDivxDrm.so
 vendor/lib/libwfdcommonutils.so
 
 # Media firmware
-etc/firmware/venus.b00:vendor/firmware/venus.b00
-etc/firmware/venus.b01:vendor/firmware/venus.b01
-etc/firmware/venus.b02:vendor/firmware/venus.b02
-etc/firmware/venus.b03:vendor/firmware/venus.b03
-etc/firmware/venus.b04:vendor/firmware/venus.b04
-etc/firmware/venus.mbn:vendor/firmware/venus.mbn
-etc/firmware/venus.mdt:vendor/firmware/venus.mdt
+system/etc/firmware/venus.b00:vendor/firmware/venus.b00
+system/etc/firmware/venus.b01:vendor/firmware/venus.b01
+system/etc/firmware/venus.b02:vendor/firmware/venus.b02
+system/etc/firmware/venus.b03:vendor/firmware/venus.b03
+system/etc/firmware/venus.b04:vendor/firmware/venus.b04
+system/etc/firmware/venus.mbn:vendor/firmware/venus.mbn
+system/etc/firmware/venus.mdt:vendor/firmware/venus.mdt
 
 # Perf
-bin/mpdecision:vendor/bin/mpdecision
+system/bin/mpdecision:vendor/bin/mpdecision
 vendor/lib/libqti-perfd-client.so
 
 # Qualcomm framework - pinned blobs are from bacon lollipop
-bin/irsc_util:vendor/bin/irsc_util
-etc/permissions/qcrilhook.xml:vendor/etc/permissions/qcrilhook.xml
-etc/permissions/qcnvitems.xml:vendor/etc/permissions/qcnvitems.xml
--framework/qcnvitems.jar:vendor/framework/qcnvitems.jar
--framework/qcrilhook.jar:vendor/framework/qcrilhook.jar
-lib/libmdmdetect.so:vendor/lib/libmdmdetect.so
+system/bin/irsc_util:vendor/bin/irsc_util
+system/etc/permissions/qcrilhook.xml:vendor/etc/permissions/qcrilhook.xml
+system/etc/permissions/qcnvitems.xml:vendor/etc/permissions/qcnvitems.xml
+-system/framework/qcnvitems.jar:vendor/framework/qcnvitems.jar
+-system/framework/qcrilhook.jar:vendor/framework/qcrilhook.jar
+system/lib/libmdmdetect.so:vendor/lib/libmdmdetect.so
 vendor/lib/libconfigdb.so|19625a4618fda92c5031d9474d067d68b44fdbeb
 vendor/lib/libdiag.so|a4d055959db801a00dd34500256bb5f7277e21d1
 vendor/lib/libdsi_netctrl.so|01c8f2cd060c361e2967987192007530dbe84aff
@@ -263,26 +263,26 @@ vendor/lib/libsmemlog.so|e6044fa96873c1fbad21b9acb9d8f61d53a99c0d
 vendor/lib/libxml.so|d117a9386d3ea5a989b33d8ed9abc199e5589f8a
 
 # Radio - pinned blobs are from bacon lollipop
--app/qcrilmsgtunnel/qcrilmsgtunnel.apk:vendor/app/qcrilmsgtunnel/qcrilmsgtunnel.apk
-bin/netmgrd:vendor/bin/netmgrd|2f0914921a38f51e03d876fefba4177994e7080c
-bin/qmuxd:vendor/bin/qmuxd|51adb63ef2c5dc4a01a75de5a922f626f251fe98
-bin/radish:vendor/bin/radish
-bin/rmt_storage:vendor/bin/rmt_storage
-lib/libuicc.so:vendor/lib/libuicc.so
-lib/libvss_bsp_qcci.so:vendor/lib/libvss_bsp_qcci.so
-lib/libvss_common_core.so:vendor/lib/libvss_common_core.so
-lib/libvss_common_idl.so:vendor/lib/libvss_common_idl.so
-lib/libvss_common_iface.so:vendor/lib/libvss_common_iface.so
-lib/libvss_dmi_qcci.so:vendor/lib/libvss_dmi_qcci.so
-lib/libvss_gnss_qcci.so:vendor/lib/libvss_gnss_qcci.so
-lib/libvss_ims_qcci.so:vendor/lib/libvss_ims_qcci.so
-lib/libvss_nv_core.so:vendor/lib/libvss_nv_core.so
-lib/libvss_nv_idl.so:vendor/lib/libvss_nv_idl.so
-lib/libvss_nv_iface.so:vendor/lib/libvss_nv_iface.so
-lib/libvss_resim_core.so:vendor/lib/libvss_resim_core.so
-lib/libvss_resim_idl.so:vendor/lib/libvss_resim_idl.so
-lib/libvss_resim_iface.so:vendor/lib/libvss_resim_iface.so
-lib/libvss_sar_qcci.so:vendor/lib/libvss_sar_qcci.so
+-system/app/qcrilmsgtunnel/qcrilmsgtunnel.apk:vendor/app/qcrilmsgtunnel/qcrilmsgtunnel.apk
+system/bin/netmgrd:vendor/bin/netmgrd|2f0914921a38f51e03d876fefba4177994e7080c
+system/bin/qmuxd:vendor/bin/qmuxd|51adb63ef2c5dc4a01a75de5a922f626f251fe98
+system/bin/radish:vendor/bin/radish
+system/bin/rmt_storage:vendor/bin/rmt_storage
+system/lib/libuicc.so:vendor/lib/libuicc.so
+system/lib/libvss_bsp_qcci.so:vendor/lib/libvss_bsp_qcci.so
+system/lib/libvss_common_core.so:vendor/lib/libvss_common_core.so
+system/lib/libvss_common_idl.so:vendor/lib/libvss_common_idl.so
+system/lib/libvss_common_iface.so:vendor/lib/libvss_common_iface.so
+system/lib/libvss_dmi_qcci.so:vendor/lib/libvss_dmi_qcci.so
+system/lib/libvss_gnss_qcci.so:vendor/lib/libvss_gnss_qcci.so
+system/lib/libvss_ims_qcci.so:vendor/lib/libvss_ims_qcci.so
+system/lib/libvss_nv_core.so:vendor/lib/libvss_nv_core.so
+system/lib/libvss_nv_idl.so:vendor/lib/libvss_nv_idl.so
+system/lib/libvss_nv_iface.so:vendor/lib/libvss_nv_iface.so
+system/lib/libvss_resim_core.so:vendor/lib/libvss_resim_core.so
+system/lib/libvss_resim_idl.so:vendor/lib/libvss_resim_idl.so
+system/lib/libvss_resim_iface.so:vendor/lib/libvss_resim_iface.so
+system/lib/libvss_sar_qcci.so:vendor/lib/libvss_sar_qcci.so
 vendor/lib/libcneapiclient.so
 vendor/lib/libnetmgr.so|354994131a609339abbfc438a0c2cccb6a76f492
 vendor/lib/libril-qc-qmi-1.so|a54cac69bbb52fa964d651f09c0034298c8eb3ab|4bcd085d7e72cdeb848f0469dd407f2a8448fa5a
@@ -290,7 +290,7 @@ vendor/lib/libril-qcril-hook-oem.so|7ab5908e7a15f69cab5fc7b1c43e128acba119d5
 vendor/lib/libsystem_health_mon.so|25c0a0d1c1e72f2f49e20771877973b34ebe410a
 
 # Sensors
-bin/sensors.qcom:vendor/bin/sensors.qcom
+system/bin/sensors.qcom:vendor/bin/sensors.qcom
 vendor/lib/hw/activity_recognition.msm8974.so
 vendor/lib/hw/sensors.msm8974.so
 vendor/lib/libsensor1.so
@@ -300,7 +300,7 @@ vendor/lib/libsensor_reg.so
 vendor/lib/libstlport.so|0be0a0d13e12fbf95d97d309dcbc25d3f969a469
 
 # Thermal
-bin/thermal-engine:vendor/bin/thermal-engine
+system/bin/thermal-engine:vendor/bin/thermal-engine
 vendor/lib/libthermalclient.so
 vendor/lib/libthermalioctl.so
 
@@ -311,5 +311,5 @@ vendor/lib/libthermalioctl.so
 vendor/lib/mediadrm/libwvdrmengine.so|66ba66d047044f92eb0eada1faf6a5799ded90ab
 
 # WiFi
-etc/firmware/fw_bcmdhd_apsta.bin:vendor/firmware/fw_bcmdhd_apsta.bin
-etc/firmware/fw_bcmdhd.bin:vendor/firmware/fw_bcmdhd.bin
+system/etc/firmware/fw_bcmdhd_apsta.bin:vendor/firmware/fw_bcmdhd_apsta.bin
+system/etc/firmware/fw_bcmdhd.bin:vendor/firmware/fw_bcmdhd.bin
