@@ -59,9 +59,9 @@ private:
     std::ofstream mButtonBacklight1;
     std::ofstream mButtonBacklight2;
 
-    LightState mAttentionState;
-    LightState mBatteryState;
-    LightState mNotificationState;
+    LightState mAttentionState{};
+    LightState mBatteryState{};
+    LightState mNotificationState{};
 
     std::unordered_map<Type, std::function<void(const LightState&)>> mLights;
     std::mutex mLock;
