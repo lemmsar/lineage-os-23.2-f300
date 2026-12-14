@@ -4782,6 +4782,8 @@ fun onWfcDisabled(reason: String) {
             field = value
             refreshVolteCallState()
         }
+    /** Call-ID of currentCall while telephony has it on hold. */
+    @Volatile private var locallyHeldCallId: String? = null
     private var pendingSwapHeldActiveCall: Call? = null
         set(value) {
             field = value
@@ -5477,7 +5479,7 @@ fun onWfcDisabled(reason: String) {
             return
         }
 
-        // Until the first SDP of a second outgoing call, currentCall is still the earlier call.
+        // currentCall can still be an earlier call until the answer to its BYE.
         val isOnlyPending = pendingOutgoing != null &&
             callId == pendingOutgoing.callId &&
             call?.callIdOrEmpty() != callId
@@ -5550,12 +5552,16 @@ fun onWfcDisabled(reason: String) {
             return
         }
 
+        locallyHeldCallId = null
         sendByeForCall(call)
         if (!call.outgoing) {
             rememberTerminatedIncomingCall(
                 call.callIdOrEmpty(),
                 SipRemoteDialogTermination.localByeTerminationReason(),
             )
+            currentCall = null
+        } else if (heldForegroundCall != null) {
+            // Telephony resumes the held call at once; it must not find the ended one as active.
             currentCall = null
         } else {
             val outgoingByeCallId = call.callIdOrNull()
@@ -5898,7 +5904,9 @@ fun onWfcDisabled(reason: String) {
 
         val clearDialogCallId = result.clearDialogCallId
         if (clearDialogCallId != null) {
-            currentCall = null
+            if (currentCall?.callIdOrNull() == clearDialogCallId) {
+                currentCall = null
+            }
             clearPendingOutgoingInvite(
                 clearDialogCallId,
                 closeRtpSocket = false,
@@ -6944,8 +6952,22 @@ fun onWfcDisabled(reason: String) {
         )
     }
 
+    /**
+     * Telephony puts a call on hold before it dials another one. Move the held call to the held
+     * slot, as for an accepted waiting call: the new dialog would replace it in currentCall, and
+     * then it could be neither resumed nor ended.
+     */
+    private fun keepHeldCallForSecondOutgoingCall() {
+        val heldCallId = locallyHeldCallId ?: return
+        locallyHeldCallId = null
+        if (currentCall?.callIdOrNull() == heldCallId) {
+            moveCurrentCallToHeldForeground("second outgoing call")
+        }
+    }
+
     fun call(phoneNumber: String) {
         thread {
+            keepHeldCallForSecondOutgoingCall()
             callStopped.set(false)
             callStarted.set(false)
             threadsStarted.set(false)
@@ -8001,6 +8023,7 @@ fun onWfcDisabled(reason: String) {
             "Paused current call media for local hold: " +
                 "callId=$callId reason=$reason generation=$generation",
         )
+        locallyHeldCallId = callId
     }
 
     private fun sendAckForLocalReinvite2xx(
@@ -8207,6 +8230,7 @@ fun onWfcDisabled(reason: String) {
         val callId = call.callIdOrEmpty()
         val generation = callGeneration.incrementAndGet()
         currentCall = call
+        locallyHeldCallId = null
         callStopped.set(false)
         callStarted.set(true)
         threadsStarted.set(false)
@@ -8230,6 +8254,7 @@ fun onWfcDisabled(reason: String) {
         val callId = call.callIdOrEmpty()
         val generation = callGeneration.incrementAndGet()
         currentCall = call
+        locallyHeldCallId = null
         callStopped.set(false)
         callStarted.set(true)
         threadsStarted.set(false)
