@@ -494,6 +494,8 @@ struct binder_priority {
  *                        (protected by @outer_lock)
  * @refs_by_node:         rbtree of refs ordered by ref->node
  *                        (protected by @outer_lock)
+ * @desc_hint:            all descriptors from 1 to @desc_hint - 1 are in use
+ *                        (protected by @outer_lock)
  * @waiting_threads:      threads currently waiting for proc work
  *                        (protected by @inner_lock)
  * @pid                   PID of group_leader of process
@@ -564,6 +566,7 @@ struct binder_proc {
 	struct rb_root nodes;
 	struct rb_root refs_by_desc;
 	struct rb_root refs_by_node;
+	u32 desc_hint;
 	struct list_head waiting_threads;
 	int pid;
 	struct task_struct *tsk;
@@ -1654,6 +1657,40 @@ static struct binder_ref *binder_get_ref_olocked(struct binder_proc *proc,
 }
 
 /**
+ * binder_get_free_desc_olocked() - find a free descriptor
+ * @proc:	binder_proc to search
+ * @desc:	descriptor to start at
+ *
+ * Return:	the lowest free descriptor that is not below @desc
+ */
+static u32 binder_get_free_desc_olocked(struct binder_proc *proc, u32 desc)
+{
+	struct rb_node *n = proc->refs_by_desc.rb_node;
+	struct rb_node *first = NULL;
+	struct binder_ref *ref;
+
+	/* Find the first ref that is not below desc. */
+	while (n) {
+		ref = rb_entry(n, struct binder_ref, rb_node_desc);
+		if (ref->data.desc < desc) {
+			n = n->rb_right;
+		} else {
+			first = n;
+			n = n->rb_left;
+		}
+	}
+
+	/* Pass the refs without a gap between them. */
+	for (n = first; n != NULL; n = rb_next(n)) {
+		ref = rb_entry(n, struct binder_ref, rb_node_desc);
+		if (ref->data.desc != desc)
+			break;
+		desc++;
+	}
+	return desc;
+}
+
+/**
  * binder_get_ref_for_node_olocked() - get the ref associated with given node
  * @proc:	binder_proc that owns the ref
  * @node:	binder_node of target
@@ -1680,7 +1717,7 @@ static struct binder_ref *binder_get_ref_for_node_olocked(
 	struct rb_node **p = &proc->refs_by_node.rb_node;
 	struct rb_node *parent = NULL;
 	struct binder_ref *ref;
-	struct rb_node *n;
+	u32 desc;
 
 	while (*p) {
 		parent = *p;
@@ -1703,13 +1740,16 @@ static struct binder_ref *binder_get_ref_for_node_olocked(
 	rb_link_node(&new_ref->rb_node_node, parent, p);
 	rb_insert_color(&new_ref->rb_node_node, &proc->refs_by_node);
 
-	new_ref->data.desc = (node == context->binder_context_mgr_node) ? 0 : 1;
-	for (n = rb_first(&proc->refs_by_desc); n != NULL; n = rb_next(n)) {
-		ref = rb_entry(n, struct binder_ref, rb_node_desc);
-		if (ref->data.desc > new_ref->data.desc)
-			break;
-		new_ref->data.desc = ref->data.desc + 1;
-	}
+	/*
+	 * Descriptor 0 is for the context manager, all others get the lowest
+	 * free one from 1 on. Those from 1 to the hint - 1 are in use, so
+	 * start at the hint.
+	 */
+	desc = (node == context->binder_context_mgr_node) ? 0 : proc->desc_hint;
+	desc = binder_get_free_desc_olocked(proc, desc);
+	if (desc)
+		proc->desc_hint = desc + 1;
+	new_ref->data.desc = desc;
 
 	p = &proc->refs_by_desc.rb_node;
 	while (*p) {
@@ -1748,6 +1788,8 @@ static void binder_cleanup_ref_olocked(struct binder_ref *ref)
 
 	rb_erase(&ref->rb_node_desc, &ref->proc->refs_by_desc);
 	rb_erase(&ref->rb_node_node, &ref->proc->refs_by_node);
+	if (ref->data.desc && ref->data.desc < ref->proc->desc_hint)
+		ref->proc->desc_hint = ref->data.desc;
 
 	binder_node_inner_lock(ref->node);
 	if (ref->data.strong)
@@ -5556,6 +5598,7 @@ static int binder_open(struct inode *nodp, struct file *filp)
 		return -ENOMEM;
 	spin_lock_init(&proc->inner_lock);
 	spin_lock_init(&proc->outer_lock);
+	proc->desc_hint = 1;
 	get_task_struct(current->group_leader);
 	proc->tsk = current->group_leader;
 	mutex_init(&proc->files_lock);
