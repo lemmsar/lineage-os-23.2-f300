@@ -735,6 +735,20 @@ private val smsHandler = SipSmsHandler(
         }, LOCAL_BYE_ANSWER_TIMEOUT_MS + 500L)
     }
 
+    /** Nothing else restores the audio mode when a call ends on hold and no other call is left. */
+    private fun restoreAudioModeAfterHeldCallEnded(endedCallId: String) {
+        val otherCall = sequenceOf(currentCall, heldForegroundCall, pendingSwapHeldActiveCall)
+            .filterNotNull()
+            .any { it.callIdOrNull() != endedCallId }
+        if (otherCall || pendingOutgoingInvite != null || pendingWaitingInvite != null) return
+        SipAudioModeRestorer.restoreAfterImsCall(
+            logTag = TAG,
+            context = ctxt,
+            reason = "held call ended",
+            previousMode = null,
+        )
+    }
+
     private fun stopCallRuntime(reason: String) {
         Rlog.d(TAG, "Stopping call runtime state: $reason")
         callSetupTimers.cancelAll(reason)
@@ -4206,7 +4220,26 @@ fun onWfcDisabled(reason: String) {
             outgoingConnectedNotified = terminatedHeld.outgoingConnectedNotified.get(),
         )
         onCancelledCall?.invoke(Object(), "", cancelExtras)
+        restoreAudioModeAfterHeldCallEnded(callId)
         runDeferredImsReconnectAfterBye()
+        return 200
+    }
+
+    /**
+     * A BYE for a call that is not the current one, such as a repeated BYE for a call that ended
+     * before the held one was resumed, must not end the current call.
+     */
+    private fun handleByeForOtherDialog(callId: String, isBye: Boolean): Int? {
+        val active = currentCall ?: return null
+        if (!isBye || active.callIdOrNull() == callId || pendingOutgoingInvite?.callId == callId) {
+            return null
+        }
+        Rlog.w(
+            TAG,
+            "BYE for another dialog; keeping the current call: " +
+                "callId=$callId currentCallId=${active.callIdOrNull()}",
+        )
+        onCancelledCall?.invoke(Object(), "", mapOf("call-id" to callId))
         return 200
     }
 
@@ -4351,6 +4384,8 @@ fun onWfcDisabled(reason: String) {
             callId = callId,
             isBye = isBye,
         )?.let { return it }
+
+        handleByeForOtherDialog(callId, isBye)?.let { return it }
 
         stopCallRuntime(SipRemoteDialogTermination.cleanupReason())
         prAckWaitTracker.clearAndNotifyAll()
@@ -5491,6 +5526,7 @@ fun onWfcDisabled(reason: String) {
                 "",
                 mapOf("call-id" to callId),
             )
+            restoreAudioModeAfterHeldCallEnded(callId)
             runDeferredImsReconnectAfterBye()
             return
         }
@@ -5556,7 +5592,7 @@ fun onWfcDisabled(reason: String) {
             Rlog.w(TAG, SipRemoteDialogTermination.outgoingUnconfirmedNoPendingInviteLog())
         }
 
-        if (!call.outgoing && incomingFinalResponseSent.get() && !callStarted.get()) {
+        if (!call.outgoing && incomingAcceptedAwaitingAck.get() && !callStarted.get()) {
             Rlog.w(TAG, SipRemoteDialogTermination.incomingPreAckHangupLog())
             incomingHangupAfterAck.set(true)
             Rlog.d(TAG, SipRemoteDialogTermination.incomingPreAckKeepaliveLog())
@@ -5569,6 +5605,7 @@ fun onWfcDisabled(reason: String) {
             return
         }
 
+        val endedOnHold = locallyHeldCallId != null && locallyHeldCallId == call.callIdOrNull()
         locallyHeldCallId = null
         sendByeForCall(call)
         if (!call.outgoing) {
@@ -5606,6 +5643,7 @@ fun onWfcDisabled(reason: String) {
             SipRemoteDialogTermination.localHangupCancellationExtras() +
                 mapOf("call-id" to call.callIdOrEmpty()),
         )
+        if (endedOnHold) restoreAudioModeAfterHeldCallEnded(call.callIdOrEmpty())
         runDeferredImsReconnectAfterBye()
     }
 
