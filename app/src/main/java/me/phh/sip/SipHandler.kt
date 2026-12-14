@@ -2017,13 +2017,14 @@ fun onWfcDisabled(reason: String) {
         reconnectController.reconnectIms(reason, newNetwork, delayMs)
     }
 
+    /** Returns whether the media threads were restarted for the new codec. */
     private fun restartOutgoingMediaAfterDialogSdpCodecChange(
         oldCall: Call?,
         newCall: Call?,
         reason: String,
-    ) {
+    ): Boolean {
         if (oldCall == null || newCall == null || !newCall.outgoing) {
-            return
+            return false
         }
 
         val codecChanged =
@@ -2033,7 +2034,7 @@ fun onWfcDisabled(reason: String) {
                 oldCall.dtmfTrack != newCall.dtmfTrack
 
         if (!codecChanged) {
-            return
+            return false
         }
 
         val oldCallId = oldCall.callHeaders["call-id"]?.getOrNull(0)
@@ -2044,7 +2045,7 @@ fun onWfcDisabled(reason: String) {
                 "Ignoring outgoing dialog SDP codec change across call-id boundary: " +
                     "reason=$reason oldCallId=$oldCallId newCallId=$newCallId",
             )
-            return
+            return false
         }
 
         if (!threadsStarted.get()) {
@@ -2054,14 +2055,13 @@ fun onWfcDisabled(reason: String) {
                     "old=${oldCall.audioCodec.name}/${oldCall.audioCodec.sampleRate} pt=${oldCall.amrTrack} " +
                     "new=${newCall.audioCodec.name}/${newCall.audioCodec.sampleRate} pt=${newCall.amrTrack}",
             )
-            return
+            return false
         }
 
+        // The old threads end when the generation changes. Leave callStopped and callStarted alone:
+        // they describe the call, not its media threads. Resetting them here ended the new uplink
+        // thread at once and kept an answered call from being reported as connected.
         val newGeneration = callGeneration.incrementAndGet()
-        callStopped.set(true)
-        callStarted.set(false)
-        threadsStarted.set(false)
-
         Rlog.w(
             TAG,
             "Restarting outgoing media after dialog SDP codec change: reason=$reason " +
@@ -2069,34 +2069,9 @@ fun onWfcDisabled(reason: String) {
                 "new=${newCall.audioCodec.name}/${newCall.audioCodec.sampleRate} pt=${newCall.amrTrack}/${newCall.dtmfTrack} " +
                 "generation=$newGeneration",
         )
-
-        myHandler.postDelayed({
-            val active = currentCall
-            val activeCallId = active?.callHeaders?.get("call-id")?.getOrNull(0)
-            if (active == null || activeCallId != newCallId || !active.outgoing) {
-                Rlog.w(
-                    TAG,
-                    "Skipping outgoing media restart after dialog SDP codec change; " +
-                        "activeCallId=$activeCallId expectedCallId=$newCallId activeOutgoing=${active?.outgoing}",
-                )
-                return@postDelayed
-            }
-
-            callStopped.set(false)
-            callStarted.set(false)
-            if (threadsStarted.compareAndSet(false, true)) {
-                Rlog.w(
-                    TAG,
-                    "Starting restarted outgoing media after dialog SDP codec change: " +
-                        "codec=${active.audioCodec.name}/${active.audioCodec.sampleRate} " +
-                        "pt=${active.amrTrack}/${active.dtmfTrack} generation=${callGeneration.get()}",
-                )
-                callDecodeThread()
-                callEncodeThread(callSnapshot = active)
-            } else {
-                Rlog.w(TAG, "Outgoing media restart skipped; threads already restarted")
-            }
-        }, 150L)
+        callDecodeThread()
+        callEncodeThread(callSnapshot = newCall, continuesRtpStream = true)
+        return true
     }
 
     private fun hasActiveOrPendingCallForImsReconnectDeferral(): Boolean {
@@ -4711,10 +4686,15 @@ fun onWfcDisabled(reason: String) {
         generation: Int,
         incomingMicStartDelayMs: Long,
         reason: String,
+        continuesRtpStream: Boolean,
     ) {
-        rtpSequenceNumber.set(0)
-        rtpTimestampSamples.set(0)
-        rtpDtmfTimestampSamples.set(0)
+        // Every packet has the same SSRC. If the numbers went back in the middle of a call, the
+        // other side would take the new packets for late ones and drop them.
+        if (!continuesRtpStream) {
+            rtpSequenceNumber.set(0)
+            rtpTimestampSamples.set(0)
+            rtpDtmfTimestampSamples.set(0)
+        }
         Rlog.d(
             TAG,
             SipUplinkEncodeThreadLog.encodeThreadStarted(
@@ -4761,6 +4741,7 @@ fun onWfcDisabled(reason: String) {
         incomingMicStartDelayMs: Long = 0L,
         reason: String = "default",
         callSnapshot: Call? = null,
+        continuesRtpStream: Boolean = false,
     ) {
         val call = callSnapshot ?: currentCall
         if (call == null) {
@@ -4779,6 +4760,7 @@ fun onWfcDisabled(reason: String) {
                 generation = startState.generation,
                 incomingMicStartDelayMs = incomingMicStartDelayMs,
                 reason = reason,
+                continuesRtpStream = continuesRtpStream,
             )
         }
     }
@@ -6501,7 +6483,7 @@ fun onWfcDisabled(reason: String) {
             answer = answer,
             nextLocalCseqForDialog = nextLocalCseqForDialog,
         )
-        restartOutgoingMediaAfterDialogSdpCodecChange(
+        val mediaRestarted = restartOutgoingMediaAfterDialogSdpCodecChange(
             previousOutgoingDialogCall,
             currentCall,
             "status=${response.statusCode} cseq=${response.headers["cseq"]?.getOrNull(0).orEmpty()}",
@@ -6512,7 +6494,7 @@ fun onWfcDisabled(reason: String) {
             responseCseq = responseCseq,
         )
 
-        val outgoingMediaFormatChanged = checkOutgoingFinalInviteMediaFormatChanged(
+        val outgoingMediaFormatChanged = !mediaRestarted && checkOutgoingFinalInviteMediaFormatChanged(
             response = response,
             responseCseq = responseCseq,
             previousOutgoingDialogCall = previousOutgoingDialogCall,
@@ -6587,7 +6569,7 @@ fun onWfcDisabled(reason: String) {
                     ),
                 )
                 callDecodeThread()
-                callEncodeThread()
+                callEncodeThread(continuesRtpStream = true)
             }
             OutgoingFinalInviteMediaThreadAction.ALREADY_STARTED -> {
                 Rlog.d(
