@@ -100,6 +100,14 @@ since then (a root certificate removal).
 - Radio: a test emergency call is refused instead of being dialled. A second emergency call is
   always sent. Requests that the old RIL cannot do are answered, so the caller no longer waits
   forever, and a failed data connection is handled at once (#44, #48).
+- VoLTE: outgoing calls to a mobile phone no longer drop 10 seconds after the answer. In calls
+  where the audio format changes at the answer, this phone stopped sending (#52).
+- VoLTE: a call that ended before it was shown as connected, or that was on hold while a second one
+  was dialled, could hang in telephony, and no call worked until a reboot. Hanging up a held
+  incoming call now also ends it for the other side (#52).
+- VoLTE: a registration refresh that falls into a call is sent after it. After a call that was ended
+  on this phone it was lost, and calls could fail for up to 40 minutes (#52).
+- Phone: the HD icon of a call looks the same for outgoing and incoming calls.
 - VoLTE: codec names are compared without regard to case, a key tone stays in the call where the
   key was pressed, the microphone and the playback recover from an error during a call, and a
   headset is no longer overridden by the built-in microphone (#47).

@@ -1223,5 +1223,5 @@
   <project name="lineage-os-23.2-f300" path="device/lge/g2-common" remote="f300" revision="d78d12e877aeba7dcbd73f7c482bd06f2b9b924a" upstream="g2-common" dest-branch="g2-common"/>
   <project name="lineage-os-23.2-f300" path="kernel/lge/msm8974" remote="f300" revision="9926eea18598d9d636a0025fe16723eaf3284e83" upstream="kernel" dest-branch="kernel"/>
   <project name="lineage-os-23.2-f300" path="vendor/lge/f300" remote="f300" revision="2f1df250e832cba9d08b8acf6092bb28a72443a5" upstream="vendor" dest-branch="vendor"/>
-  <project name="lineage-os-23.2-f300" path="packages/apps/PhhIms" remote="f300" revision="b5df0f28f08379e4e1d9ed338ef66d75bec2083e" upstream="phhims" dest-branch="phhims"/>
+  <project name="lineage-os-23.2-f300" path="packages/apps/PhhIms" remote="f300" revision="bf99683a2ecd274b0de6b89461a813e33ca6f2cd" upstream="phhims" dest-branch="phhims"/>
 </manifest>
