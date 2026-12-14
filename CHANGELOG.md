@@ -86,6 +86,9 @@ since then (a root certificate removal).
   instead of 5.8 s (#49).
 - Kernel: objects in kernel memory are handed out in random order, and a list whose neighbours do
   not match is reported and left alone. Both make a memory bug harder to exploit (#49).
+- Kernel: binder finds the number for a new reference without passing all references of the process.
+  In system_server, which holds up to 1800, that takes about 1 us instead of 93 us, and one app
+  start and stop needs about 17 ms less CPU time (#51).
 - Charging: the charge limit and the hold for a battery that is too hot or too cold no longer undo
   each other. Before, a phone at its limit could charge on after the battery had cooled down, and a
   hot battery could be charged again when the limit was turned off (#43).
