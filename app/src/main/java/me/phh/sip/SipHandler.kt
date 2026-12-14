@@ -6255,6 +6255,7 @@ fun onWfcDisabled(reason: String) {
                 "",
                 SipOutgoingInviteProgressResponses.outgoingDialogFailureCancellationExtras(
                     response = response,
+                    failedCallId = failedCallId,
                     failedCseq = failedCseq,
                 ) + SipOutgoingInviteProgressResponses.outgoingFailureRoutingExtras(
                     initialInviteFailed = initialInviteFailed,

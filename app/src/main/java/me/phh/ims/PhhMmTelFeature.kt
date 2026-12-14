@@ -249,13 +249,7 @@ class PhhMmTelFeature(
     val imsSms = PhhImsSms(slotId)
     lateinit var sipHandler: SipHandler
     private var sipHandlerSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
-    private var outgoingCallListener: ImsCallSessionListener? = null
-    private var outgoingCallActive = false
-    @Volatile private var outgoingCallSipCallId: String? = null
-    private var outgoingCallProgressReported = false
-    private var outgoingCallSessionStateReporter: ((Int) -> Unit)? = null
-    private var outgoingCallAutoResumeReporter: ((Map<String, String>) -> Unit)? = null
-    private var outgoingCallRemoteHoldReporter: ((Map<String, String>, Boolean) -> Unit)? = null
+    private val outgoingCalls = OutgoingCalls()
     private val incomingCallListenersLock = Object()
     private val incomingCallListenersByCallId = mutableMapOf<String, ImsCallSessionListener>()
     private val incomingCallProfilesByCallId = mutableMapOf<String, ImsCallProfile>()
@@ -680,6 +674,7 @@ class PhhMmTelFeature(
     }
     override fun createCallSession(profile: ImsCallProfile): ImsCallSessionImplBase {
         Rlog.d(TAG, "$slotId createCallSession")
+        val outgoing = OutgoingCall()
         return object: ImsCallSessionImplBase() {
             private val mCallId = randomBytes(12).toHex()
             lateinit var mListener: ImsCallSessionListener
@@ -717,7 +712,6 @@ class PhhMmTelFeature(
 
             override fun start(callee: String, profile: ImsCallProfile) {
             Rlog.d(TAG, "Starting outgoing IMS call")
-            outgoingCallProgressReported = false
 
             if (!sipHandler.isReadyForOutgoingCall()) {
                 Rlog.w(TAG, "Rejecting outgoing call while IMS is reconnecting/not ready")
@@ -738,8 +732,7 @@ class PhhMmTelFeature(
                 return
             }
 
-            outgoingCallActive = true
-            outgoingCallSipCallId = null
+            outgoingCalls.add(outgoing)
             useAndroidCallAudioHandler("outgoing call start")
             sipHandler.call(callee)
         }
@@ -751,7 +744,7 @@ class PhhMmTelFeature(
             override fun setListener(listener: ImsCallSessionListener) {
                 Rlog.d(TAG, "Setting CallListener to $listener")
                 mListener = listener
-                outgoingCallListener = listener
+                outgoing.listener = listener
             }
 
             override fun reject(reason: Int) {
@@ -775,16 +768,16 @@ class PhhMmTelFeature(
                 Rlog.w(
                     TAG,
                     "Requesting SIP hold for call-waiting foreground call: " +
-                        "callId=$outgoingCallSipCallId profile=$profile",
+                        "callId=${outgoing.sipCallId} profile=$profile",
                 )
                 sipHandler.holdForegroundCallForWaiting(
-                    callId = outgoingCallSipCallId,
+                    callId = outgoing.sipCallId,
                     moveToPendingSwapSlot = true,
                 ) { success ->
                     if (success) {
                         reportFrameworkHeld("SIP hold accepted for call waiting")
                     } else {
-                        Rlog.w(TAG, "SIP hold failed for callId=$outgoingCallSipCallId")
+                        Rlog.w(TAG, "SIP hold failed for callId=${outgoing.sipCallId}")
                         if (this::mListener.isInitialized) {
                             mListener.callSessionHoldFailed(
                                 ImsReasonInfo(
@@ -802,9 +795,9 @@ class PhhMmTelFeature(
                 Rlog.w(
                     TAG,
                     "Requesting SIP resume for held call-waiting foreground call: " +
-                        "callId=$outgoingCallSipCallId profile=$profile",
+                        "callId=${outgoing.sipCallId} profile=$profile",
                 )
-                sipHandler.resumeHeldForegroundCallForWaiting(outgoingCallSipCallId) { success ->
+                sipHandler.resumeHeldForegroundCallForWaiting(outgoing.sipCallId) { success ->
                     if (success) {
                         val resumedProfile = currentCallProfile
                         resumedProfile.mMediaProfile.mAudioDirection =
@@ -817,7 +810,7 @@ class PhhMmTelFeature(
                             Rlog.w(TAG, "No outgoing call listener while reporting resumed state")
                         }
                     } else {
-                        Rlog.w(TAG, "SIP resume failed for held callId=$outgoingCallSipCallId")
+                        Rlog.w(TAG, "SIP resume failed for held callId=${outgoing.sipCallId}")
                         if (this::mListener.isInitialized) {
                             mListener.callSessionResumeFailed(
                                 ImsReasonInfo(
@@ -835,7 +828,7 @@ class PhhMmTelFeature(
                 Rlog.w(
                     TAG,
                     "Outgoing call merge/conference requested, but SIP conferencing is not implemented; " +
-                        "reporting merge failure to clear Telecom merge state: callId=$outgoingCallSipCallId",
+                        "reporting merge failure to clear Telecom merge state: callId=${outgoing.sipCallId}",
                 )
                 if (this::mListener.isInitialized) {
                     mListener.callSessionMergeFailed(
@@ -870,37 +863,37 @@ class PhhMmTelFeature(
                 }
                 mState = State.TERMINATING
                 sipHandler.myHandler.post {
-                    sipHandler.terminateCall(outgoingCallSipCallId)
+                    sipHandler.terminateCall(outgoing.sipCallId)
                 }
             }
         }.also { session ->
-            outgoingCallSessionStateReporter = { state -> session.mState = state }
-            sipHandler.onOutgoingCallIdAssigned = { callId -> outgoingCallSipCallId = callId }
+            outgoing.reportState = { state -> session.mState = state }
+            sipHandler.onOutgoingCallIdAssigned = { callId -> outgoing.sipCallId = callId }
             sipHandler.onOutgoingCallConnected = { _: Object, extras: Map<String, String> ->
                 Rlog.d(TAG, "Outgoing call connected")
-                extras["call-id"]?.let { outgoingCallSipCallId = it }
+                extras["call-id"]?.let { outgoing.sipCallId = it }
                 session.mState = ImsCallSessionImplBase.State.ESTABLISHED
                 val callProfile = makeVoiceCallProfile(
                     audioQuality = audioQualityFromSipExtras(extras),
                 )
                 session.currentCallProfile = callProfile
                 session.mListener.callSessionInitiated(callProfile)
-                outgoingCallProgressReported = true
+                outgoing.progressReported = true
             }
 
             sipHandler.onOutgoingCallProgressing = { _: Object, extras: Map<String, String> ->
                 Rlog.d(TAG, "Outgoing call progressing: $extras")
-                extras["call-id"]?.let { outgoingCallSipCallId = it }
+                extras["call-id"]?.let { outgoing.sipCallId = it }
                 session.mState = ImsCallSessionImplBase.State.ESTABLISHING
                 val callProfile = makeVoiceCallProfile()
                 callProfile.mMediaProfile.mAudioDirection =
                     android.telephony.ims.ImsStreamMediaProfile.DIRECTION_INACTIVE
                 session.currentCallProfile = callProfile
                 session.mListener.callSessionProgressing(callProfile.mMediaProfile)
-                outgoingCallProgressReported = true
+                outgoing.progressReported = true
             }
 
-            outgoingCallAutoResumeReporter = { extras ->
+            outgoing.reportAutoResumed = { extras ->
                 val resumedProfile = makeVoiceCallProfile(
                     audioQuality = audioQualityFromSipExtras(extras),
                 )
@@ -908,7 +901,7 @@ class PhhMmTelFeature(
                     android.telephony.ims.ImsStreamMediaProfile.DIRECTION_SEND_RECEIVE
                 session.currentCallProfile = resumedProfile
                 session.mState = ImsCallSessionImplBase.State.ESTABLISHED
-                val listener = outgoingCallListener
+                val listener = outgoing.listener
                 if (listener != null) {
                     Rlog.w(
                         TAG,
@@ -921,7 +914,7 @@ class PhhMmTelFeature(
                 }
             }
 
-            outgoingCallRemoteHoldReporter = { extras, held ->
+            outgoing.reportRemoteHold = { extras, held ->
                 val profile = makeVoiceCallProfile(
                     audioQuality = audioQualityFromSipExtras(extras),
                 )
@@ -933,7 +926,7 @@ class PhhMmTelFeature(
                     }
                 session.currentCallProfile = profile
                 session.mState = ImsCallSessionImplBase.State.ESTABLISHED
-                val listener = outgoingCallListener
+                val listener = outgoing.listener
                 if (listener != null) {
                     if (held) {
                         Rlog.w(
@@ -1403,9 +1396,10 @@ sipHandler.imsFailureCallback = {
                 return@autoResume
             }
 
-            if (resumedCallId == outgoingCallSipCallId) {
+            val outgoing = outgoingCalls.find(resumedCallId)
+            if (outgoing != null) {
                 Rlog.w(TAG, "Routing held-call auto-resume to outgoing callId=$resumedCallId")
-                outgoingCallAutoResumeReporter?.invoke(extras) ?: Rlog.w(
+                outgoing.reportAutoResumed?.invoke(extras) ?: Rlog.w(
                     TAG,
                     "No outgoing auto-resume reporter for callId=$resumedCallId extras=$extras",
                 )
@@ -1431,12 +1425,13 @@ sipHandler.imsFailureCallback = {
                 return@remoteHoldState
             }
 
-            if (callId == outgoingCallSipCallId) {
+            val outgoing = outgoingCalls.find(callId)
+            if (outgoing != null) {
                 Rlog.w(
                     TAG,
                     "Routing remote hold state to outgoing callId=$callId held=$held",
                 )
-                outgoingCallRemoteHoldReporter?.invoke(extras, held) ?: Rlog.w(
+                outgoing.reportRemoteHold?.invoke(extras, held) ?: Rlog.w(
                     TAG,
                     "No outgoing remote-hold reporter for callId=$callId extras=$extras held=$held",
                 )
@@ -1470,40 +1465,30 @@ sipHandler.imsFailureCallback = {
             val cancelledCallId = map["call-id"]?.takeIf { it.isNotBlank() }
             val callStartFailed = map["callStartFailed"] == "true"
             val outgoingCall = map["outgoingCall"] == "true"
-            val matchesOutgoingCall =
-                outgoingCallActive &&
-                    (cancelledCallId == null ||
-                        cancelledCallId == outgoingCallSipCallId ||
-                        ((callStartFailed || outgoingCall) && outgoingCallSipCallId == null))
+            val endedCall = outgoingCalls.takeEnded(
+                cancelledCallId,
+                isOutgoingFailure = callStartFailed || outgoingCall,
+            )
 
-            if (matchesOutgoingCall) {
+            if (endedCall != null) {
                 val failureCallback = OutgoingCallFailureCallbackPolicy.select(
                     callStartFailed = callStartFailed,
-                    progressReported = outgoingCallProgressReported,
+                    progressReported = endedCall.progressReported,
                 )
                 Rlog.d(
                     TAG,
                     "Routing outgoing call cancellation to callId=$cancelledCallId " +
                         "callStartFailed=$callStartFailed " +
-                        "progressReported=$outgoingCallProgressReported " +
+                        "progressReported=${endedCall.progressReported} " +
                         "callback=$failureCallback outgoingCall=$outgoingCall",
                 )
-                outgoingCallSessionStateReporter?.invoke(
-                    ImsCallSessionImplBase.State.TERMINATED,
-                )
+                endedCall.reportState?.invoke(ImsCallSessionImplBase.State.TERMINATED)
                 when (failureCallback) {
                     OutgoingCallFailureCallback.INITIATING_FAILED ->
-                        outgoingCallListener?.callSessionInitiatingFailed(reasonInfo)
+                        endedCall.listener?.callSessionInitiatingFailed(reasonInfo)
                     OutgoingCallFailureCallback.TERMINATED ->
-                        outgoingCallListener?.callSessionTerminated(reasonInfo)
+                        endedCall.listener?.callSessionTerminated(reasonInfo)
                 }
-                outgoingCallActive = false
-                outgoingCallSipCallId = null
-                outgoingCallProgressReported = false
-                outgoingCallListener = null
-                outgoingCallSessionStateReporter = null
-                outgoingCallAutoResumeReporter = null
-                outgoingCallRemoteHoldReporter = null
             } else {
                 val incomingListener = cancelledCallId?.let { takeIncomingCallListener(it) }
                 if (incomingListener != null) {
@@ -1553,16 +1538,9 @@ sipHandler.imsFailureCallback = {
             incomingCallConnectedReportersByCallId.clear()
             lastIncomingCallListener = null
         }
-        outgoingCallSessionStateReporter?.invoke(
-            ImsCallSessionImplBase.State.TERMINATED,
-        )
-        outgoingCallListener = null
-        outgoingCallSessionStateReporter = null
-        outgoingCallAutoResumeReporter = null
-        outgoingCallRemoteHoldReporter = null
-        outgoingCallActive = false
-        outgoingCallSipCallId = null
-        outgoingCallProgressReported = false
+        outgoingCalls.takeAll().forEach {
+            it.reportState?.invoke(ImsCallSessionImplBase.State.TERMINATED)
+        }
         sipRegistrationReadyForCapabilities = false
         telephonyManager = null
 

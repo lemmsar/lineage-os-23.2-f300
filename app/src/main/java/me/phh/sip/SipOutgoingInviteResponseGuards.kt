@@ -189,9 +189,11 @@ internal object SipOutgoingInviteProgressResponses {
 
     fun outgoingDialogFailureCancellationExtras(
         response: SipResponse,
+        failedCallId: String,
         failedCseq: String,
     ): Map<String, String> =
         mapOf(
+            "call-id" to failedCallId,
             "statusCode" to response.statusCode.toString(),
             "statusString" to response.statusString,
             "cseq" to failedCseq,
