@@ -29,7 +29,8 @@ assistance, sensors, microSD, charging control, MindTheGapps 16.0.0 arm. SELinux
 
 **Untested:** USB tethering, NFC tags and IR transmission (their HALs run), Android Auto; VoLTE
 hold, DTMF and calls over an hour; GPS assistance with KT and LG U+ SIMs; updates through the
-Updater app; `./f300 flash` end to end (its steps were run by hand); the F300K and F300L.
+Updater app; the factory reset of `./f300 flash --wipe` (the rest of the command is tested); the
+F300K and F300L.
 
 ## Build
 
