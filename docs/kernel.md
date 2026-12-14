@@ -86,6 +86,11 @@ kernel.
   the camera CPP FIFO.
 - msm_vidc: the interrupt work leaves when the codec was released and powered off; it used to turn
   the core on again without firmware.
+- `/proc/PID/smaps_rollup`, written for 3.4 after mainline 4.14: Android reads the proportional set
+  size of a process there, and from `smaps` (15 or 16 lines for each of up to 4600 mappings) without
+  it. `Pss` is a little higher than the sum of `smaps`, which rounds every mapping down. Reading
+  `smaps` also changes the process: it looks up the names of the anonymous mappings in its memory
+  and brings those pages in. `smaps_rollup` does not.
 
 ## Configuration
 
@@ -110,12 +115,18 @@ sets only `bpf_jit_enable` and `bpf_jit_kallsyms`. The sysctl and the blinding n
 `HAVE_EBPF_JIT`, which `net/Kconfig` defines and arch/arm selects.
 
 Also enabled: `PSI`, `CGROUP_FREEZER`, `CPUSETS` (mounted with `cpuset_v2_mode`; a cpuset gets its
-cpus back when mpdecision brings a core online again), `SLAB_FREELIST_HARDENED`, `ARM_HARDENED_USERCOPY`.
+cpus back when mpdecision brings a core online again), `SLAB_FREELIST_HARDENED`,
+`SLAB_FREELIST_RANDOM`, `LIST_HARDENED`, `ARM_HARDENED_USERCOPY`.
 
 `ARM_HARDENED_USERCOPY` (own code, after the upstream `HARDENED_USERCOPY`) checks the kernel buffer
 of `copy_from_user()` and `copy_to_user()`: stack, kernel text, SLUB object, compound page, highmem
 mapping and vmalloc area. A bad copy copies nothing and the log names the caller. It costs
 2.9% on warm app starts under memory pressure; cold starts do not differ (16 boots).
+
+`LIST_HARDENED` is a small form of the upstream option: `list_add()` and `list_del()` compare the
+two neighbours inline, warn when they do not match and leave the list as it is. `list_replace()`,
+`list_splice()` and unlinking a timer are not checked. Together with `SLAB_FREELIST_RANDOM` it makes
+no measurable difference to app starts under memory pressure (12 boots).
 
 Kept off on purpose: `MODULES` (and with it `KPROBES`: no kprobe or tracepoint BPF programs; only
 optional platform programs such as `time_in_state` and `gpu_mem` need them),
@@ -139,4 +150,10 @@ vibrator driver's write.
   starts 3.4% slower (16 boots), so it was dropped.
 - No ARM vDSO: one read of the counter takes 313 ns on this SoC, so `clock_gettime()` would only go
   from 496 to 323 ns.
+- No fault-around (mapping the cached neighbours of a faulting page): 4 pages remove a quarter of
+  the page faults, but mapping a page costs 1.2 us and a fault 3 us, and neither the app starts nor
+  the CPU time changed measurably (20 rounds). Flushing the instruction cache once per page instead
+  of at every mapping made no measurable difference either.
+- A futex wake always takes its bucket lock: only 5 to 12% of the wakes find an empty bucket, and
+  skipping the lock for them would save 20 ms in 334 s of app starts.
 - No `statx` (HWUI logs it for font verity checks; harmless) and no fscrypt.

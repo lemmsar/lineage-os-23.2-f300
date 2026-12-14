@@ -60,7 +60,7 @@
   <project name="LineageOS/android_external_chromium-webview_prebuilt_arm64" path="external/chromium-webview/prebuilt/arm64" revision="44937cded7fe4ee11380ea5220a785062f9fb75a" upstream="main" dest-branch="main" groups="pdk"/>
   <project name="LineageOS/android_external_chromium-webview_prebuilt_x86" path="external/chromium-webview/prebuilt/x86" revision="0191d0e25dd177a366818a2ef934bf8fe0354398" upstream="main" dest-branch="main" groups="pdk"/>
   <project name="LineageOS/android_external_chromium-webview_prebuilt_x86_64" path="external/chromium-webview/prebuilt/x86_64" revision="b535d7a4b9a7373a63363f73ed46b90fa7675758" upstream="main" dest-branch="main" groups="pdk"/>
-  <project name="LineageOS/android_external_conscrypt" path="external/conscrypt" revision="2c38e10c94da3ec4609b98ef40d6eb7186e9e628" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
+  <project name="LineageOS/android_external_conscrypt" path="external/conscrypt" revision="b6899ebf47019454214580a3d2f6c4eac31e2f24" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
   <project name="LineageOS/android_external_dng_sdk" path="external/dng_sdk" revision="e88455366b3174d7693326876e61ae54a74f102c" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
   <project name="LineageOS/android_external_dtc" path="external/dtc" revision="88db315474e5ca22d049893e17e194bd154dfcc4" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
   <project name="LineageOS/android_external_e2fsprogs" path="external/e2fsprogs" revision="8045c66384370e8539576c9cdc073674737c3ffc" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
@@ -267,7 +267,7 @@
   <project name="LineageOS/android_prebuilts_tools-lineage" path="prebuilts/tools-lineage" revision="7cf9452c82a0265d00e8c444f25639b7aa66969d" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" clone-depth="1"/>
   <project name="LineageOS/android_system_apex" path="system/apex" revision="0474ac3af068b3dd9ed6e96c66c0d9301136fc11" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
   <project name="LineageOS/android_system_bpf" path="system/bpf" revision="6c5f4f865220e27cda2a9f4210023a7a10f5bafc" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
-  <project name="LineageOS/android_system_ca-certificates" path="system/ca-certificates" revision="0961715822ba7f6dc98c99651e19215fc0ad0a8f" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
+  <project name="LineageOS/android_system_ca-certificates" path="system/ca-certificates" revision="9e88d5c5bc3bfa6fcd2673cba6b7212d4b6b89e2" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
   <project name="LineageOS/android_system_chre" path="system/chre" revision="6ce29cce897fbb3961bc9b63ed4859d49c4af837" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
   <project name="LineageOS/android_system_core" path="system/core" revision="eb2de7321317226bbc1951382b3171fa59bb4d1d" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
   <project name="LineageOS/android_system_extras" path="system/extras" revision="52c6bff46ba509eae3ae016e6cd7724d377d5da1" upstream="refs/heads/lineage-23.2" dest-branch="refs/heads/lineage-23.2" groups="pdk"/>
@@ -1221,7 +1221,7 @@
   </project>
   <project name="lineage-os-23.2-f300" path="device/lge/f300" remote="f300" revision="356a2687566470e607a13cf15aa521c0b5e7a6b1" upstream="device" dest-branch="device"/>
   <project name="lineage-os-23.2-f300" path="device/lge/g2-common" remote="f300" revision="d78d12e877aeba7dcbd73f7c482bd06f2b9b924a" upstream="g2-common" dest-branch="g2-common"/>
-  <project name="lineage-os-23.2-f300" path="kernel/lge/msm8974" remote="f300" revision="1fcdd4c52ff1d29bb4671dfa98a216dca601e87e" upstream="kernel" dest-branch="kernel"/>
+  <project name="lineage-os-23.2-f300" path="kernel/lge/msm8974" remote="f300" revision="1a83c001083a1c2ec65a0643b7e645f2c54aa49c" upstream="kernel" dest-branch="kernel"/>
   <project name="lineage-os-23.2-f300" path="vendor/lge/f300" remote="f300" revision="2f1df250e832cba9d08b8acf6092bb28a72443a5" upstream="vendor" dest-branch="vendor"/>
   <project name="lineage-os-23.2-f300" path="packages/apps/PhhIms" remote="f300" revision="b5df0f28f08379e4e1d9ed338ef66d75bec2083e" upstream="phhims" dest-branch="phhims"/>
 </manifest>
