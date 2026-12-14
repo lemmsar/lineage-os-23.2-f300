@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 23.2-20261214 (security patch 2026-12-01)
+
+The F300 changes below on the LineageOS 23.2 tree of 23.2-20261209, and the two LineageOS changes
+since then (a root certificate removal).
 
 - Kernel: about 150 security fixes from the linux-3.10.y to 4.19.y stable trees, mainline,
   android-common, Qualcomm and LineageOS kernels, each checked to reach this phone (#11 to #17
