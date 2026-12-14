@@ -77,6 +77,12 @@
 - Kernel: traces for Perfetto and atrace show where a wakeup starts (`sched_waking`), a reader that
   rewinds the trace file no longer gets a stray line, and merged fences keep the signal times of
   their points (#42).
+- Kernel: `/proc/PID/smaps_rollup`, which Android reads to add up the memory of a process. Without
+  it, every memory report went through thousands of lines per process; `dumpsys meminfo --oom`, the
+  same work as the report a debuggable build writes when memory is low, takes 2.3 s of CPU time
+  instead of 5.8 s (#49).
+- Kernel: objects in kernel memory are handed out in random order, and a list whose neighbours do
+  not match is reported and left alone. Both make a memory bug harder to exploit (#49).
 - Charging: the charge limit and the hold for a battery that is too hot or too cold no longer undo
   each other. Before, a phone at its limit could charge on after the battery had cooled down, and a
   hot battery could be charged again when the limit was turned off (#43).
@@ -98,6 +104,8 @@
 - Battery use: the statistics know all 14 CPU steps instead of one, so the estimates per app change
   and the statistics start again after the update; audio and video have their values from the power
   profile (#45, #48).
+- Certificates: the root certificate "emSign Root CA - G1" is no longer trusted, as in LineageOS
+  since 2026-12-13; the certificate programs are dropping it after an incident at its issuer.
 - Performance: the boost for touches and scrolling also starts after long pauses, and ends when the
   system asks for it (#48).
 
