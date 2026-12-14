@@ -73,7 +73,12 @@ GApps) and an install with `./f300 flash`. Then:
 
 - the boot completes, SELinux is enforcing, Settings > About shows the new security patch level;
 - GApps are still installed (addon.d);
-- voice calls in and out over VoLTE on SK Telecom, and SMS both ways;
+- no system app runs from an update in `/data/app` left over from a test (`pm path me.phh.ims`
+  prints a path in `/system`): the version code of the apps here never changes, so such a copy
+  hides the one in the zip;
+- voice calls in and out over VoLTE on SK Telecom, and SMS both ways. Call a mobile phone for more
+  than 30 seconds and listen on both sides: a service number like 114 does not change the audio
+  format at the answer, so it does not test that;
 - LTE data and Wi-Fi; Bluetooth turns on;
 - a GPS fix with SUPL assistance, with today's date in the NMEA sentences;
 - camera photo and video, the flashlight;

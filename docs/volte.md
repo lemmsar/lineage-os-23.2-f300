@@ -13,13 +13,14 @@ only network this ROM configures.
 | Incoming calls | over VoLTE, also after hours of idle, without keep-alives: two-way audio |
 | SMS | over CS (SGs), both ways; SMS over IMS is off for SKT |
 | A second call during a VoLTE call | works |
+| Hold and resume | works, also after a second outgoing call that was refused |
 | VoLTE switch off | de-REGISTER; incoming calls then come over 3G |
 | Emergency calls | CS only, by configuration |
 | Video calling, Wi-Fi calling | not available |
 | Other networks | not configured |
 
-Untested: hold and resume, DTMF, Bluetooth audio in a VoLTE call, a registration kept over days,
-roaming.
+Untested: two connected outgoing calls, DTMF, Bluetooth audio in a VoLTE call, a registration kept
+over days, roaming.
 
 ## PhhIms
 
