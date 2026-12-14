@@ -251,7 +251,7 @@ class PhhMmTelFeature(
     private var sipHandlerSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
     private var outgoingCallListener: ImsCallSessionListener? = null
     private var outgoingCallActive = false
-    private var outgoingCallSipCallId: String? = null
+    @Volatile private var outgoingCallSipCallId: String? = null
     private var outgoingCallProgressReported = false
     private var outgoingCallSessionStateReporter: ((Int) -> Unit)? = null
     private var outgoingCallAutoResumeReporter: ((Map<String, String>) -> Unit)? = null
@@ -875,6 +875,7 @@ class PhhMmTelFeature(
             }
         }.also { session ->
             outgoingCallSessionStateReporter = { state -> session.mState = state }
+            sipHandler.onOutgoingCallIdAssigned = { callId -> outgoingCallSipCallId = callId }
             sipHandler.onOutgoingCallConnected = { _: Object, extras: Map<String, String> ->
                 Rlog.d(TAG, "Outgoing call connected")
                 extras["call-id"]?.let { outgoingCallSipCallId = it }

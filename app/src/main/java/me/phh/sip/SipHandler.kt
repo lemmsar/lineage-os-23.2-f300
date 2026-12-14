@@ -662,6 +662,9 @@ private val smsHandler = SipSmsHandler(
         }
     var onIncomingCall: ((handle: Object, from: String, extras: Map<String, String>) -> Unit)? =
         null
+    /** Called with the Call-ID of an outgoing call before its INVITE is sent. */
+    var onOutgoingCallIdAssigned: ((callId: String) -> Unit)? =
+        null
     var onOutgoingCallConnected: ((handle: Object, extras: Map<String, String>) -> Unit)? =
         null
     var onOutgoingCallProgressing: ((handle: Object, extras: Map<String, String>) -> Unit)? =
@@ -1216,6 +1219,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
 
     private fun clearCallAndCallbackStateForReconnect() {
         val waitingCallId = pendingWaitingInvite?.callId
+        val answered = callStarted.get()
         stopCallRuntime("IMS reconnect")
         incomingFinalResponseSent.set(false)
         incomingAcceptedAwaitingAck.set(false)
@@ -1227,7 +1231,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         val droppedHeldCall = clearHeldForegroundCall(reason = "IMS reconnect")
         // Outgoing calls still being set up fall back to CS on their own; end the rest in telephony.
         val endedCallIds = listOfNotNull(droppedCall, droppedHeldCall)
-            .filter { !it.outgoing || it.outgoingConnectedNotified.get() }
+            .filter { !it.outgoing || answered || it.outgoingConnectedNotified.get() }
             .mapNotNull { call -> call.callIdOrNull()?.let { it to call } }
             .distinctBy { it.first }
             .map { (callId, call) ->
@@ -1455,6 +1459,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         onSmsReceived = null
         onSmsStatusReportReceived = null
         onIncomingCall = null
+        onOutgoingCallIdAssigned = null
         onOutgoingCallConnected = null
         onIncomingCallConnected = null
         onCancelledCall = null
@@ -5472,7 +5477,11 @@ fun onWfcDisabled(reason: String) {
             return
         }
 
-        if (call == null) {
+        // Until the first SDP of a second outgoing call, currentCall is still the earlier call.
+        val isOnlyPending = pendingOutgoing != null &&
+            callId == pendingOutgoing.callId &&
+            call?.callIdOrEmpty() != callId
+        if (call == null || isOnlyPending) {
             if (pendingOutgoing != null) {
                 if (callId != null && callId != pendingOutgoing.callId) {
                     Rlog.w(
@@ -6833,6 +6842,7 @@ fun onWfcDisabled(reason: String) {
             body = body,
         )
         pendingOutgoingInvite = prepared.pendingInvite
+        onOutgoingCallIdAssigned?.invoke(prepared.sendState.callId)
         return prepared.sendState
     }
 
