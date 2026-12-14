@@ -43,6 +43,7 @@ class SipHandler(
         // Lets the de-REGISTER datagram or TCP segment leave before the sockets close.
         private const val DEREGISTER_SEND_GRACE_MS = 300L
         // A reconnect reason, recognised by its text once it has gone through the reconnect queue.
+        private const val LOCAL_BYE_ANSWER_TIMEOUT_MS = 4_000L
         private const val PERIODIC_IPSEC_REREGISTRATION = "periodic re-registration on new IPsec SAs"
     }
 
@@ -720,6 +721,18 @@ private val smsHandler = SipSmsHandler(
             "deferred until call terminal state: $deferredReconnectReason",
             1000L,
         )
+    }
+
+    /**
+     * A local hang-up and the end of a held call do not go through stopCallRuntime. Wait until the
+     * BYE is answered or given up: a new registration replaces the security associations it uses.
+     */
+    private fun runDeferredImsReconnectAfterBye() {
+        myHandler.postDelayed({
+            if (!hasActiveOrPendingCallForImsReconnectDeferral() && !outgoingCallSetupInProgress.get()) {
+                runDeferredImsReconnectAfterCallTerminalState("BYE")
+            }
+        }, LOCAL_BYE_ANSWER_TIMEOUT_MS + 500L)
     }
 
     private fun stopCallRuntime(reason: String) {
@@ -2080,7 +2093,7 @@ fun onWfcDisabled(reason: String) {
     }
 
     private fun hasActiveOrPendingCallForImsReconnectDeferral(): Boolean {
-        val hasDialogState = currentCall != null || pendingOutgoingInvite != null
+        val hasDialogState = hasCallInAnySlot() || pendingOutgoingInvite != null
         if (hasDialogState) {
             return true
         }
@@ -3827,6 +3840,7 @@ fun onWfcDisabled(reason: String) {
                     SipRemoteDialogTermination.deferredLocalByeAfterAckReason(),
                 )
             currentCall = null
+            runDeferredImsReconnectAfterBye()
             }
         }
         return SipAckHandling.okStatus()
@@ -4192,6 +4206,7 @@ fun onWfcDisabled(reason: String) {
             outgoingConnectedNotified = terminatedHeld.outgoingConnectedNotified.get(),
         )
         onCancelledCall?.invoke(Object(), "", cancelExtras)
+        runDeferredImsReconnectAfterBye()
         return 200
     }
 
@@ -5476,6 +5491,7 @@ fun onWfcDisabled(reason: String) {
                 "",
                 mapOf("call-id" to callId),
             )
+            runDeferredImsReconnectAfterBye()
             return
         }
 
@@ -5534,6 +5550,7 @@ fun onWfcDisabled(reason: String) {
                     "",
                     SipRemoteDialogTermination.localCancelExtras(pendingOutgoing.callId),
                 )
+                runDeferredImsReconnectAfterBye()
                 return
             }
             Rlog.w(TAG, SipRemoteDialogTermination.outgoingUnconfirmedNoPendingInviteLog())
@@ -5574,7 +5591,7 @@ fun onWfcDisabled(reason: String) {
                     Rlog.w(TAG, SipRemoteDialogTermination.outgoingByeTimeoutLog(outgoingByeCallId))
                     currentCall = null
                 }
-            }, 4000L)
+            }, LOCAL_BYE_ANSWER_TIMEOUT_MS)
         }
         incomingAcceptedAwaitingAck.set(false)
         incomingHangupAfterAck.set(false)
@@ -5589,6 +5606,7 @@ fun onWfcDisabled(reason: String) {
             SipRemoteDialogTermination.localHangupCancellationExtras() +
                 mapOf("call-id" to call.callIdOrEmpty()),
         )
+        runDeferredImsReconnectAfterBye()
     }
 
     /*
