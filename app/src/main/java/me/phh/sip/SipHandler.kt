@@ -8890,6 +8890,7 @@ fun onWfcDisabled(reason: String) {
             localAddr = localAddr,
             rtpRemoteAddr = rtpRemoteAddr,
             rtpRemotePort = rtpRemotePort,
+            receiveTimeoutMs = RTP_SOCKET_RECEIVE_TIMEOUT_MS,
             bindSocket = { rtpSocket -> network.bindSocket(rtpSocket) },
             reconnectIms = { reason -> reconnectIms(reason) },
         )

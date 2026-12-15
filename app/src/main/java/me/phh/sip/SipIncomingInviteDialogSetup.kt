@@ -119,6 +119,7 @@ internal object SipIncomingInviteDialogSetup {
         localAddr: InetAddress,
         rtpRemoteAddr: InetAddress,
         rtpRemotePort: String,
+        receiveTimeoutMs: Int,
         bindSocket: (DatagramSocket) -> Unit,
         reconnectIms: (String) -> Unit,
     ): DatagramSocket? {
@@ -131,6 +132,10 @@ internal object SipIncomingInviteDialogSetup {
         }
         try {
             bindSocket(rtpSocket)
+            // A held call gets no downlink RTP. Without a timeout the receive loop
+            // would block until the next packet, so a call ended while held would
+            // keep its AudioTrack and the voice-call stream open.
+            rtpSocket.soTimeout = receiveTimeoutMs
             // Do not connect incoming RTP sockets. A connected DatagramSocket filters
             // received UDP packets to the connected remote address and port. Some IMS
             // media gateways send downlink RTP from a source port different from the
@@ -154,7 +159,7 @@ internal object SipIncomingInviteDialogSetup {
             logTag,
             "RTP socket created: local=${rtpSocket.localAddress}:${rtpSocket.localPort}, " +
                 "connected=${rtpSocket.isConnected}, socketRemote=${rtpSocket.inetAddress}:${rtpSocket.port}, " +
-                "txTarget=${rtpRemoteAddr}:${rtpRemotePort}",
+                "txTarget=${rtpRemoteAddr}:${rtpRemotePort} timeout=${rtpSocket.soTimeout}",
         )
         return rtpSocket
     }
