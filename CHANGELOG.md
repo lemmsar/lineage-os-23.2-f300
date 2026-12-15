@@ -1,6 +1,6 @@
 # Changelog
 
-## 23.2-20261214 (security patch 2026-12-01)
+## 23.2-20261215 (security patch 2026-12-01)
 
 The F300 changes below on the LineageOS 23.2 tree of 23.2-20261209, and the two LineageOS changes
 since then (a root certificate removal).
@@ -107,6 +107,8 @@ since then (a root certificate removal).
   incoming call now also ends it for the other side (#52).
 - VoLTE: a registration refresh that falls into a call is sent after it. After a call that was ended
   on this phone it was lost, and calls could fail for up to 40 minutes (#52).
+- VoLTE: after a held incoming call was ended on this phone, the call audio stayed open and media
+  and navigation voice played quietly until a reboot (#53).
 - Phone: the HD icon of a call looks the same for outgoing and incoming calls.
 - VoLTE: codec names are compared without regard to case, a key tone stays in the call where the
   key was pressed, the microphone and the playback recover from an error during a call, and a
