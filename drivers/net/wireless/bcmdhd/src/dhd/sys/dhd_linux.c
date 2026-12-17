@@ -5241,13 +5241,22 @@ bool dhd_update_fw_nv_path(dhd_info_t *dhdinfo)
 	 * is changed again (first character is not '\0')
 	 */
 
-	/* set default firmware and nvram path for built-in type driver */
+	/* set default firmware and nvram path for built-in type driver
+	 *
+	 * Only when no path is set yet: the built-in driver downloads the firmware each time
+	 * the interface comes up, and the Wi-Fi HAL writes firmware_path only when it configures
+	 * the chip mode. Android takes the interface down and up again after that (to set the
+	 * MAC address of a hotspot), so falling back to the default here would bring the
+	 * hotspot up with the station firmware.
+	 */
 	if (!dhd_download_fw_on_driverload) {
 #ifdef CONFIG_BCMDHD_FW_PATH
-		fw = CONFIG_BCMDHD_FW_PATH;
+		if (dhdinfo->fw_path[0] == '\0')
+			fw = CONFIG_BCMDHD_FW_PATH;
 #endif /* CONFIG_BCMDHD_FW_PATH */
 #ifdef CONFIG_BCMDHD_NVRAM_PATH
-		nv = CONFIG_BCMDHD_NVRAM_PATH;
+		if (dhdinfo->nv_path[0] == '\0')
+			nv = CONFIG_BCMDHD_NVRAM_PATH;
 #endif /* CONFIG_BCMDHD_NVRAM_PATH */
 	}
 
