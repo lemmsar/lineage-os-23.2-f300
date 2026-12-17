@@ -9,8 +9,9 @@ device, kernel, vendor and IMS sources are branches of this repository.
 ## Status
 
 **Works:** voice calls, LTE data, VoLTE on SK Telecom (calls both ways, SMS over CS), Wi-Fi, Wi-Fi
-hotspot, Bluetooth (pairing, audio, calls), both cameras (photo, video, flashlight), GPS with SUPL
-assistance, sensors, microSD, charging control, MindTheGapps 16.0.0 arm. SELinux is enforcing.
+hotspot (2.4 and 5 GHz, WPA2), Bluetooth (pairing, audio, calls), both cameras (photo, video,
+flashlight), GPS with SUPL assistance, sensors, microSD, charging control, MindTheGapps 16.0.0 arm.
+SELinux is enforcing.
 
 **Known issues**
 - VoLTE: SK Telecom only; emergency calls go over CS; no SRVCC (a call drops when the phone leaves
@@ -23,6 +24,9 @@ assistance, sensors, microSD, charging control, MindTheGapps 16.0.0 arm. SELinux
 - /metadata is a tmpfs (the phone has no metadata partition): feature flag overrides and the boot
   reason history are lost at reboot.
 - Skipping the setup wizard leaves mobile data and assisted GPS off.
+- Wi-Fi hotspot: no WPA3 (the Wi-Fi chip cannot run a hotspot with it). An app that asks for a
+  5 GHz only hotspot gets an error, because the driver cannot set the hotspot's country; the 5 GHz
+  choice in Settings works.
 - GPS: since the GPS week rollover the modem rejects XTRA data and the ROM injects no time, so
   without mobile data (no SUPL) the first fix is a cold start
   ([gps.md](docs/gps.md#gps-week-rollover)).

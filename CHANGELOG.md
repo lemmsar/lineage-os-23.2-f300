@@ -1,6 +1,6 @@
 # Changelog
 
-## 23.2-20261215 (security patch 2026-12-01)
+## 23.2-20261217 (security patch 2026-12-01)
 
 The F300 changes below on the LineageOS 23.2 tree of 23.2-20261209, and the two LineageOS changes
 since then (a root certificate removal).
@@ -110,6 +110,13 @@ since then (a root certificate removal).
 - VoLTE: after a held incoming call was ended on this phone, the call audio stayed open and media
   and navigation voice played quietly until a reboot (#53).
 - Phone: the HD icon of a call looks the same for outgoing and incoming calls.
+- Wi-Fi hotspot: other devices can find it and connect. Android restarts the interface to set the
+  hotspot MAC address, and the Wi-Fi driver then loaded the station firmware again, so the hotspot
+  sent no beacons (#54).
+- Wi-Fi hotspot: 5 GHz. Settings offers 2.4 GHz and 5 GHz under Speed & compatibility. With 5 GHz
+  the hotspot runs on a 5 GHz channel, or on 2.4 GHz when none is available (#55).
+- Wi-Fi hotspot: the security page no longer offers WPA3-Personal and WPA2/WPA3-Personal. The Wi-Fi
+  chip cannot run a hotspot with WPA3, and the hotspot did not start with them.
 - VoLTE: codec names are compared without regard to case, a key tone stays in the call where the
   key was pressed, the microphone and the playback recover from an error during a call, and a
   headset is no longer overridden by the built-in microphone (#47).
