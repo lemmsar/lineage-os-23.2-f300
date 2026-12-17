@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The BCM4334 is dual band. Without this the Wi-Fi hotspot reports no 5 GHz support and
+         Settings offers only 2.4 GHz. The driver has no vendor command to set the country code
+         for the hotspot, so a 5 GHz only hotspot fails to start; the Settings 5 GHz choice
+         (2.4 and 5 GHz, 5 GHz preferred) works and runs on a 5 GHz channel. -->
+    <bool translatable="false" name="config_wifi5ghzSupport">true</bool>
+</resources>

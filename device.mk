@@ -109,3 +109,6 @@ PRODUCT_COPY_FILES += \
 # Wifi
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/bcmdhd.cal:system/vendor/etc/wifi/bcmdhd.cal
+
+PRODUCT_PACKAGES += \
+    WifiOverlayF300
