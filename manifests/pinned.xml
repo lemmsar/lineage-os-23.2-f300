@@ -1219,9 +1219,9 @@
   <project name="trusty/vendor/google/aosp" remote="aosp" revision="d7d9290a95487f224042ff08a374c4261940b15d" upstream="refs/tags/android-16.0.0_r4" dest-branch="refs/tags/android-16.0.0_r4" groups="pdk,trusty">
     <copyfile src="lk_inc.mk" dest="lk_inc.mk"/>
   </project>
-  <project name="lineage-os-23.2-f300" path="device/lge/f300" remote="f300" revision="356a2687566470e607a13cf15aa521c0b5e7a6b1" upstream="device" dest-branch="device"/>
+  <project name="lineage-os-23.2-f300" path="device/lge/f300" remote="f300" revision="3c62223f58b075a6784f7c3e32c64b279e215258" upstream="device" dest-branch="device"/>
   <project name="lineage-os-23.2-f300" path="device/lge/g2-common" remote="f300" revision="d78d12e877aeba7dcbd73f7c482bd06f2b9b924a" upstream="g2-common" dest-branch="g2-common"/>
-  <project name="lineage-os-23.2-f300" path="kernel/lge/msm8974" remote="f300" revision="9926eea18598d9d636a0025fe16723eaf3284e83" upstream="kernel" dest-branch="kernel"/>
+  <project name="lineage-os-23.2-f300" path="kernel/lge/msm8974" remote="f300" revision="f58230f9afbfac2fe5adc15e548e001328b6412c" upstream="kernel" dest-branch="kernel"/>
   <project name="lineage-os-23.2-f300" path="vendor/lge/f300" remote="f300" revision="2f1df250e832cba9d08b8acf6092bb28a72443a5" upstream="vendor" dest-branch="vendor"/>
   <project name="lineage-os-23.2-f300" path="packages/apps/PhhIms" remote="f300" revision="0d56e53dd46c227b5313e6e21b742d1e7830e717" upstream="phhims" dest-branch="phhims"/>
 </manifest>
