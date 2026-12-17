@@ -1,0 +1,369 @@
+From ced8b3dc0d393816d0180470361e246ad527d4cf Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 02:14:31 +0900
+Subject: [PATCH] Settings: hide WPA3 hotspot security when the hotspot lacks
+ it
+
+The hotspot security page always lists WPA3-Personal and
+WPA2/WPA3-Personal. On a device whose Soft AP capability has no
+WPA3-SAE the hotspot then fails to start with either of them.
+
+Track SOFTAP_FEATURE_WPA3_SAE in WifiHotspotRepository and hide both
+WPA3 choices when it is missing. A choice that is checked stays
+visible, so the current setting is always shown. Until the first
+capability callback WPA3 counts as supported, so devices with it never
+lose the choices.
+
+Change-Id: Iee24aeb34ecc633470b5181e601f7503ace78455
+---
+ .../repository/WifiHotspotRepository.java     | 26 ++++++++++
+ .../tether/WifiHotspotSecuritySettings.java   |  3 ++
+ .../tether/WifiHotspotSecurityViewModel.java  | 27 ++++++++++
+ .../repository/WifiHotspotRepositoryTest.java | 31 +++++++++++
+ .../WifiHotspotSecuritySettingsTest.java      | 28 ++++++++++
+ .../WifiHotspotSecurityViewModelTest.java     | 52 +++++++++++++++++++
+ 6 files changed, 167 insertions(+)
+
+diff --git a/src/com/android/settings/wifi/repository/WifiHotspotRepository.java b/src/com/android/settings/wifi/repository/WifiHotspotRepository.java
+index 18b4bb5..bc45171 100644
+--- a/src/com/android/settings/wifi/repository/WifiHotspotRepository.java
++++ b/src/com/android/settings/wifi/repository/WifiHotspotRepository.java
+@@ -104,6 +104,10 @@ public class WifiHotspotRepository {
+     protected Boolean mIs6gBandSupported;
+     protected SapBand mBand6g = new SapBand(WifiScanner.WIFI_BAND_6_GHZ);
+     protected MutableLiveData<Boolean> m6gAvailable;
++    // Assume WPA3-SAE until the first Soft AP capability arrives, so a device that supports it
++    // never hides the option.
++    protected boolean mIsWpa3SaeSupported = true;
++    protected MutableLiveData<Boolean> mWpa3SaeSupported;
+     protected ActiveCountryCodeChangedCallback mActiveCountryCodeChangedCallback;
+ 
+     @VisibleForTesting
+@@ -463,6 +467,26 @@ public class WifiHotspotRepository {
+         }
+     }
+ 
++    /**
++     * Gets LiveData of whether the Wi-Fi Hotspot supports WPA3-SAE, as reported by the Soft AP
++     * capability.
++     */
++    public LiveData<Boolean> getWpa3SaeSupported() {
++        if (mWpa3SaeSupported == null) {
++            mWpa3SaeSupported = new MutableLiveData<>();
++            mWpa3SaeSupported.setValue(mIsWpa3SaeSupported);
++        }
++        return mWpa3SaeSupported;
++    }
++
++    @VisibleForTesting
++    void updateWpa3SaeSupported(boolean supported) {
++        mIsWpa3SaeSupported = supported;
++        if (mWpa3SaeSupported != null) {
++            mWpa3SaeSupported.setValue(supported);
++        }
++    }
++
+     /**
+      * Return whether the Hotspot channel is available or not.
+      *
+@@ -667,6 +691,8 @@ public class WifiHotspotRepository {
+             mBand5g.hasCapability = softApCapability.getSupportedChannelList(BAND_5GHZ).length > 0;
+             mBand6g.hasCapability = softApCapability.getSupportedChannelList(BAND_6GHZ).length > 0;
+             updateCapabilityChanged();
++            updateWpa3SaeSupported(softApCapability.areFeaturesSupported(
++                    SoftApCapability.SOFTAP_FEATURE_WPA3_SAE));
+         }
+     }
+ 
+diff --git a/src/com/android/settings/wifi/tether/WifiHotspotSecuritySettings.java b/src/com/android/settings/wifi/tether/WifiHotspotSecuritySettings.java
+index 9489e11..00dd5ef 100644
+--- a/src/com/android/settings/wifi/tether/WifiHotspotSecuritySettings.java
++++ b/src/com/android/settings/wifi/tether/WifiHotspotSecuritySettings.java
+@@ -87,6 +87,9 @@ public class WifiHotspotSecuritySettings extends DashboardFragment implements
+             if (preference.isChecked() != viewItem.mIsChecked) {
+                 preference.setChecked(viewItem.mIsChecked);
+             }
++            if (preference.isVisible() != viewItem.mIsVisible) {
++                preference.setVisible(viewItem.mIsVisible);
++            }
+             if (preference.isEnabled() != viewItem.mIsEnabled) {
+                 preference.setEnabled(viewItem.mIsEnabled);
+                 if (viewItem.mIsEnabled) {
+diff --git a/src/com/android/settings/wifi/tether/WifiHotspotSecurityViewModel.java b/src/com/android/settings/wifi/tether/WifiHotspotSecurityViewModel.java
+index 0f912a4..6b05b87 100644
+--- a/src/com/android/settings/wifi/tether/WifiHotspotSecurityViewModel.java
++++ b/src/com/android/settings/wifi/tether/WifiHotspotSecurityViewModel.java
+@@ -56,6 +56,9 @@ public class WifiHotspotSecurityViewModel extends AndroidViewModel {
+     protected final WifiHotspotRepository mWifiHotspotRepository;
+     protected final Observer<Integer> mSecurityTypeObserver = st -> onSecurityTypeChanged(st);
+     protected final Observer<Integer> mSpeedTypeObserver = st -> onSpeedTypeChanged(st);
++    protected final Observer<Boolean> mWpa3SaeSupportedObserver =
++            supported -> onWpa3SaeSupportedChanged(supported);
++    protected boolean mIsWpa3SaeSupported = true;
+ 
+     public WifiHotspotSecurityViewModel(
+             @NotNull Application application) {
+@@ -69,12 +72,14 @@ public class WifiHotspotSecurityViewModel extends AndroidViewModel {
+                 .getWifiHotspotRepository();
+         mWifiHotspotRepository.getSecurityType().observeForever(mSecurityTypeObserver);
+         mWifiHotspotRepository.getSpeedType().observeForever(mSpeedTypeObserver);
++        mWifiHotspotRepository.getWpa3SaeSupported().observeForever(mWpa3SaeSupportedObserver);
+     }
+ 
+     @Override
+     protected void onCleared() {
+         mWifiHotspotRepository.getSecurityType().removeObserver(mSecurityTypeObserver);
+         mWifiHotspotRepository.getSpeedType().removeObserver(mSpeedTypeObserver);
++        mWifiHotspotRepository.getWpa3SaeSupported().removeObserver(mWpa3SaeSupportedObserver);
+     }
+ 
+     protected void onSecurityTypeChanged(int securityType) {
+@@ -82,6 +87,7 @@ public class WifiHotspotSecurityViewModel extends AndroidViewModel {
+         for (Map.Entry<Integer, ViewItem> entry : mViewItemMap.entrySet()) {
+             entry.getValue().mIsChecked = entry.getKey().equals(securityType);
+         }
++        updateWpa3Visible();
+         updateViewItemListData();
+     }
+ 
+@@ -96,6 +102,25 @@ public class WifiHotspotSecurityViewModel extends AndroidViewModel {
+         updateViewItemListData();
+     }
+ 
++    protected void onWpa3SaeSupportedChanged(Boolean supported) {
++        log("onWpa3SaeSupportedChanged(), supported:" + supported);
++        mIsWpa3SaeSupported = (supported == null) || supported;
++        updateWpa3Visible();
++        updateViewItemListData();
++    }
++
++    /**
++     * Hide the WPA3 choices when the hotspot cannot start with them. A choice that is checked
++     * stays visible, so the current setting is always shown.
++     */
++    private void updateWpa3Visible() {
++        for (int securityType : new int[] {SECURITY_TYPE_WPA3_SAE,
++                SECURITY_TYPE_WPA3_SAE_TRANSITION}) {
++            ViewItem viewItem = mViewItemMap.get(securityType);
++            viewItem.mIsVisible = mIsWpa3SaeSupported || viewItem.mIsChecked;
++        }
++    }
++
+     /**
+      * Handle RadioButton Clicked
+      */
+@@ -143,6 +168,7 @@ public class WifiHotspotSecurityViewModel extends AndroidViewModel {
+         String mKey;
+         boolean mIsChecked;
+         boolean mIsEnabled = true;
++        boolean mIsVisible = true;
+ 
+         public ViewItem(String key) {
+             mKey = key;
+@@ -154,6 +180,7 @@ public class WifiHotspotSecurityViewModel extends AndroidViewModel {
+                     .append("Key:").append(mKey)
+                     .append(",IsChecked:").append(mIsChecked)
+                     .append(",IsEnabled:").append(mIsEnabled)
++                    .append(",IsVisible:").append(mIsVisible)
+                     .append('}').toString();
+         }
+     }
+diff --git a/tests/unit/src/com/android/settings/wifi/repository/WifiHotspotRepositoryTest.java b/tests/unit/src/com/android/settings/wifi/repository/WifiHotspotRepositoryTest.java
+index 510ce39..f6ab313 100644
+--- a/tests/unit/src/com/android/settings/wifi/repository/WifiHotspotRepositoryTest.java
++++ b/tests/unit/src/com/android/settings/wifi/repository/WifiHotspotRepositoryTest.java
+@@ -98,6 +98,8 @@ public class WifiHotspotRepositoryTest {
+     private MutableLiveData<Integer> mSecurityType;
+     @Mock
+     private MutableLiveData<Integer> mSpeedType;
++    @Mock
++    private MutableLiveData<Boolean> mWpa3SaeSupported;
+ 
+     private WifiHotspotRepository mRepository;
+     private SoftApConfiguration mSoftApConfiguration = new SoftApConfiguration.Builder().build();
+@@ -657,6 +659,35 @@ public class WifiHotspotRepositoryTest {
+         assertThat(mRepository.get6gAvailable()).isNotNull();
+     }
+ 
++    @Test
++    @UiThreadTest
++    public void getWpa3SaeSupported_noCapabilityYet_valueTrue() {
++        // Reset mWpa3SaeSupported to trigger an update
++        mRepository.mWpa3SaeSupported = null;
++
++        assertThat(mRepository.getWpa3SaeSupported().getValue()).isTrue();
++    }
++
++    @Test
++    @UiThreadTest
++    public void getWpa3SaeSupported_shouldNotReturnNull() {
++        // Reset mWpa3SaeSupported to trigger an update
++        mRepository.mWpa3SaeSupported = null;
++
++        assertThat(mRepository.getWpa3SaeSupported()).isNotNull();
++    }
++
++    @Test
++    @UiThreadTest
++    public void updateWpa3SaeSupported_notSupported_setValueFalse() {
++        mRepository.mWpa3SaeSupported = mWpa3SaeSupported;
++
++        mRepository.updateWpa3SaeSupported(false);
++
++        assertThat(mRepository.mIsWpa3SaeSupported).isFalse();
++        verify(mWpa3SaeSupported).setValue(false);
++    }
++
+     @Test
+     public void isSpeedFeatureAvailable_configNotShow_returnFalse() {
+         mRepository.mIsConfigShowSpeed = false;
+diff --git a/tests/unit/src/com/android/settings/wifi/tether/WifiHotspotSecuritySettingsTest.java b/tests/unit/src/com/android/settings/wifi/tether/WifiHotspotSecuritySettingsTest.java
+index 9743253..38ba7a4 100644
+--- a/tests/unit/src/com/android/settings/wifi/tether/WifiHotspotSecuritySettingsTest.java
++++ b/tests/unit/src/com/android/settings/wifi/tether/WifiHotspotSecuritySettingsTest.java
+@@ -26,12 +26,17 @@ import static com.android.settings.wifi.tether.WifiHotspotSecurityViewModel.KEY_
+ import static com.android.settings.wifi.tether.WifiHotspotSecurityViewModel.KEY_SECURITY_WPA2_WPA3;
+ import static com.android.settings.wifi.tether.WifiHotspotSecurityViewModel.KEY_SECURITY_WPA3;
+ 
++import static com.google.common.truth.Truth.assertThat;
++
+ import static org.mockito.Mockito.anyBoolean;
+ import static org.mockito.Mockito.doNothing;
+ import static org.mockito.Mockito.spy;
+ import static org.mockito.Mockito.verify;
+ import static org.mockito.Mockito.when;
+ 
++import android.content.Context;
++
++import androidx.test.core.app.ApplicationProvider;
+ import androidx.test.platform.app.InstrumentationRegistry;
+ 
+ import com.android.settingslib.widget.SelectorWithWidgetPreference;
+@@ -145,6 +150,29 @@ public class WifiHotspotSecuritySettingsTest {
+         verify(mRadioButtonNone).setEnabled(false);
+     }
+ 
++    @Test
++    public void onViewItemListDataChanged_wpa3ItemsNotVisible_hidePreferences() {
++        // Preference#isVisible and #setVisible are final and cannot be mocked, so use real ones.
++        Context context = ApplicationProvider.getApplicationContext();
++        SelectorWithWidgetPreference wpa3 = new SelectorWithWidgetPreference(context);
++        SelectorWithWidgetPreference wpa2Wpa3 = new SelectorWithWidgetPreference(context);
++        SelectorWithWidgetPreference wpa2 = new SelectorWithWidgetPreference(context);
++        SelectorWithWidgetPreference none = new SelectorWithWidgetPreference(context);
++        when(mSettings.findPreference(KEY_SECURITY_WPA3)).thenReturn(wpa3);
++        when(mSettings.findPreference(KEY_SECURITY_WPA2_WPA3)).thenReturn(wpa2Wpa3);
++        when(mSettings.findPreference(KEY_SECURITY_WPA2)).thenReturn(wpa2);
++        when(mSettings.findPreference(KEY_SECURITY_NONE)).thenReturn(none);
++        mViewItemWpa3.mIsVisible = false;
++        mViewItemWpa2Wpa3.mIsVisible = false;
++
++        mSettings.onViewItemListDataChanged(mViewItemMap.values().stream().toList());
++
++        assertThat(wpa3.isVisible()).isFalse();
++        assertThat(wpa2Wpa3.isVisible()).isFalse();
++        assertThat(wpa2.isVisible()).isTrue();
++        assertThat(none.isVisible()).isTrue();
++    }
++
+     @Test
+     public void onRestartingChanged_restartingTrue_setLoadingTrue() {
+         doNothing().when(mSettings).setLoading(anyBoolean(), anyBoolean());
+diff --git a/tests/unit/src/com/android/settings/wifi/tether/WifiHotspotSecurityViewModelTest.java b/tests/unit/src/com/android/settings/wifi/tether/WifiHotspotSecurityViewModelTest.java
+index 401678c..345d77b 100644
+--- a/tests/unit/src/com/android/settings/wifi/tether/WifiHotspotSecurityViewModelTest.java
++++ b/tests/unit/src/com/android/settings/wifi/tether/WifiHotspotSecurityViewModelTest.java
+@@ -67,6 +67,8 @@ public class WifiHotspotSecurityViewModelTest {
+     MutableLiveData<Integer> mSpeedType;
+     @Mock
+     private MutableLiveData<Boolean> mRestarting;
++    @Mock
++    MutableLiveData<Boolean> mWpa3SaeSupported;
+ 
+     WifiHotspotSecurityViewModel mViewModel;
+ 
+@@ -78,6 +80,7 @@ public class WifiHotspotSecurityViewModelTest {
+         when(mWifiHotspotRepository.getSecurityType()).thenReturn(mSecurityType);
+         when(mWifiHotspotRepository.getSpeedType()).thenReturn(mSpeedType);
+         when(mWifiHotspotRepository.getRestarting()).thenReturn(mRestarting);
++        when(mWifiHotspotRepository.getWpa3SaeSupported()).thenReturn(mWpa3SaeSupported);
+ 
+         mViewModel = new WifiHotspotSecurityViewModel((Application) mContext);
+     }
+@@ -86,6 +89,7 @@ public class WifiHotspotSecurityViewModelTest {
+     public void constructor_observeDataAndSetAutoRefresh() {
+         verify(mSecurityType).observeForever(mViewModel.mSecurityTypeObserver);
+         verify(mSpeedType).observeForever(mViewModel.mSpeedTypeObserver);
++        verify(mWpa3SaeSupported).observeForever(mViewModel.mWpa3SaeSupportedObserver);
+     }
+ 
+     @Test
+@@ -94,6 +98,7 @@ public class WifiHotspotSecurityViewModelTest {
+ 
+         verify(mSecurityType).removeObserver(mViewModel.mSecurityTypeObserver);
+         verify(mSpeedType).removeObserver(mViewModel.mSpeedTypeObserver);
++        verify(mWpa3SaeSupported).removeObserver(mViewModel.mWpa3SaeSupportedObserver);
+     }
+ 
+     @Test
+@@ -152,6 +157,41 @@ public class WifiHotspotSecurityViewModelTest {
+         assertItemEnabled(true, true, true, true);
+     }
+ 
++    @Test
++    public void onWpa3SaeSupportedChanged_supported_setVisibleCorrectly() {
++        mViewModel.onWpa3SaeSupportedChanged(true);
++
++        assertItemVisible(true, true, true, true);
++    }
++
++    @Test
++    public void onWpa3SaeSupportedChanged_notSupported_hideWpa3Items() {
++        mViewModel.onSecurityTypeChanged(SECURITY_TYPE_WPA2_PSK);
++
++        mViewModel.onWpa3SaeSupportedChanged(false);
++
++        assertItemVisible(false, false, true, true);
++    }
++
++    @Test
++    public void onWpa3SaeSupportedChanged_notSupportedButChecked_keepCheckedItemVisible() {
++        mViewModel.onSecurityTypeChanged(SECURITY_TYPE_WPA3_SAE_TRANSITION);
++
++        mViewModel.onWpa3SaeSupportedChanged(false);
++
++        assertItemVisible(false, true, true, true);
++    }
++
++    @Test
++    public void onSecurityTypeChanged_wpa3NotSupported_hideUncheckedWpa3Item() {
++        mViewModel.onWpa3SaeSupportedChanged(false);
++        mViewModel.onSecurityTypeChanged(SECURITY_TYPE_WPA3_SAE_TRANSITION);
++
++        mViewModel.onSecurityTypeChanged(SECURITY_TYPE_WPA2_PSK);
++
++        assertItemVisible(false, false, true, true);
++    }
++
+     @Test
+     public void handleRadioButtonClicked_keyWpa3_setSecurityTypeCorrectly() {
+         mViewModel.handleRadioButtonClicked(KEY_SECURITY_WPA3);
+@@ -205,6 +245,18 @@ public class WifiHotspotSecurityViewModelTest {
+                 .isEqualTo(checkedNone);
+     }
+ 
++    private void assertItemVisible(boolean visibleWpa3, boolean visibleWpa2Wpa3,
++            boolean visibleWpa2, boolean visibleNone) {
++        assertThat(mViewModel.mViewItemMap.get(SECURITY_TYPE_WPA3_SAE).mIsVisible)
++                .isEqualTo(visibleWpa3);
++        assertThat(mViewModel.mViewItemMap.get(SECURITY_TYPE_WPA3_SAE_TRANSITION).mIsVisible)
++                .isEqualTo(visibleWpa2Wpa3);
++        assertThat(mViewModel.mViewItemMap.get(SECURITY_TYPE_WPA2_PSK).mIsVisible)
++                .isEqualTo(visibleWpa2);
++        assertThat(mViewModel.mViewItemMap.get(SECURITY_TYPE_OPEN).mIsVisible)
++                .isEqualTo(visibleNone);
++    }
++
+     private void assertItemEnabled(boolean enabledWpa3, boolean enabledWpa2Wpa3,
+             boolean enabledWpa2, boolean enabledNone) {
+         assertThat(mViewModel.mViewItemMap.get(SECURITY_TYPE_WPA3_SAE).mIsEnabled)
