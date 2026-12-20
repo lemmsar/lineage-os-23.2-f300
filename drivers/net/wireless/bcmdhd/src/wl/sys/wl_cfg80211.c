@@ -27,6 +27,7 @@
 #include <typedefs.h>
 #include <linuxver.h>
 #include <osl.h>
+#include <linux/ctype.h>
 #include <linux/kernel.h>
 
 #include <bcmutils.h>
@@ -9011,6 +9012,53 @@ static const struct wiphy_wowlan_support brcm_wowlan_support = {
 #endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0) */
 #endif /* CONFIG_PM */
 
+#if (LINUX_VERSION_CODE <= KERNEL_VERSION(3, 13, 0)) && !defined(WL_VENDOR_EXT_SUPPORT)
+/*
+ * Android refuses a 5 GHz only hotspot unless the Wi-Fi HAL can set its country first. Like the
+ * private COUNTRY command of the supplicant, this does not disassociate a station.
+ */
+static int wl_cfgvendor_set_country(struct wiphy *wiphy, struct wireless_dev *wdev,
+	void *data, int len)
+{
+	int err, rem;
+	const struct nlattr *iter;
+	char country_code[WLC_CNTRY_BUF_SZ] = {0};
+	struct bcm_cfg80211 *cfg = (struct bcm_cfg80211 *)wiphy_priv(wiphy);
+
+	nla_for_each_attr(iter, data, len, rem) {
+		if (nla_type(iter) != ANDR_WIFI_ATTRIBUTE_COUNTRY)
+			continue;
+		/* Two letters, with or without the NUL */
+		if (nla_len(iter) < 2)
+			return -EINVAL;
+		memcpy(country_code, nla_data(iter), 2);
+	}
+
+	if (!isupper(country_code[0]) || !isupper(country_code[1]))
+		return -EINVAL;
+
+	/* wdev can be p2p0, which is not an interface of dhd */
+	err = wldev_set_country(bcmcfg_to_prmry_ndev(cfg), country_code, true, false);
+	if (err < 0) {
+		WL_ERR(("set country failed (%d)\n", err));
+		return -EIO;
+	}
+
+	return 0;
+}
+
+static const struct wiphy_vendor_command wl_country_vendor_cmd[] = {
+	{
+		{
+			.vendor_id = OUI_GOOGLE,
+			.subcmd = ANDR_WIFI_SET_COUNTRY
+		},
+		.flags = WIPHY_VENDOR_CMD_NEED_WDEV | WIPHY_VENDOR_CMD_NEED_NETDEV,
+		.doit = wl_cfgvendor_set_country
+	}
+};
+#endif
+
 static s32 wl_setup_wiphy(struct wireless_dev *wdev, struct device *sdiofunc_dev, void *context)
 {
 	s32 err = 0;
@@ -9160,6 +9208,9 @@ static s32 wl_setup_wiphy(struct wireless_dev *wdev, struct device *sdiofunc_dev
 	if (unlikely(err < 0)) {
 		WL_ERR(("Couldn not attach vendor commands (%d)\n", err));
 	}
+#else
+	wdev->wiphy->vendor_commands = wl_country_vendor_cmd;
+	wdev->wiphy->n_vendor_commands = ARRAY_SIZE(wl_country_vendor_cmd);
 #endif /* (LINUX_VERSION_CODE > KERNEL_VERSION(3, 13, 0)) || defined(WL_VENDOR_EXT_SUPPORT) */
 
 	/* Now we can register wiphy with cfg80211 module */
