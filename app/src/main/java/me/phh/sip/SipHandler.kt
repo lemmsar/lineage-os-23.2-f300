@@ -4185,6 +4185,34 @@ fun onWfcDisabled(reason: String) {
         return true
     }
 
+    /**
+     * RFC 3261: CANCEL is its own transaction. Reply 200 OK to the CANCEL, then terminate the
+     * original INVITE transaction with 487 using CSeq: INVITE. Do not let parseMessage emit an
+     * extra generic 200 OK with a different To tag.
+     */
+    private fun answerRemoteCancel(
+        request: SipRequest,
+        responseWriter: OutputStream,
+        toOverride: List<String>?,
+    ) {
+        val cancelOk = SipRemoteDialogTermination.cancelOkResponse(
+            request = request,
+            toOverride = toOverride,
+        )
+        Rlog.d(TAG, SipRemoteDialogTermination.cancelOkLog(cancelOk))
+        SipRemoteDialogTermination.writeResponse(responseWriter = responseWriter, response = cancelOk)
+
+        val inviteTerminated = SipRemoteDialogTermination.cancelledInviteResponse(
+            request = request,
+            toOverride = toOverride,
+        )
+        Rlog.d(TAG, SipRemoteDialogTermination.cancelledInviteLog(inviteTerminated))
+        SipRemoteDialogTermination.writeResponse(
+            responseWriter = responseWriter,
+            response = inviteTerminated,
+        )
+    }
+
     private fun handleRemoteCancelTransaction(
         request: SipRequest,
         callId: String,
@@ -4193,30 +4221,11 @@ fun onWfcDisabled(reason: String) {
             return false
         }
 
-        val cancelResponseWriter = currentCall?.incomingResponseWriter ?: dispatcher.writerForCallId(callId) ?: socket.gWriter()
-        val toOverride = currentCall?.callHeaders?.get("to") ?: request.headers["to"]
-
-        // RFC 3261: CANCEL is its own transaction. Reply 200 OK to the CANCEL,
-        // then terminate the original INVITE transaction with 487 using CSeq: INVITE.
-        // Do not let parseMessage emit an extra generic 200 OK with a different To tag.
-        val cancelOk = SipRemoteDialogTermination.cancelOkResponse(
+        answerRemoteCancel(
             request = request,
-            toOverride = toOverride,
-        )
-        Rlog.d(TAG, SipRemoteDialogTermination.cancelOkLog(cancelOk))
-        SipRemoteDialogTermination.writeResponse(
-            responseWriter = cancelResponseWriter,
-            response = cancelOk,
-        )
-
-        val inviteTerminated = SipRemoteDialogTermination.cancelledInviteResponse(
-            request = request,
-            toOverride = toOverride,
-        )
-        Rlog.d(TAG, SipRemoteDialogTermination.cancelledInviteLog(inviteTerminated))
-        SipRemoteDialogTermination.writeResponse(
-            responseWriter = cancelResponseWriter,
-            response = inviteTerminated,
+            responseWriter = currentCall?.incomingResponseWriter
+                ?: dispatcher.writerForCallId(callId) ?: socket.gWriter(),
+            toOverride = currentCall?.callHeaders?.get("to") ?: request.headers["to"],
         )
 
         rememberTerminatedIncomingCall(callId, SipRemoteDialogTermination.remoteCancelTerminationReason())
@@ -4315,21 +4324,40 @@ fun onWfcDisabled(reason: String) {
     }
 
     /**
-     * A BYE for a call that is not the current one, such as a repeated BYE for a call that ended
-     * before the held one was resumed, must not end the current call.
+     * A BYE or a CANCEL for a call that is not the current one, such as a repeated BYE for a call
+     * that ended before the held one was resumed, or a repeated CANCEL for a waiting call, must not
+     * end the current call or stop the media of one that is being dialled.
      */
-    private fun handleByeForOtherDialog(callId: String, isBye: Boolean): Int? {
-        val active = currentCall ?: return null
-        if (!isBye || active.callIdOrNull() == callId || pendingOutgoingInvite?.callId == callId) {
-            return null
-        }
+    private fun handleEndOfOtherDialog(request: SipRequest, callId: String, isBye: Boolean): Int? {
+        val activeCallId = currentCall?.callIdOrNull()
+        val pendingCallId = pendingOutgoingInvite?.callId
+        // Without either, it can be for an incoming call that is still being set up.
+        if (currentCall == null && pendingCallId == null) return null
+        if (activeCallId == callId || pendingCallId == callId) return null
         Rlog.w(
             TAG,
-            "BYE for another dialog; keeping the current call: " +
-                "callId=$callId currentCallId=${active.callIdOrNull()}",
+            "${request.method} for another dialog; keeping the current call: " +
+                "callId=$callId currentCallId=$activeCallId pendingCallId=$pendingCallId",
         )
-        onCancelledCall?.invoke(Object(), "", mapOf("call-id" to callId))
-        return 200
+        if (!isBye) {
+            answerRemoteCancel(
+                request = request,
+                responseWriter = dispatcher.writerForCallId(callId) ?: socket.gWriter(),
+                toOverride = request.headers["to"],
+            )
+            rememberTerminatedIncomingCall(callId, SipRemoteDialogTermination.remoteCancelTerminationReason())
+        }
+        onCancelledCall?.invoke(
+            Object(),
+            "",
+            if (isBye) {
+                mapOf("call-id" to callId)
+            } else {
+                SipRemoteDialogTermination.remoteCancelCancellationExtras(callId)
+            },
+        )
+        // parseMessage answers a BYE; the CANCEL has its answer.
+        return if (isBye) 200 else 0
     }
 
 
@@ -4510,7 +4538,7 @@ fun onWfcDisabled(reason: String) {
             isBye = isBye,
         )?.let { return it }
 
-        handleByeForOtherDialog(callId, isBye)?.let { return it }
+        handleEndOfOtherDialog(request, callId, isBye)?.let { return it }
 
         stopCallRuntime(SipRemoteDialogTermination.cleanupReason())
         prAckWaitTracker.clearAndNotifyAll()
