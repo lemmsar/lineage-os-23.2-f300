@@ -19,8 +19,9 @@ kernel.
 - Hammerhead commits from before the series that F300 lacked: `READ_ONCE`/`WRITE_ONCE`, the 3.7
   descriptor-table rework `close_range` needs, `list_first_entry_or_null`.
 - Memory and process management for Android 16's lmkd and ActivityManager (#28 to #30, #32):
-  the android-4.19-q binder driver with the later mainline fixes and the freeze ioctls; pressure
-  stall information (PSI) with triggers; `pidfd_open` and `pidfd_send_signal` with poll; the
+  the android-4.19-q binder driver with the later mainline fixes and the freeze ioctls, and a hint
+  for the lowest free descriptor (#51) in place of mainline's bitmap; pressure stall information
+  (PSI) with triggers; `pidfd_open` and `pidfd_send_signal` with poll; the
   `/proc/vmstat` and `/proc/zoneinfo` fields lmkd parses under their 4.8 names; `cgroup.freeze` in
   the compat cgroup2 hierarchy for the cached apps freezer. lmkd runs in PSI mode
   ([decision 0002](decisions/0002-lmkd-psi-mode.md)); app compaction is not ported

@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 23.2-20261217 (security patch 2026-12-01)
+
+The F300 changes below on the LineageOS 23.2 tree of 23.2-20261209, and the two LineageOS changes
+since then (a root certificate removal).
 
 - Kernel: about 150 security fixes from the linux-3.10.y to 4.19.y stable trees, mainline,
   android-common, Qualcomm and LineageOS kernels, each checked to reach this phone (#11 to #17
@@ -83,6 +86,9 @@
   instead of 5.8 s (#49).
 - Kernel: objects in kernel memory are handed out in random order, and a list whose neighbours do
   not match is reported and left alone. Both make a memory bug harder to exploit (#49).
+- Kernel: binder finds the number for a new reference without passing all references of the process.
+  In system_server, which holds up to 1800, that takes about 1 us instead of 93 us, and one app
+  start and stop needs about 17 ms less CPU time (#51).
 - Charging: the charge limit and the hold for a battery that is too hot or too cold no longer undo
   each other. Before, a phone at its limit could charge on after the battery had cooled down, and a
   hot battery could be charged again when the limit was turned off (#43).
@@ -94,6 +100,23 @@
 - Radio: a test emergency call is refused instead of being dialled. A second emergency call is
   always sent. Requests that the old RIL cannot do are answered, so the caller no longer waits
   forever, and a failed data connection is handled at once (#44, #48).
+- VoLTE: outgoing calls to a mobile phone no longer drop 10 seconds after the answer. In calls
+  where the audio format changes at the answer, this phone stopped sending (#52).
+- VoLTE: a call that ended before it was shown as connected, or that was on hold while a second one
+  was dialled, could hang in telephony, and no call worked until a reboot. Hanging up a held
+  incoming call now also ends it for the other side (#52).
+- VoLTE: a registration refresh that falls into a call is sent after it. After a call that was ended
+  on this phone it was lost, and calls could fail for up to 40 minutes (#52).
+- VoLTE: after a held incoming call was ended on this phone, the call audio stayed open and media
+  and navigation voice played quietly until a reboot (#53).
+- Phone: the HD icon of a call looks the same for outgoing and incoming calls.
+- Wi-Fi hotspot: other devices can find it and connect. Android restarts the interface to set the
+  hotspot MAC address, and the Wi-Fi driver then loaded the station firmware again, so the hotspot
+  sent no beacons (#54).
+- Wi-Fi hotspot: 5 GHz. Settings offers 2.4 GHz and 5 GHz under Speed & compatibility. With 5 GHz
+  the hotspot runs on a 5 GHz channel, or on 2.4 GHz when none is available (#55).
+- Wi-Fi hotspot: the security page no longer offers WPA3-Personal and WPA2/WPA3-Personal. The Wi-Fi
+  chip cannot run a hotspot with WPA3, and the hotspot did not start with them.
 - VoLTE: codec names are compared without regard to case, a key tone stays in the call where the
   key was pressed, the microphone and the playback recover from an error during a call, and a
   headset is no longer overridden by the built-in microphone (#47).
