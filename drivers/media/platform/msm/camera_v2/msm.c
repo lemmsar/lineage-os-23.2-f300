@@ -716,9 +716,8 @@ int msm_post_event(struct v4l2_event *event, int timeout)
 				__func__, __LINE__);
 		return -ENODEV;
 	}
-	spin_unlock_irqrestore(&msm_eventq_lock, flags);
-
 	vdev = msm_eventq->vdev;
+	spin_unlock_irqrestore(&msm_eventq_lock, flags);
 
 	/* send to imaging server and wait for ACK */
 	session = msm_queue_find(msm_session_q, struct msm_session,
