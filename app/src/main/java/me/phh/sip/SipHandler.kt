@@ -4310,16 +4310,20 @@ fun onWfcDisabled(reason: String) {
                 "heldCallId=$heldCallId endedCallId=$endedCallId reason=$reason",
         )
         pendingSwapHeldActiveCall = null
-        if (!sendResumeReinviteForHeldCall(held) { success ->
+        val autoResume = HeldCallAutoResume(heldCallId)
+        heldCallAutoResume = autoResume
+        if (!sendResumeReinviteForHeldCall(held, autoResume = true) { success ->
+                val requests = autoResume.end()
+                requests.forEach { it(success) }
                 if (success) {
                     val extras = mapOf("call-id" to heldCallId) +
                         SipAudioCodecNegotiator.audioCodecExtras(held.audioCodec)
                     Rlog.w(
                         TAG,
                         "Held foreground call auto-resumed after current call ended: " +
-                            "heldCallId=$heldCallId endedCallId=$endedCallId",
+                            "heldCallId=$heldCallId endedCallId=$endedCallId requests=${requests.size}",
                     )
-                    onHeldForegroundCallAutoResumed?.invoke(Object(), extras)
+                    if (requests.isEmpty()) onHeldForegroundCallAutoResumed?.invoke(Object(), extras)
                 } else {
                     Rlog.w(
                         TAG,
@@ -4333,7 +4337,37 @@ fun onWfcDisabled(reason: String) {
                 "Could not send auto-resume re-INVITE after current call ended: " +
                     "heldCallId=$heldCallId endedCallId=$endedCallId",
             )
+            autoResume.end().forEach { it(false) }
         }
+    }
+
+    /**
+     * Telephony resumes a held call only after the user has hung up the other one. After a second
+     * call that failed, the first one would stay on hold until the user resumes it.
+     */
+    private fun resumeHeldCallAfterSecondCallFailed(endedCallId: String, reason: String) {
+        val held = heldForegroundCall ?: return
+        if (currentCall != null || pendingOutgoingInvite != null || pendingWaitingInvite != null) return
+        // Its dialog can take only one re-INVITE at a time, and the running one ends in a resume.
+        val heldCallId = held.callIdOrEmpty()
+        if (heldCallAutoResume?.isRunning(heldCallId) == true || callIdBeingHeldAgain == heldCallId) return
+        resumeHeldForegroundAfterCurrentCallEnded(held, endedCallId, reason)
+    }
+
+    @Volatile private var callIdBeingHeldAgain: String? = null
+
+    /** A new call began before the automatic resume was answered. */
+    private fun holdResumedCallAgain(callId: String) {
+        val held = heldForegroundCall?.takeIf { it.callIdOrNull() == callId } ?: return
+        callIdBeingHeldAgain = callId
+        val sent = sendHoldReinviteForCall(held) {
+            callIdBeingHeldAgain = null
+            // The new call may have failed meanwhile.
+            if (!outgoingCallSetupInProgress.get()) {
+                resumeHeldCallAfterSecondCallFailed(callId, "the newer call ended before the hold")
+            }
+        }
+        if (!sent) callIdBeingHeldAgain = null
     }
 
 
@@ -4896,6 +4930,7 @@ fun onWfcDisabled(reason: String) {
         }
     /** Call-ID of currentCall while telephony has it on hold. */
     @Volatile private var locallyHeldCallId: String? = null
+    @Volatile private var heldCallAutoResume: HeldCallAutoResume? = null
     private var pendingSwapHeldActiveCall: Call? = null
         set(value) {
             field = value
@@ -5006,6 +5041,10 @@ fun onWfcDisabled(reason: String) {
                     Object(),
                     "",
                     SipOutgoingCallConnectionLogs.postAnswerRtpTimeoutCancellationExtras(callId),
+                )
+                resumeHeldCallAfterSecondCallFailed(
+                    callId,
+                    SipOutgoingCallConnectionLogs.postAnswerRtpTimeoutReason(),
                 )
             } catch (t: Throwable) {
                 Rlog.e(TAG, SipOutgoingCallConnectionLogs.postAnswerRtpTimeoutFailedLog(callId), t)
@@ -5847,6 +5886,10 @@ fun onWfcDisabled(reason: String) {
         }
         try {
             onCancelledCall?.invoke(Object(), logReason, extras)
+            // A reconnect ends the held call.
+            if (reconnectReason == null) {
+                resumeHeldCallAfterSecondCallFailed(pendingCallId.orEmpty(), logReason)
+            }
         } finally {
             reconnectReason?.let { reconnectIms(it) }
         }
@@ -5875,6 +5918,7 @@ fun onWfcDisabled(reason: String) {
                 "callStartFailed" to "true",
             ),
         )
+        resumeHeldCallAfterSecondCallFailed(callId, reason)
     }
 
     private fun handleIncomingRingingTimeout(callId: String) {
@@ -6392,6 +6436,9 @@ fun onWfcDisabled(reason: String) {
                     csRetry = csRetry,
                 ),
             )
+            // Also with csRetry: telephony ends the held call and dials again only for a call with a
+            // higher priority, such as an emergency call.
+            resumeHeldCallAfterSecondCallFailed(failedCallId, "outgoing call failed: ${response.statusCode}")
             // The whole call failed, so drop that call-id
             return true
         }
@@ -6442,6 +6489,7 @@ fun onWfcDisabled(reason: String) {
             extras["csRetry"] = "true"
         }
         onCancelledCall?.invoke(Object(), "Alternative-Service", extras)
+        resumeHeldCallAfterSecondCallFailed(callId, "Alternative-Service ${alternative.action}")
         return true
     }
 
@@ -8520,7 +8568,11 @@ fun onWfcDisabled(reason: String) {
     }
 
 
-    private fun sendResumeReinviteForHeldCall(call: Call, onComplete: (Boolean) -> Unit): Boolean {
+    private fun sendResumeReinviteForHeldCall(
+        call: Call,
+        autoResume: Boolean = false,
+        onComplete: (Boolean) -> Unit,
+    ): Boolean {
         val callId = call.callIdOrEmpty()
         val resumeSdp = buildCallWaitingHoldSdp(call, holdDirection = "sendrecv")
         val headers = localDialogHeadersForRequest(call, SipMethod.INVITE) -
@@ -8562,16 +8614,31 @@ fun onWfcDisabled(reason: String) {
                         onComplete(false)
                         return@setResponseCallback true
                     }
+                    // Telephony did not ask for an automatic resume, so a new call can begin meanwhile.
+                    if (autoResume &&
+                        (currentCall != null || pendingOutgoingInvite != null ||
+                            outgoingCallSetupInProgress.get())
+                    ) {
+                        Rlog.w(TAG, "Another call began, keeping the resumed call on hold: callId=$callId")
+                        onComplete(false)
+                        holdResumedCallAgain(callId)
+                        return@setResponseCallback true
+                    }
+                    val held = clearHeldForegroundCall(
+                        callId = callId,
+                        closeRtpSocket = false,
+                        reason = "held foreground resumed",
+                    )
+                    if (held == null) {
+                        Rlog.w(TAG, "Held call ended while it was being resumed: callId=$callId")
+                        onComplete(false)
+                        return@setResponseCallback true
+                    }
                     sessionRefresher.updateFromHeaders(
                         callId = callId,
                         headers = response.headers,
                         localRefresher = "uac",
                     )
-                    val held = clearHeldForegroundCall(
-                        callId = callId,
-                        closeRtpSocket = false,
-                        reason = "held foreground resumed",
-                    ) ?: call
                     val resumedCall = callWithRtpFromLocalReinviteAnswer(
                         call = held,
                         response = response,
@@ -8665,8 +8732,8 @@ fun onWfcDisabled(reason: String) {
                                 "Call-waiting swap failed while resuming held call; restoring local slots: " +
                                     "activeCallId=$activeCallId heldCallId=$heldCallId",
                             )
+                            // The held call is still in its slot, unless it has ended meanwhile.
                             currentCall = active
-                            heldForegroundCall = held
                         }
                         onComplete(resumeSuccess)
                     }) {
@@ -8725,6 +8792,10 @@ fun onWfcDisabled(reason: String) {
                 onComplete(false)
                 return@thread
             }
+            if (heldCallAutoResume?.takeIf { it.callId == heldCallId }?.join(onComplete) == true) {
+                Rlog.w(TAG, "Held call is already being resumed: callId=$heldCallId")
+                return@thread
+            }
 
             val pendingSwapHeldActive = pendingSwapHeldActiveCall
             if (pendingSwapHeldActive != null) {
@@ -8776,7 +8847,7 @@ fun onWfcDisabled(reason: String) {
                 return@thread
             }
 
-            if (!sendResumeReinviteForHeldCall(held, onComplete)) {
+            if (!sendResumeReinviteForHeldCall(held, onComplete = onComplete)) {
                 onComplete(false)
             }
         }
