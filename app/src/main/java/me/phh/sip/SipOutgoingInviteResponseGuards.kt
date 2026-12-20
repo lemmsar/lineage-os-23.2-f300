@@ -3,6 +3,17 @@ package me.phh.sip
 import android.telephony.Rlog
 
 internal object SipOutgoingInviteResponseGuards {
+    /**
+     * A server that gets an INVITE twice sends its final answer twice. The second failure of a hold
+     * or resume re-INVITE, or of an INVITE that was sent again with other headers, finds its
+     * transaction gone and must not end the call. It has been ACKed by then.
+     */
+    fun isFailureOfOtherInvite(response: SipResponse, inviteCseqNumber: String?): Boolean {
+        if (response.statusCode < 300 || inviteCseqNumber == null) return false
+        val cseq = response.headers["cseq"]?.firstOrNull()?.trim()?.split(Regex("\\s+")) ?: return false
+        return cseq.getOrNull(1).equals("INVITE", ignoreCase = true) && cseq[0] != inviteCseqNumber
+    }
+
     fun shouldIgnoreStaleResponse(
         logTag: String,
         response: SipResponse,

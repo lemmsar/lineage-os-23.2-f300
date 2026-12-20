@@ -323,19 +323,66 @@ class SipHandler(
     private val dispatcher = SipDispatcher(
         TAG,
         userAgent = { userAgent },
-        onResponse = ::ackInviteNonSuccessResponse,
+        onResponse = { response ->
+            inviteRetransmitter.onResponse(response)
+            ackInviteNonSuccessResponse(response)
+        },
     )
     private val inviteNonSuccessAcks = SipOutgoingInviteNonSuccessAcks()
 
-    // Every INVITE goes out here so that a non-2xx final answer to it can still be ACKed.
+    private val inviteRetransmitter = SipInviteRetransmitter { delayMs, task ->
+        myHandler.postDelayed(task, delayMs)
+    }
+
+    /**
+     * Every INVITE goes out here, so that one lost over UDP is sent again and a non-2xx final
+     * answer can still be ACKed. [onTimeout] runs if nothing answers at all.
+     */
     private fun writeInvite(
         invite: SipRequest,
         label: String,
         writer: OutputStream = socket.gWriter(),
+        stillWanted: () -> Boolean = { true },
+        onTimeout: () -> Unit,
     ): Boolean {
         inviteNonSuccessAcks.remember(invite)
-        return writeSipBytesWithFlush(writer, label, invite.toByteArray())
+        val bytes = invite.toByteArray()
+        if (socket is SipConnectionUdp) {
+            inviteRetransmitter.start(
+                invite = invite,
+                resend = { elapsedMs ->
+                    Rlog.w(TAG, "No answer in ${elapsedMs}ms, sending again: $label")
+                    writeSipBytesWithFlush(writer, "$label retransmission", bytes)
+                },
+                onTimeout = {
+                    Rlog.w(TAG, "No answer within timer B (${SipInviteRetransmitter.TIMER_B_MS}ms): $label")
+                    onTimeout()
+                },
+            )
+        }
+        // A hang-up before start() found no retransmissions to stop, and its CANCEL is out already.
+        if (!stillWanted()) {
+            Rlog.w(TAG, "Not sending, the call has ended meanwhile: $label")
+            inviteRetransmitter.stop(invite.callIdOrEmpty())
+            return true
+        }
+        if (writeSipBytesWithFlush(writer, label, bytes)) return true
+        inviteRetransmitter.stop(invite.callIdOrEmpty())
+        return false
     }
+
+    /** Telephony waits for the result of a hold or a resume. */
+    private fun writeReinvite(
+        reinvite: SipRequest,
+        label: String,
+        callId: String,
+        cseqNumber: Int,
+        onComplete: (Boolean) -> Unit,
+    ): Boolean = writeInvite(reinvite, "$label callId=$callId") {
+        removeResponseCallback(callId, cseqNumber, SipMethod.INVITE)
+        onComplete(false)
+    }
+
     private val callSignalingKeepAlive = SipCallSignalingKeepAlive(
         tag = TAG,
         context = ctxt,
@@ -1287,6 +1334,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         callGeneration.incrementAndGet()
         prAckWaitTracker.clearAndNotifyAll()
         sessionRefresher.cancelAll("IMS reconnect")
+        inviteRetransmitter.stopAll()
         dispatcher.clearCallbacks()
         dispatcher.clearWriters()
         smsHandler.clearState("IMS reconnect")
@@ -4163,6 +4211,7 @@ fun onWfcDisabled(reason: String) {
         )
         heldForegroundCall = null
         if (closeRtpSocket) {
+            inviteRetransmitter.stop(heldCallId)
             dispatcher.removeWriterForCallId(heldCallId)
             sessionRefresher.cancel(heldCallId, reason)
             try { held.rtpSocket.close() } catch (t: Throwable) {
@@ -4299,6 +4348,7 @@ fun onWfcDisabled(reason: String) {
 
         val remoteMethodReason = SipRemoteDialogTermination.remoteMethodReason(request.method)
         sessionRefresher.cancel(callId, remoteMethodReason)
+        inviteRetransmitter.stop(callId)
         dispatcher.removeWriterForCallId(callId)
         if (currentCall?.outgoing == false) rememberTerminatedIncomingCall(callId, remoteMethodReason)
         val terminatedCall = currentCall
@@ -4497,7 +4547,13 @@ fun onWfcDisabled(reason: String) {
                 dualSimDebugContext = imsDualSimDebugContext(),
             ),
         )
-        if (!writeInvite(retryInvite, SipOutgoingInviteRetryPolicy.illegalSdpRetryWriteLabel())) {
+        if (!writeInvite(
+                retryInvite,
+                SipOutgoingInviteRetryPolicy.illegalSdpRetryWriteLabel(),
+                stillWanted = { !pending.cancelSent.get() },
+                onTimeout = { handleOutgoingCallSetupTimeout(pending.callId, "INVITE not answered") },
+            )
+        ) {
             failOutgoingCallSetup(
                 statusString = "IMS signaling transport unavailable",
                 logReason = "illegal-SDP INVITE retry write failed",
@@ -4554,7 +4610,13 @@ fun onWfcDisabled(reason: String) {
                 cseqNumber = retry.cseqNumber,
             ),
         )
-        if (!writeInvite(retryInvite, "session-timer INVITE retry callId=${pending.callId}")) {
+        if (!writeInvite(
+                retryInvite,
+                "session-timer INVITE retry callId=${pending.callId}",
+                stillWanted = { !pending.cancelSent.get() },
+                onTimeout = { handleOutgoingCallSetupTimeout(pending.callId, "INVITE not answered") },
+            )
+        ) {
             failOutgoingCallSetup(
                 statusString = "IMS signaling transport unavailable",
                 logReason = "session-timer INVITE retry write failed",
@@ -5397,6 +5459,7 @@ fun onWfcDisabled(reason: String) {
             ),
         )
         pendingOutgoingInvite = null
+        inviteRetransmitter.stop(pending.callId)
         if (closeRtpSocket && currentCall?.rtpSocket !== pending.rtpSocket) {
             try {
                 pending.rtpSocket.close()
@@ -5455,7 +5518,10 @@ fun onWfcDisabled(reason: String) {
 
     private fun sendByeForCall(call: Call) {
         val callId = call.callIdOrNull()
-        callId?.let { sessionRefresher.cancel(it, "local BYE") }
+        callId?.let {
+            sessionRefresher.cancel(it, "local BYE")
+            inviteRetransmitter.stop(it)
+        }
         val byeHeaders = localDialogHeadersForRequest(call, SipMethod.BYE)
         val bye = SipRemoteDialogTermination.byeRequest(
             remoteContact = call.remoteContact,
@@ -6877,7 +6943,21 @@ fun onWfcDisabled(reason: String) {
         sdp: ByteArray,
     ) {
         val prackedReliableProvisionals = mutableSetOf<String>()
+        var inviteCseq: String? = null
         setResponseCallback(outgoingInviteCallId) { response: SipResponse ->
+            // It changes when the INVITE is sent again with other headers, and stays after the answer.
+            pendingOutgoingInvite?.takeIf { it.callId == outgoingInviteCallId }?.let {
+                inviteCseq = SipRemoteDialogTermination.inviteCseqNumber(it.headers)
+            }
+            if (SipOutgoingInviteResponseGuards.isFailureOfOtherInvite(response, inviteCseq)) {
+                Rlog.w(
+                    TAG,
+                    "Ignoring the repeated failure of another INVITE of this call: " +
+                        "status=${response.statusCode} cseq=${response.headers["cseq"]} " +
+                        "inviteCseq=$inviteCseq callId=$outgoingInviteCallId",
+                )
+                return@setResponseCallback false
+            }
             handleOutgoingInviteResponse(
                 response = response,
                 outgoingInviteCallId = outgoingInviteCallId,
@@ -6894,12 +6974,12 @@ fun onWfcDisabled(reason: String) {
     }
 
 
-    private fun prepareInitialOutgoingInviteSendState(
+    private fun prepareInitialOutgoingInvite(
         msg: SipRequest,
         destination: String,
         rtpSocket: DatagramSocket,
         body: ByteArray,
-    ): InitialOutgoingInviteSendState {
+    ): InitialOutgoingInvitePreparedState {
         val prepared = SipOutgoingInviteInitialSend.prepare(
             msg = msg,
             destination = destination,
@@ -6908,11 +6988,12 @@ fun onWfcDisabled(reason: String) {
         )
         pendingOutgoingInvite = prepared.pendingInvite
         onOutgoingCallIdAssigned?.invoke(prepared.sendState.callId)
-        return prepared.sendState
+        return prepared
     }
 
 
     private fun writeInitialOutgoingInvite(
+        pending: PendingOutgoingInvite,
         msg: SipRequest,
         phoneNumber: String,
         normalizedPhoneNumber: String,
@@ -6932,7 +7013,19 @@ fun onWfcDisabled(reason: String) {
                 debugContext = { context -> imsDualSimDebugContext(context) },
                 send = { invite ->
                     val writer = mainSipWriterForOutbound("initial outgoing INVITE")
-                    if (!writeInvite(invite, "initial outgoing INVITE", writer)) {
+                    if (!writeInvite(
+                            invite,
+                            "initial outgoing INVITE",
+                            writer,
+                            stillWanted = { !pending.cancelSent.get() },
+                            onTimeout = {
+                                handleOutgoingCallSetupTimeout(
+                                    invite.callIdOrEmpty(),
+                                    "INVITE not answered",
+                                )
+                            },
+                        )
+                    ) {
                         throw IOException("initial outgoing INVITE write failed")
                     }
                 },
@@ -6986,7 +7079,7 @@ fun onWfcDisabled(reason: String) {
         val singtelStockOutgoingTargetUri = outgoingInviteRequestContext.targetUri
         val normalizedPhoneNumber = outgoingInviteRequestContext.normalizedPhoneNumber
 
-        val initialOutgoingInviteSendState = prepareInitialOutgoingInviteSendState(
+        val initialOutgoingInvite = prepareInitialOutgoingInvite(
             msg = msg,
             destination = singtelStockOutgoingTargetUri,
             rtpSocket = rtpSocket,
@@ -6995,10 +7088,11 @@ fun onWfcDisabled(reason: String) {
         registerInitialOutgoingInviteResponseCallback(
             sdpOffer = outgoingInviteSdpOffer,
             requestContext = outgoingInviteRequestContext,
-            sendState = initialOutgoingInviteSendState,
+            sendState = initialOutgoingInvite.sendState,
             rtpSocket = rtpSocket,
         )
         return writeInitialOutgoingInvite(
+            pending = initialOutgoingInvite.pendingInvite,
             msg = msg,
             phoneNumber = phoneNumber,
             normalizedPhoneNumber = normalizedPhoneNumber,
@@ -8179,7 +8273,7 @@ fun onWfcDisabled(reason: String) {
                 "localRtp=${call.rtpSocket.localAddress}:${call.rtpSocket.localPort} " +
                 "remote=${call.remoteContact}",
         )
-        if (!writeInvite(holdInvite, "call-waiting hold re-INVITE callId=$callId")) {
+        if (!writeReinvite(holdInvite, "call-waiting hold re-INVITE", callId, inviteCseq, onComplete)) {
             removeResponseCallback(callId, inviteCseq, SipMethod.INVITE)
             reconnectIms("call-waiting hold re-INVITE write failed")
             return false
@@ -8417,7 +8511,7 @@ fun onWfcDisabled(reason: String) {
                 "localRtp=${call.rtpSocket.localAddress}:${call.rtpSocket.localPort} " +
                 "remote=${call.remoteContact}",
         )
-        if (!writeInvite(resumeInvite, "current foreground resume re-INVITE callId=$callId")) {
+        if (!writeReinvite(resumeInvite, "current foreground resume re-INVITE", callId, inviteCseq, onComplete)) {
             removeResponseCallback(callId, inviteCseq, SipMethod.INVITE)
             reconnectIms("current foreground resume re-INVITE write failed")
             return false
@@ -8505,7 +8599,7 @@ fun onWfcDisabled(reason: String) {
                 "localRtp=${call.rtpSocket.localAddress}:${call.rtpSocket.localPort} " +
                 "remote=${call.remoteContact}",
         )
-        if (!writeInvite(resumeInvite, "call-waiting resume re-INVITE callId=$callId")) {
+        if (!writeReinvite(resumeInvite, "call-waiting resume re-INVITE", callId, inviteCseq, onComplete)) {
             removeResponseCallback(callId, inviteCseq, SipMethod.INVITE)
             reconnectIms("call-waiting resume re-INVITE write failed")
             return false
