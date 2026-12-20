@@ -15,7 +15,8 @@ SELinux is enforcing.
 
 **Known issues**
 - VoLTE: SK Telecom only; emergency calls go over CS; no SRVCC (a call drops when the phone leaves
-  LTE); no video or Wi-Fi calling.
+  LTE); no video or Wi-Fi calling. In the tests SKT refused every second outgoing call during a
+  call; the first call goes on.
 - Rear camera: every video size but 1920x1080 drops to 20 fps in dim light (the sensor's binned
   4:3 mode).
 - No Google Play system updates: LineageOS builds the mainline modules (APEXes) from source and
@@ -24,9 +25,7 @@ SELinux is enforcing.
 - /metadata is a tmpfs (the phone has no metadata partition): feature flag overrides and the boot
   reason history are lost at reboot.
 - Skipping the setup wizard leaves mobile data and assisted GPS off.
-- Wi-Fi hotspot: no WPA3 (the Wi-Fi chip cannot run a hotspot with it). An app that asks for a
-  5 GHz only hotspot gets an error, because the driver cannot set the hotspot's country; the 5 GHz
-  choice in Settings works.
+- Wi-Fi hotspot: no WPA3 (the Wi-Fi chip cannot run a hotspot with it).
 - GPS: since the GPS week rollover the modem rejects XTRA data and the ROM injects no time, so
   without mobile data (no SUPL) the first fix is a cold start
   ([gps.md](docs/gps.md#gps-week-rollover)).

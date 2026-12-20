@@ -12,8 +12,8 @@ only network this ROM configures.
 | Outgoing calls | over VoLTE: two-way audio |
 | Incoming calls | over VoLTE, also after hours of idle, without keep-alives: two-way audio |
 | SMS | over CS (SGs), both ways; SMS over IMS is off for SKT |
-| A second call during a VoLTE call | works |
-| Hold and resume | works, also after a second outgoing call that was refused |
+| A second call during a VoLTE call | a second outgoing call was refused by SKT in every test (603); the first call then resumes by itself |
+| Hold and resume | works |
 | VoLTE switch off | de-REGISTER; incoming calls then come over 3G |
 | Emergency calls | CS only, by configuration |
 | Video calling, Wi-Fi calling | not available |
@@ -53,7 +53,9 @@ The f300 commits on `phhims`:
 - the VoIP audio mode for every call;
 - the serving LTE cell in `P-Access-Network-Info` of the REGISTER;
 - SIP fixes: each UDP datagram parsed as one message, non-2xx final answers to our INVITEs
-  acknowledged, the authenticated REGISTER resent over UDP, stale reconnect retries dropped;
+  acknowledged, the authenticated REGISTER and unanswered INVITEs resent over UDP (RFC 3261 timers A
+  and B), stale reconnect retries dropped;
+- a call on hold resumes by itself when the second call fails or the other side ends it;
 - AMR in both RFC 4867 payload formats (bandwidth-efficient and octet-aligned), offered,
   received and sent;
 - a P-CSCF from the carrier policy (`pcscf_address`) when the network gives none in PCO;
@@ -100,6 +102,9 @@ the CarrierConfig values in `rro_overlays/CarrierConfigOverlay` of the device tr
   of the first registration is rejected (500 `ABSF-3/ARC:SPI DUPLICATED`). The periodic refresh
   registers again on new SAs; telephony keeps the registration meanwhile, and during a call the
   refresh waits for the end of the call.
+- **A lost REGISTER.** PhhIms waits 32 seconds (timer F) for the answer to the first, unprotected
+  REGISTER, or two seconds after its sockets were closed, and then retries with a growing delay
+  from 30 seconds. It does not send that REGISTER again in between.
 - **Registration of one hour** (`Expires: 3600`). PhhIms refreshes on a 50 minute alarm; the stock
   client's 600 s would lapse in between.
 - **SMS over CS.** SKT answers a SIP MESSAGE with 500 and delivers incoming SMS over SGs:
