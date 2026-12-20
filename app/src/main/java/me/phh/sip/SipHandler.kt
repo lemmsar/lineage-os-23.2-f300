@@ -2261,17 +2261,29 @@ fun onWfcDisabled(reason: String) {
 
 
     var abandonnedBecauseOfNoPcscf = false
-    @Synchronized
+
+    /**
+     * The answer to a REGISTER sent without protection, or null after a retry was scheduled. The
+     * wait has a limit: the reconnect worker runs it, and every later reconnect waits for its end.
+     */
+    private fun readPlainRegisterReplyOrRetry(label: String): SipMessage? = readRegisterReplyOrRetry(
+        readFailureLog = "$label response read failed, aborting SIP",
+        readFailureReason = "$label response read failed",
+        noResponseLog = "$label got EOF/no response, aborting SIP",
+        noResponseReason = "$label got EOF/no response",
+        timeoutMs = registerReplyTimeoutMs(plainSocket),
+        readReply = { readPlainRegisterReply(plainSocket) },
+    )
 
     private fun readPlainRegisterReply(plainSocket: SipConnection): SipMessage? {
-        return if (plainSocket is SipConnectionTcp) {
-            plainSocket.gReader().parseMessage()
-        } else {
-            // In some IMS servers, in UDP send mode, message might come back to plainSocket or to serverSocketUdp
-            if (select(listOf(serverSocketUdp.getChannel(), plainSocket.getChannel())) == 0)
-                serverSocketUdp.gReader().parseMessage()
-            else
-                plainSocket.gReader().parseMessage()
+        if (plainSocket is SipConnectionTcp) return plainSocket.gReader().parseMessage()
+
+        // In some IMS servers, in UDP send mode, message might come back to plainSocket or to serverSocketUdp
+        val channels = listOf(serverSocketUdp.getChannel(), plainSocket.getChannel())
+        return when (selectUntilClosed(channels, SipNonInviteRetransmitTimer.TIMER_F_MS, closeCheckMs = 2_000L)) {
+            0 -> serverSocketUdp.gReader().parseMessage()
+            1 -> plainSocket.gReader().parseMessage()
+            else -> null
         }
     }
 
@@ -2515,8 +2527,8 @@ fun onWfcDisabled(reason: String) {
 
 
     // Over UDP timer F ends the wait; the read timeout only backs it up.
-    private fun authenticatedRegisterReplyTimeoutMs(): Long =
-        if (socket is SipConnectionUdp) {
+    private fun registerReplyTimeoutMs(connection: SipConnection): Long =
+        if (connection is SipConnectionUdp) {
             SipNonInviteRetransmitTimer.TIMER_F_MS + SipNonInviteRetransmitTimer.T2_MS
         } else {
             REGISTER_REPLY_TIMEOUT_MS
@@ -2737,7 +2749,8 @@ fun onWfcDisabled(reason: String) {
                 )
                 register(plainSocket.gWriter())
 
-                val resyncReply = readPlainRegisterReply(plainSocket)
+                val resyncReply =
+                    readPlainRegisterReplyOrRetry("AKA AUTS resynchronization REGISTER") ?: return null
                 Rlog.d(TAG, "Received after AKA AUTS resynchronization $resyncReply")
                 if (resyncReply !is SipResponse || resyncReply.statusCode != 401) {
                     Rlog.w(TAG, "Didn't get expected 401 after AKA AUTS resynchronization, aborting")
@@ -2807,7 +2820,7 @@ fun onWfcDisabled(reason: String) {
             readFailureReason = "Canonical REGISTER realm retry response read failed",
             noResponseLog = "Canonical REGISTER realm retry got EOF/no response, aborting SIP",
             noResponseReason = "Canonical REGISTER realm retry got EOF/no response",
-            timeoutMs = authenticatedRegisterReplyTimeoutMs(),
+            timeoutMs = registerReplyTimeoutMs(socket),
             readReply = { readAuthenticatedRegisterReply() },
         ) ?: return
 
@@ -2907,7 +2920,7 @@ fun onWfcDisabled(reason: String) {
             readFailureReason = "Authenticated SIP REGISTER response read failed",
             noResponseLog = "Authenticated SIP REGISTER got EOF/no response, aborting SIP",
             noResponseReason = "Authenticated SIP REGISTER got EOF/no response",
-            timeoutMs = authenticatedRegisterReplyTimeoutMs(),
+            timeoutMs = registerReplyTimeoutMs(socket),
             readReply = { readAuthenticatedRegisterReply() },
         ) ?: return
         Rlog.d(TAG, "Received $regReply")
@@ -2950,7 +2963,7 @@ fun onWfcDisabled(reason: String) {
 
     private fun readPlainRegisterChallenge(): PlainRegisterChallengeResult? {
         val plainRegReply = requirePlainRegisterChallengeResponse(
-            readPlainRegisterReply(plainSocket),
+            readPlainRegisterReplyOrRetry("Initial SIP REGISTER") ?: return null,
         ) ?: return null
 
         val registerChallenge = SipRegisterChallengeParser.parse(
