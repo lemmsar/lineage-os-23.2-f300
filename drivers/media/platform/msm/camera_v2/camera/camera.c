@@ -593,6 +593,10 @@ static int camera_v4l2_open(struct file *filep)
 		goto vb2_q_fail;
 	}
 	if (!atomic_read(&pvdev->opened)) {
+		rc = msm_wait_for_server(MSM_POST_EVT_TIMEOUT);
+		if (rc < 0)
+			goto server_fail;
+
 		pm_stay_awake(&pvdev->vdev->dev);
 
 		/* create a new session when first opened */
@@ -644,6 +648,7 @@ command_ack_q_fail:
 	msm_destroy_session(pvdev->vdev->num);
 session_fail:
 	pm_relax(&pvdev->vdev->dev);
+server_fail:
 	camera_v4l2_vb2_q_release(filep);
 vb2_q_fail:
 	camera_v4l2_fh_release(filep);

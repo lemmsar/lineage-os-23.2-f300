@@ -40,6 +40,10 @@ static struct msm_queue_head *msm_session_q;
 static struct v4l2_fh  *msm_eventq;
 spinlock_t msm_eventq_lock;
 
+/* set while the imaging server is subscribed to new sessions */
+static bool msm_server_ready;
+static DECLARE_WAIT_QUEUE_HEAD(msm_server_wait);
+
 static struct pid *msm_pid;
 spinlock_t msm_pid_lock;
 
@@ -640,7 +644,29 @@ static int msm_unsubscribe_event(struct v4l2_fh *fh,
 static int msm_subscribe_event(struct v4l2_fh *fh,
 	struct v4l2_event_subscription *sub)
 {
-	return v4l2_event_subscribe(fh, sub, 5);
+	int rc = v4l2_event_subscribe(fh, sub, 5);
+
+	if (!rc && sub->type == MSM_CAMERA_V4L2_EVENT_TYPE &&
+			sub->id == MSM_CAMERA_NEW_SESSION) {
+		msm_server_ready = true;
+		wake_up_all(&msm_server_wait);
+	}
+	return rc;
+}
+
+/*
+ * The imaging server opens its queue, sets up its modules and only then
+ * subscribes. An event that is posted before that is lost, and
+ * msm_post_event() kills the caller when no answer comes.
+ */
+int msm_wait_for_server(int timeout)
+{
+	if (wait_event_timeout(msm_server_wait, msm_server_ready,
+			msecs_to_jiffies(timeout)))
+		return 0;
+
+	pr_err("%s: the imaging server is not running\n", __func__);
+	return -ENODEV;
 }
 
 static const struct v4l2_ioctl_ops g_msm_ioctl_ops = {
@@ -783,6 +809,9 @@ static int msm_close(struct file *filep)
 	struct msm_video_device *pvdev = video_drvdata(filep);
 	struct msm_sd_close_ioctl sd_close;
 	struct msm_sd_subdev *msm_sd;
+
+	/* a camera that is opened now has to wait for the next server */
+	msm_server_ready = false;
 
 	/*stop all hardware blocks immediately*/
 	if (!list_empty(&msm_v4l2_dev->subdevs))
