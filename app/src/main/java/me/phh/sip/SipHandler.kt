@@ -842,7 +842,8 @@ private val smsHandler = SipSmsHandler(
         // cleanup makes Telecom show a held/background call that SipHandler can
         // no longer terminate by Call-ID. Full resets such as IMS reconnect
         // clear heldForegroundCall explicitly.
-        runDeferredImsReconnectAfterCallTerminalState(reason)
+        // A reconnect would drop the held call too; its own end runs the deferred one.
+        if (!hasPreservedHeldCall) runDeferredImsReconnectAfterCallTerminalState(reason)
     }
 
     private fun writeSipBytes(writer: OutputStream, bytes: ByteArray, label: String): Boolean {
