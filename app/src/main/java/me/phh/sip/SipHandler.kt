@@ -1308,6 +1308,10 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
     private fun clearCallAndCallbackStateForReconnect() {
         val waitingCallId = pendingWaitingInvite?.callId
         val answered = callStarted.get()
+        // Its INVITE gets no answer any more. A call() without one yet reports its own failure.
+        val droppedSetup = pendingOutgoingInvite
+            ?.takeIf { !answered && !it.cancelSent.get() }
+            ?.let { outgoingCallSetupFailureForImsNetworkLoss() }
         stopCallRuntime("IMS reconnect")
         incomingFinalResponseSent.set(false)
         incomingAcceptedAwaitingAck.set(false)
@@ -1316,11 +1320,12 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         val droppedCall = currentCall
         currentCall = null
         closeRtpSocketOfEndedCall(droppedCall)
-        closeRtpSocketOfEndedCall(pendingSwapHeldActiveCall)
+        val droppedSwapCall = pendingSwapHeldActiveCall
         pendingSwapHeldActiveCall = null
+        closeRtpSocketOfEndedCall(droppedSwapCall)
         val droppedHeldCall = clearHeldForegroundCall(reason = "IMS reconnect")
-        // Outgoing calls still being set up fall back to CS on their own; end the rest in telephony.
-        val endedCallIds = listOfNotNull(droppedCall, droppedHeldCall)
+        // An outgoing call that is still being set up falls back to CS below; end the rest here.
+        val endedCallIds = listOfNotNull(droppedCall, droppedSwapCall, droppedHeldCall)
             .filter { !it.outgoing || answered || it.outgoingConnectedNotified.get() }
             .mapNotNull { call -> call.callIdOrNull()?.let { it to call } }
             .distinctBy { it.first }
@@ -1338,6 +1343,7 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
                 )
                 callId
             }
+        droppedSetup?.let { endCallInTelephonyAfterImsDrop("outgoing call setup", it["call-id"].orEmpty(), it) }
         waitingCallId?.takeIf { it !in endedCallIds }?.let { callId ->
             endCallInTelephonyAfterImsDrop(
                 "waiting call",
