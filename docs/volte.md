@@ -102,6 +102,9 @@ the CarrierConfig values in `rro_overlays/CarrierConfigOverlay` of the device tr
   of the first registration is rejected (500 `ABSF-3/ARC:SPI DUPLICATED`). The periodic refresh
   registers again on new SAs; telephony keeps the registration meanwhile, and during a call the
   refresh waits for the end of the call.
+- **A lost REGISTER.** PhhIms waits 32 seconds (timer F) for the answer to the first, unprotected
+  REGISTER, or two seconds after its sockets were closed, and then retries with a growing delay
+  from 30 seconds. It does not send that REGISTER again in between.
 - **Registration of one hour** (`Expires: 3600`). PhhIms refreshes on a 50 minute alarm; the stock
   client's 600 s would lapse in between.
 - **SMS over CS.** SKT answers a SIP MESSAGE with 500 and delivers incoming SMS over SGs:

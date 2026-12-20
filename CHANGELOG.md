@@ -10,6 +10,11 @@ The F300 changes below on the LineageOS 23.2 tree of 23.2-20261217.
   no answer at all ends with an error after 32 seconds instead of staying at "Dialing".
 - VoLTE: with two calls, one no longer disturbs the other: a late message about a call that has
   ended, or a registration refresh that was due, could end the other call or silence it (#59).
+- VoLTE: the registration comes back by itself after a lost packet. The phone registers again every
+  50 minutes; when the first packet of that got lost, or the network went away at that moment, VoLTE
+  stayed off until a reboot, and calls went over 3G (#61).
+- VoLTE: each of these registrations left a thread behind. There is room for 64, so after about two
+  days without a reboot the phone app could have stopped receiving (#61).
 - Wi-Fi hotspot: an app can ask for a hotspot on 5 GHz only. The Wi-Fi driver had no command to set
   the hotspot's country, which Android requires for that (#57).
 - Camera: after a crash of the camera service the cameras are back after one restart. The service
