@@ -24,7 +24,7 @@ internal class ImsReconnectController(
     )
 
     private val reconnecting = AtomicBoolean(false)
-    private val reconnectRetryScheduled = AtomicBoolean(false)
+    // The latest retry holds it; taking a new one drops a retry that still waits.
     private val retryToken = AtomicInteger(0)
     private val failureCount = AtomicInteger(0)
     private val generation = AtomicInteger(0)
@@ -38,7 +38,6 @@ internal class ImsReconnectController(
         failureCount.set(0)
         // A pending retry from an earlier failure must not tear this registration down.
         retryToken.incrementAndGet()
-        reconnectRetryScheduled.set(false)
     }
 
     fun invalidatePendingReconnects(reason: String) {
@@ -65,10 +64,7 @@ internal class ImsReconnectController(
         }
 
         val retryGeneration = generation.get()
-        if (!reconnectRetryScheduled.compareAndSet(false, true)) {
-            Rlog.w(tag, "IMS reconnect retry already scheduled, ignore: $reason")
-            return
-        }
+        // A retry that still waits may be for a network that is gone, and then does nothing.
         val token = retryToken.incrementAndGet()
 
         thread {
@@ -77,13 +73,9 @@ internal class ImsReconnectController(
                 Thread.sleep(delayMs)
 
                 if (retryToken.get() != token) {
-                    Rlog.w(tag, "Dropping IMS reconnect retry, registered since: $reason")
+                    Rlog.w(tag, "Dropping IMS reconnect retry, registered or failed again since: $reason")
                     return@thread
                 }
-
-                // Clear before reconnectIms(), so a failed retry may schedule the next
-                // backoff attempt.
-                reconnectRetryScheduled.set(false)
 
                 val activeNetwork = currentNetwork()
                 if (stopped || retryGeneration != generation.get() || activeNetwork != retryNetwork) {
@@ -99,10 +91,6 @@ internal class ImsReconnectController(
                 reconnectIms("retry after failed SIP connect: $reason", retryNetwork, delayMs = 0L)
             } catch (t: Throwable) {
                 Rlog.e(tag, "IMS reconnect retry failed to start: $reason", t)
-            } finally {
-                if (retryToken.get() == token) {
-                    reconnectRetryScheduled.set(false)
-                }
             }
         }
     }
