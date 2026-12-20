@@ -68,10 +68,12 @@ The wrapper aborts the provider when a vendor call does not return (20 s for
 `take_picture`, 10 s otherwise), init restarts the provider and the camera daemon, and
 cameraserver reports `DEAD_OBJECT` to the app instead of aborting. Untested.
 
-After any restart of the provider the camera can stay closed for 5 to 15 s. The provider opens the
-sensors before the camera daemon listens, and LG's recovery code in the kernel (`msm_post_event`)
-kills a process whose request got no answer in 5 s. init then starts both again, one to three times
-in the tests.
+LG's recovery code in the kernel (`msm_post_event`) kills a process whose request to the camera
+daemon got no answer in 5 s. init starts the provider and the daemon together, and the daemon sets
+up its modules, about 0.3 s, before it listens. The first open of a camera therefore waits in the
+kernel until the daemon listens (`msm_wait_for_server`, at most 5 s). Without that wait, init
+started both up to six times after a restart of the provider, and the cameras were back after up to
+27 s instead of about 1 s.
 
 ```sh
 adb shell dumpsys media.camera | grep -E "CONNECT|DISCONNECT|DIED|EVICT|preview-fps|video-size"

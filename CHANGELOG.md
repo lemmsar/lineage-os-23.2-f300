@@ -1,5 +1,21 @@
 # Changelog
 
+## 23.2-20261220 (security patch 2026-12-01)
+
+The F300 changes below on the LineageOS 23.2 tree of 23.2-20261217.
+
+- VoLTE: when the network refuses a second call, the first call resumes by itself. Until now it
+  stayed on hold until Resume was tapped.
+- VoLTE: a call request that gets lost on the way to the network is sent again, and a call that gets
+  no answer at all ends with an error after 32 seconds instead of staying at "Dialing".
+- VoLTE: with two calls, one no longer disturbs the other: a late message about a call that has
+  ended, or a registration refresh that was due, could end the other call or silence it (#59).
+- Wi-Fi hotspot: an app can ask for a hotspot on 5 GHz only. The Wi-Fi driver had no command to set
+  the hotspot's country, which Android requires for that (#57).
+- Camera: after a crash of the camera service the cameras are back after one restart. The service
+  was often started before the camera daemon was ready and was then stopped again, up to five times,
+  and the cameras stayed away for up to 27 seconds (#57).
+
 ## 23.2-20261217 (security patch 2026-12-01)
 
 The F300 changes below on the LineageOS 23.2 tree of 23.2-20261209, and the two LineageOS changes
