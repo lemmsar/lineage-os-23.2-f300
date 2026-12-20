@@ -4,6 +4,7 @@ package me.phh.sip
 import android.net.IpSecManager
 import android.net.IpSecTransform
 import android.net.Network
+import android.os.SystemClock
 import android.telephony.Rlog
 import java.io.FileDescriptor
 import java.io.OutputStream
@@ -74,7 +75,7 @@ private fun udpReceivePacket() =
 
 private fun receiveSipDatagram(socket: DatagramSocket, packet: DatagramPacket): ByteArray =
     synchronized(packet) {
-        select(listOf(socket.channel))
+        selectUntilClosed(listOf(socket.channel))
         // The socket adaptor shrinks packet.length to each datagram: reset it or later ones get cut.
         packet.length = packet.data.size
         socket.receive(packet)
@@ -675,8 +676,32 @@ class SipConnectionUdpProtectedClient(
 }
 
 /**
+ * Like [select], but notices a channel that is closed during the wait: closing does not wake a
+ * select(). Throws [java.nio.channels.ClosedChannelException] at most [closeCheckMs] after it.
+ */
+internal fun selectUntilClosed(
+    channels: List<SelectableChannel>,
+    timeoutMs: Long = 0L,
+    closeCheckMs: Long = 30_000L,
+    // Runs on in suspend, as for the other SIP timers.
+    nowMs: () -> Long = SystemClock::elapsedRealtime,
+): Int {
+    val startMs = nowMs()
+    while (true) {
+        var waitMs = closeCheckMs
+        if (timeoutMs > 0L) {
+            waitMs = minOf(waitMs, timeoutMs - (nowMs() - startMs))
+            if (waitMs <= 0L) return -1
+        }
+        val ready = select(channels, waitMs)
+        if (ready != -1 || Thread.currentThread().isInterrupted) return ready
+    }
+}
+
+/**
  * The index of a readable channel in [channels], or -1 if none is readable when the wait ends:
- * after [timeoutMs], or early on an interrupt. A [timeoutMs] of 0 waits without limit.
+ * after [timeoutMs], or early on an interrupt. A [timeoutMs] of 0 waits without limit, even when
+ * a channel is closed meanwhile; after a wait with a limit a closed channel throws.
  */
 fun select(channels: List<SelectableChannel>, timeoutMs: Long = 0L): Int {
     var returnValue = -1
