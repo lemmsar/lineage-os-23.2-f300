@@ -277,6 +277,8 @@ internal object SipUpdateRtpEndpointConnector {
         requestCallId: String,
         logTag: String,
     ) {
+        // The RTP socket of an incoming call stays unconnected; see SipIncomingInviteDialogSetup.
+        if (!call.outgoing) return
         try {
             if (!call.rtpSocket.isConnected ||
                 call.rtpSocket.inetAddress != rtpRemoteAddr ||

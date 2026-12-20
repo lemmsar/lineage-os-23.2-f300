@@ -8407,6 +8407,7 @@ fun onWfcDisabled(reason: String) {
                 logTag = TAG,
                 respSdp = respSdp,
                 rtpSocket = call.rtpSocket,
+                outgoingCall = call.outgoing,
             )
             call.copy(
                 rtpRemoteAddr = endpoint.rtpRemoteAddr,

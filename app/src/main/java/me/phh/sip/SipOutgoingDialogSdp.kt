@@ -462,6 +462,7 @@ internal object SipOutgoingDialogSdp {
         logTag: String,
         respSdp: List<String>,
         rtpSocket: DatagramSocket,
+        outgoingCall: Boolean = true,
     ): OutgoingDialogRtpEndpoint {
         fun sdpElement(command: String): String? {
             val v = respSdp.firstOrNull { it.startsWith("$command=")} ?: return null
@@ -472,7 +473,10 @@ internal object SipOutgoingDialogSdp {
         val rtpRemoteAddr = InetAddress.getByName(sdpElement("c")!!.split(" ")[2])
         val rtpRemotePortInt = rtpRemotePort.toInt()
         try {
-            if (!rtpSocket.isConnected || rtpSocket.inetAddress != rtpRemoteAddr || rtpSocket.port != rtpRemotePortInt) {
+            // The RTP socket of an incoming call stays unconnected; see SipIncomingInviteDialogSetup.
+            if (outgoingCall &&
+                (!rtpSocket.isConnected || rtpSocket.inetAddress != rtpRemoteAddr || rtpSocket.port != rtpRemotePortInt)
+            ) {
                 rtpSocket.connect(rtpRemoteAddr, rtpRemotePortInt)
                 Rlog.d(logTag, "Outgoing RTP socket connected to ${rtpRemoteAddr}:${rtpRemotePortInt} local=${rtpSocket.localAddress}:${rtpSocket.localPort}")
             }
