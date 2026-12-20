@@ -782,6 +782,10 @@ private val smsHandler = SipSmsHandler(
         }, LOCAL_BYE_ANSWER_TIMEOUT_MS + 500L)
     }
 
+    /** A call on hold keeps the audio mode after the other call; its own end restores the mode. */
+    private fun hasCallOnHold(): Boolean =
+        heldForegroundCall != null || pendingSwapHeldActiveCall != null
+
     /** Nothing else restores the audio mode when a call ends on hold and no other call is left. */
     private fun restoreAudioModeAfterHeldCallEnded(endedCallId: String) {
         val otherCall = sequenceOf(currentCall, heldForegroundCall, pendingSwapHeldActiveCall)
@@ -1331,6 +1335,14 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         }
         clearPendingWaitingInvite(reason = "IMS reconnect")
         clearPendingOutgoingInvite(closeRtpSocket = true, reason = "IMS reconnect")
+        // stopCallRuntime and the media threads keep the mode while a call is on hold.
+        if (droppedHeldCall != null) {
+            SipAudioModeRestorer.restoreAfterImsCall(
+                logTag = TAG,
+                context = ctxt,
+                reason = "held call dropped by IMS reconnect",
+            )
+        }
         callGeneration.incrementAndGet()
         prAckWaitTracker.clearAndNotifyAll()
         sessionRefresher.cancelAll("IMS reconnect")
@@ -3873,6 +3885,11 @@ fun onWfcDisabled(reason: String) {
         val currentCallId = call?.callIdOrNull()
         Rlog.d(TAG, SipAckHandling.receivedLog(callId, currentCallId, call?.outgoing))
         if (call != null && !call.outgoing && currentCallId == callId) {
+            if (locallyHeldCallId == callId && !incomingAcceptedAwaitingAck.get()) {
+                // It confirms a re-INVITE of the other side. The resume starts the media again.
+                Rlog.d(TAG, "ACK for a call on local hold; its media stays stopped: callId=$callId")
+                return SipAckHandling.okStatus()
+            }
             callStarted.set(true)
             incomingAcceptedAwaitingAck.set(false)
 
@@ -4826,6 +4843,7 @@ fun onWfcDisabled(reason: String) {
             generation = generation,
             totalPacketsSent = rtpSequenceNumber.get(),
             previousAudioMode = prevAudioMode,
+            hasCallOnHold = ::hasCallOnHold,
         )
     }
 
@@ -7391,6 +7409,7 @@ fun onWfcDisabled(reason: String) {
                 playoutBuffers = downlinkPlayoutBuffers,
                 playoutThread = downlinkPlayoutThread,
                 previousAudioMode = prevDecodeAudioMode,
+                hasCallOnHold = ::hasCallOnHold,
             )
             throw t
         }
@@ -7465,6 +7484,7 @@ fun onWfcDisabled(reason: String) {
                         generation = gen,
                         receivedCount = receivedCount,
                         previousAudioMode = runtime.previousAudioMode,
+                        hasCallOnHold = ::hasCallOnHold,
                     )
                 }
             }

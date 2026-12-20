@@ -45,6 +45,7 @@ internal object SipDownlinkAudioCleanup {
         playoutBuffers: SipDownlinkPcmPlayoutBuffers?,
         playoutThread: Thread?,
         previousAudioMode: Int,
+        hasCallOnHold: () -> Boolean,
     ) {
         val decoderStopped = decoderWorker?.stop() ?: true
         playoutBuffers?.running?.set(false)
@@ -77,12 +78,16 @@ internal object SipDownlinkAudioCleanup {
             }
         }
 
-        SipAudioModeRestorer.restoreAfterImsCall(
-            logTag = logTag,
-            context = context,
-            reason = "downlink startup failure",
-            previousMode = previousAudioMode,
-        )
+        if (hasCallOnHold()) {
+            Rlog.i(logTag, "Keeping audio mode for the call on hold after a downlink startup failure")
+        } else {
+            SipAudioModeRestorer.restoreAfterImsCall(
+                logTag = logTag,
+                context = context,
+                reason = "downlink startup failure",
+                previousMode = previousAudioMode,
+            )
+        }
     }
 
     fun cleanup(
@@ -98,6 +103,7 @@ internal object SipDownlinkAudioCleanup {
         generation: Int,
         receivedCount: Int,
         previousAudioMode: Int,
+        hasCallOnHold: () -> Boolean,
     ) {
         val decoderStopped = decoderWorker.stop()
 
@@ -139,6 +145,8 @@ internal object SipDownlinkAudioCleanup {
                 "Skipping audio mode restore from stale decode media generation: " +
                     "callStopped=$stopped genMismatch=$genMismatch received=$receivedCount",
             )
+        } else if (hasCallOnHold()) {
+            Rlog.i(logTag, "Keeping audio mode for the call on hold: received=$receivedCount")
         } else {
             SipAudioModeRestorer.restoreAfterImsCall(
                 logTag = logTag,

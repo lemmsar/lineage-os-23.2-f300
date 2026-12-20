@@ -34,6 +34,7 @@ object SipUplinkAudioCleanup {
         generation: Int,
         totalPacketsSent: Int,
         previousAudioMode: Int,
+        hasCallOnHold: () -> Boolean,
     ) {
         Rlog.d(
             logTag,
@@ -64,6 +65,8 @@ object SipUplinkAudioCleanup {
                 "Skipping audio mode restore from stale encode media generation: " +
                     "callStopped=$stopped genMismatch=$genMismatch totalPacketsSent=$totalPacketsSent",
             )
+        } else if (hasCallOnHold()) {
+            Rlog.i(logTag, "Keeping audio mode for the call on hold: totalPacketsSent=$totalPacketsSent")
         } else if (!stopped) {
             // The microphone was given up, but the call still plays the other side.
             Rlog.i(logTag, "Keeping audio mode of the running call: totalPacketsSent=$totalPacketsSent")
