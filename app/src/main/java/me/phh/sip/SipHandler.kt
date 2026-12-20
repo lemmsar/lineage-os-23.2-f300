@@ -782,6 +782,16 @@ private val smsHandler = SipSmsHandler(
         }, LOCAL_BYE_ANSWER_TIMEOUT_MS + 500L)
     }
 
+    /** Its media threads stop or have stopped, and nothing else closes the socket. */
+    private fun closeRtpSocketOfEndedCall(call: Call?) {
+        if (call == null) return
+        try {
+            call.rtpSocket.close()
+        } catch (t: Throwable) {
+            Rlog.d(TAG, "Closing the RTP socket of an ended call failed: callId=${call.callIdOrNull()}", t)
+        }
+    }
+
     /** A call on hold keeps the audio mode after the other call; its own end restores the mode. */
     private fun hasCallOnHold(): Boolean =
         heldForegroundCall != null || pendingSwapHeldActiveCall != null
@@ -1305,6 +1315,8 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         terminatedIncomingCallIds.clear()
         val droppedCall = currentCall
         currentCall = null
+        closeRtpSocketOfEndedCall(droppedCall)
+        closeRtpSocketOfEndedCall(pendingSwapHeldActiveCall)
         pendingSwapHeldActiveCall = null
         val droppedHeldCall = clearHeldForegroundCall(reason = "IMS reconnect")
         // Outgoing calls still being set up fall back to CS on their own; end the rest in telephony.
@@ -1968,6 +1980,7 @@ fun onWfcDisabled(reason: String) {
         }
 
         if (callId != null && currentCall?.callIdOrNull() == callId) {
+            closeRtpSocketOfEndedCall(currentCall)
             currentCall = null
         }
         clearPendingOutgoingInvite(
@@ -3918,8 +3931,10 @@ fun onWfcDisabled(reason: String) {
                     callId,
                     SipRemoteDialogTermination.deferredLocalByeAfterAckReason(),
                 )
-            currentCall = null
-            runDeferredImsReconnectAfterBye()
+                callStopped.set(true)
+                currentCall = null
+                closeRtpSocketOfEndedCall(call)
+                runDeferredImsReconnectAfterBye()
             }
         }
         return SipAckHandling.okStatus()
@@ -4198,6 +4213,7 @@ fun onWfcDisabled(reason: String) {
         )
 
         rememberTerminatedIncomingCall(callId, SipRemoteDialogTermination.remoteCancelTerminationReason())
+        closeRtpSocketOfEndedCall(currentCall)
         currentCall = null
         clearPendingOutgoingInvite(
             callId,
@@ -4405,6 +4421,7 @@ fun onWfcDisabled(reason: String) {
         val terminatedCall = currentCall
         val heldToResume = heldForegroundCall?.takeIf { terminatedCall != null && isBye }
         currentCall = null
+        closeRtpSocketOfEndedCall(terminatedCall)
         clearPendingOutgoingInvite(callId, closeRtpSocket = false, reason = remoteMethodReason)
         val cancelExtras = SipRemoteDialogTermination.remoteEndExtras(
             logTag = TAG,
@@ -5050,6 +5067,7 @@ fun onWfcDisabled(reason: String) {
                     Rlog.w(TAG, SipOutgoingCallConnectionLogs.failedByeForNoMediaTimeoutLog(callId), t)
                 }
                 currentCall = null
+                closeRtpSocketOfEndedCall(activeCall)
                 clearPendingOutgoingInvite(
                     callId,
                     closeRtpSocket = false,
@@ -5228,6 +5246,7 @@ fun onWfcDisabled(reason: String) {
                         acceptedCallId,
                         SipIncomingInviteFinalResponses.finalResponseMissingAckTerminationReason(),
                     )
+                    closeRtpSocketOfEndedCall(currentCall)
                     currentCall = null
                     onCancelledCall?.invoke(
                         Object(),
@@ -5483,6 +5502,7 @@ fun onWfcDisabled(reason: String) {
             incomingAcceptedAwaitingAck.set(false)
             incomingHangupAfterAck.set(false)
             currentCall = null
+            closeRtpSocketOfEndedCall(call)
             onCancelledCall?.invoke(
                 Object(),
                 "",
@@ -5704,6 +5724,7 @@ fun onWfcDisabled(reason: String) {
                     SipRemoteDialogTermination.localHangupBeforeFinalAnswerReason(),
                 )
                 currentCall = null
+                closeRtpSocketOfEndedCall(call)
                 onCancelledCall?.invoke(
                     Object(),
                     "",
@@ -5760,6 +5781,7 @@ fun onWfcDisabled(reason: String) {
             closeRtpSocket = false,
             reason = SipRemoteDialogTermination.confirmedCallTerminatedReason(),
         )
+        closeRtpSocketOfEndedCall(call)
         onCancelledCall?.invoke(
             Object(),
             "",
@@ -6420,6 +6442,7 @@ fun onWfcDisabled(reason: String) {
             }
 
             if (activeCallId == failedCallId) {
+                closeRtpSocketOfEndedCall(currentCall)
                 currentCall = null
             }
             clearPendingOutgoingInvite(
