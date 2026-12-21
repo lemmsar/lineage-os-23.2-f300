@@ -1,0 +1,187 @@
+From b0c747012f527daf561194714bc4ebca069d6223 Mon Sep 17 00:00:00 2001
+From: Byeongho Kang <50691312+byeongho-kang@users.noreply.github.com>
+Date: Mon, 21 Dec 2026 09:32:16 +0900
+Subject: [PATCH] wifi_hal: free the state of a start that did not complete
+
+wifi_pre_initialize, which wifi_wait_for_driver_ready calls at each
+start of the legacy HAL, creates the netlink sockets on fixed ports and
+keeps them in halInfo until wifi_initialize takes it over. When the
+start failed in between, because the driver could not bring wlan0 up
+(for example after a failed firmware download), nothing freed halInfo.
+The next start could not bind its new sockets ("Could not connect
+handle"), so every later start failed too and Wi-Fi stayed off until
+the HAL process restarted.
+
+Free such a leftover state at the next wifi_pre_initialize. The failed
+exits of wifi_pre_initialize itself had the same problem: they could
+leave the command socket bound (when the debug socket failed), leaked
+the cleanup socket pair and the callback arrays, and left halInfo
+pointing at freed memory, which wifi_initialize then used after a
+NOT_AVAILABLE. Free everything there and clear halInfo.
+
+Change-Id: If2dee4a78460ce9c9daf70df0841993ade62be74
+---
+ bcmdhd/wifi_hal/wifi_hal.cpp | 52 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 52 insertions(+)
+
+diff --git a/bcmdhd/wifi_hal/wifi_hal.cpp b/bcmdhd/wifi_hal/wifi_hal.cpp
+index 2bbc818..3e8d8c7 100644
+--- a/bcmdhd/wifi_hal/wifi_hal.cpp
++++ b/bcmdhd/wifi_hal/wifi_hal.cpp
+@@ -99,6 +99,7 @@ static wifi_error wifi_get_supported_radio_combinations_matrix(wifi_handle handl
+ 		u32 max_size, u32* size, wifi_radio_combination_matrix *radio_combination_matrix);
+ 
+ static void wifi_cleanup_dynamic_ifaces(wifi_handle handle);
++static void internal_cleaned_up_handler(wifi_handle handle);
+ static wifi_error wifi_enable_tx_power_limits(wifi_interface_handle iface,
+         bool isEnable);
+ wifi_error wifi_get_cached_scan_results(wifi_interface_handle iface,
+@@ -404,6 +405,13 @@ wifi_check_valid_ota_version(wifi_interface_handle handle)
+ #endif // GOOGLE_WIFI_FW_CONFIG_VERSION_C_WRAPPER
+ 
+ hal_info *halInfo = NULL;
++/*
++ * halInfo was made by wifi_pre_initialize and not yet handed to wifi_initialize. When the start
++ * of the HAL fails in between (the driver cannot bring wlan0 up, for example after a failed
++ * firmware download), nothing frees it, and its netlink sockets keep their fixed ports.
++ */
++static bool halInfoPreInitialized = false;
++
+ wifi_error wifi_pre_initialize(void)
+ {
+     srand(getpid());
+@@ -417,6 +425,14 @@ wifi_error wifi_pre_initialize(void)
+ 
+     ALOGE("wifi_pre_initialize");
+     ALOGE("--- HAL version: %s ---\n", HAL_VERSION);
++    if (halInfoPreInitialized && halInfo != NULL) {
++        /* Without this the new sockets could not be bound, and Wi-Fi stayed off until the HAL
++         * process restarted. */
++        ALOGW("Freeing the state of an earlier start that did not complete");
++        internal_cleaned_up_handler((wifi_handle) halInfo);
++        halInfo = NULL;
++    }
++    halInfoPreInitialized = false;
+     halInfo = (hal_info *)malloc(sizeof(hal_info));
+     if (halInfo == NULL) {
+         ALOGE("Could not allocate hal_info");
+@@ -429,13 +445,17 @@ wifi_error wifi_pre_initialize(void)
+     if (socketpair(AF_UNIX, SOCK_STREAM, 0, halInfo->cleanup_socks) == -1) {
+         ALOGE("Could not create cleanup sockets");
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+ 
+     struct nl_sock *cmd_sock = wifi_create_nl_socket(WIFI_HAL_CMD_SOCK_PORT);
+     if (cmd_sock == NULL) {
+         ALOGE("Could not create handle");
++        close(halInfo->cleanup_socks[0]);
++        close(halInfo->cleanup_socks[1]);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+ 
+@@ -450,7 +470,11 @@ wifi_error wifi_pre_initialize(void)
+     debug_cmd_sock = wifi_create_nl_socket(WIFI_HAL_DEBUG_CMD_SOCK_PORT);
+     if (debug_cmd_sock == NULL) {
+         ALOGE("Could not create debug_cmd_sock");
++        nl_socket_free(cmd_sock);
++        close(halInfo->cleanup_socks[0]);
++        close(halInfo->cleanup_socks[1]);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+ 
+@@ -465,7 +489,10 @@ wifi_error wifi_pre_initialize(void)
+         ALOGE("Could not create handle");
+         nl_socket_free(cmd_sock);
+         nl_socket_free(debug_cmd_sock);
++        close(halInfo->cleanup_socks[0]);
++        close(halInfo->cleanup_socks[1]);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+ 
+@@ -483,7 +510,10 @@ wifi_error wifi_pre_initialize(void)
+         nl_socket_free(cmd_sock);
+         nl_socket_free(debug_cmd_sock);
+         nl_socket_free(event_sock);
++        close(halInfo->cleanup_socks[0]);
++        close(halInfo->cleanup_socks[1]);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+ 
+@@ -511,7 +541,12 @@ wifi_error wifi_pre_initialize(void)
+         nl_socket_free(cmd_sock);
+         nl_socket_free(debug_cmd_sock);
+         nl_socket_free(event_sock);
++        close(halInfo->cleanup_socks[0]);
++        close(halInfo->cleanup_socks[1]);
++        free(halInfo->event_cb);
++        free(halInfo->cmd);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+ 
+@@ -521,7 +556,12 @@ wifi_error wifi_pre_initialize(void)
+         nl_socket_free(cmd_sock);
+         nl_socket_free(event_sock);
+         nl_socket_free(debug_cmd_sock);
++        close(halInfo->cleanup_socks[0]);
++        close(halInfo->cleanup_socks[1]);
++        free(halInfo->event_cb);
++        free(halInfo->cmd);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_UNKNOWN;
+     }
+     halInfo->debug_nl80211_family_id = debug_nl80211_family_id;
+@@ -537,7 +577,12 @@ wifi_error wifi_pre_initialize(void)
+         nl_socket_free(debug_cmd_sock);
+         nl_socket_free(event_sock);
+         pthread_mutex_destroy(&halInfo->cb_lock);
++        close(halInfo->cleanup_socks[0]);
++        close(halInfo->cleanup_socks[1]);
++        free(halInfo->event_cb);
++        free(halInfo->cmd);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_NOT_AVAILABLE;
+     }
+ 
+@@ -550,7 +595,12 @@ wifi_error wifi_pre_initialize(void)
+         nl_socket_free(debug_cmd_sock);
+         nl_socket_free(event_sock);
+         pthread_mutex_destroy(&halInfo->cb_lock);
++        close(halInfo->cleanup_socks[0]);
++        close(halInfo->cleanup_socks[1]);
++        free(halInfo->event_cb);
++        free(halInfo->cmd);
+         free(halInfo);
++        halInfo = NULL;
+         return WIFI_ERROR_NOT_AVAILABLE;
+     }
+ 
+@@ -570,6 +620,7 @@ wifi_error wifi_pre_initialize(void)
+         }
+     }
+ 
++    halInfoPreInitialized = true;
+     return WIFI_SUCCESS;
+ }
+ 
+@@ -594,6 +645,7 @@ wifi_error wifi_initialize(wifi_handle *handle)
+     }
+ 
+     *handle = (wifi_handle) halInfo;
++    halInfoPreInitialized = false;
+     wlan0Handle = wifi_get_wlan_interface((wifi_handle)halInfo, ifaceHandles, numIfaceHandles);
+ 
+     if (wlan0Handle != NULL) {

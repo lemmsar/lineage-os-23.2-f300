@@ -53,8 +53,8 @@ The f300 commits on `phhims`:
 - the VoIP audio mode for every call;
 - the serving LTE cell in `P-Access-Network-Info` of the REGISTER;
 - SIP fixes: each UDP datagram parsed as one message, non-2xx final answers to our INVITEs
-  acknowledged, the authenticated REGISTER and unanswered INVITEs resent over UDP (RFC 3261 timers A
-  and B), stale reconnect retries dropped;
+  acknowledged, unanswered REGISTERs and INVITEs resent over UDP (RFC 3261 timers A, B, E and F) and
+  late copies of their answers skipped, stale reconnect retries dropped;
 - a call on hold resumes by itself when the second call fails or the other side ends it;
 - AMR in both RFC 4867 payload formats (bandwidth-efficient and octet-aligned), offered,
   received and sent;
@@ -102,9 +102,17 @@ the CarrierConfig values in `rro_overlays/CarrierConfigOverlay` of the device tr
   of the first registration is rejected (500 `ABSF-3/ARC:SPI DUPLICATED`). The periodic refresh
   registers again on new SAs; telephony keeps the registration meanwhile, and during a call the
   refresh waits for the end of the call.
-- **A lost REGISTER.** PhhIms waits 32 seconds (timer F) for the answer to the first, unprotected
-  REGISTER, or two seconds after its sockets were closed, and then retries with a growing delay
-  from 30 seconds. It does not send that REGISTER again in between.
+- **A lost REGISTER.** PhhIms sends a REGISTER again when its answer is late (timer E: after 0.5,
+  1.5, 3.5 seconds and then every 4), both the first, unprotected one and the one over IPsec. When
+  nothing answers within 32 seconds (timer F), or two seconds after its sockets were closed, it
+  retries with a growing delay from 30 seconds. With the answers to the first REGISTER dropped for
+  1.5 seconds on the phone, a re-registration took 64 seconds before and 4 now. SKT answers the
+  REGISTER over IPsec in about 0.56 seconds, so it often goes out a second time and gets two 200s;
+  the second one is ignored.
+- **Session timer of 900 seconds.** SKT puts `Session-Expires: 900` in the INVITEs of incoming
+  calls. PhhIms answers it in the 200 OK (`refresher=uac` when the caller supports the timer), and
+  the network then refreshes with an UPDATE every 450 seconds. Without that answer nobody refreshed
+  and the network released incoming calls at 15 minutes, without a BYE to the phone.
 - **Registration of one hour** (`Expires: 3600`). PhhIms refreshes on a 50 minute alarm; the stock
   client's 600 s would lapse in between.
 - **SMS over CS.** SKT answers a SIP MESSAGE with 500 and delivers incoming SMS over SGs:
