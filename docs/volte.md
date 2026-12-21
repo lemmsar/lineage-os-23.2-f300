@@ -109,6 +109,10 @@ the CarrierConfig values in `rro_overlays/CarrierConfigOverlay` of the device tr
   1.5 seconds on the phone, a re-registration took 64 seconds before and 4 now. SKT answers the
   REGISTER over IPsec in about 0.56 seconds, so it often goes out a second time and gets two 200s;
   the second one is ignored.
+- **Session timer of 900 seconds.** SKT puts `Session-Expires: 900` in the INVITEs of incoming
+  calls. PhhIms answers it in the 200 OK (`refresher=uac` when the caller supports the timer), and
+  the network then refreshes with an UPDATE every 450 seconds. Without that answer nobody refreshed
+  and the network released incoming calls at 15 minutes, without a BYE to the phone.
 - **Registration of one hour** (`Expires: 3600`). PhhIms refreshes on a 50 minute alarm; the stock
   client's 600 s would lapse in between.
 - **SMS over CS.** SKT answers a SIP MESSAGE with 500 and delivers incoming SMS over SGs:

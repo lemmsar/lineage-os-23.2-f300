@@ -10,6 +10,9 @@ The F300 changes below on the LineageOS 23.2 tree of 23.2-20261220.
 - VoLTE: a registration often goes out twice, as the network answers just after the half second at
   which it is sent again. The second answer could be handled as a new registration and subscribe to
   the registration state a second time (#62).
+- VoLTE: incoming calls no longer end after 15 minutes. The phone did not answer the network's session
+  timer, so the network released the call at 15 minutes, and the phone stayed in a call that was
+  gone (#64).
 - Wi-Fi: after one failed start of the hotspot or of Wi-Fi (for example when the driver could not
   load its firmware), Wi-Fi stayed off until a reboot. Now the next start works (#63).
 
