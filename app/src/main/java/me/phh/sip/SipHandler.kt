@@ -255,6 +255,10 @@ class SipHandler(
 
     private var registerCounter = 1
     @Volatile private var lastRegisterBytes: ByteArray? = null
+    // The CSeq number of lastRegisterBytes.
+    @Volatile private var lastRegisterCseq = 0
+    // The highest CSeq of a REGISTER whose final answer registerCallback handled.
+    @Volatile private var answeredRegisterCseq = 0
     private val registerRefreshRetryAttempted = AtomicBoolean(false)
     private val registerRefreshRetryGeneration = AtomicInteger(0)
     private val registerRefreshRetryWakeLock by lazy {
@@ -1130,6 +1134,8 @@ fun setRequestCallback(method: SipMethod, cb: (SipRequest) -> Int) {
         releaseRegisterRefreshRetryWakeLock("registration state reset")
         mainSipFlowRecoveredSinceRegistration.set(false)
         registerCounter = 1
+        lastRegisterCseq = 0
+        answeredRegisterCseq = 0
         akaDigest = initialRegisterAuthorization()
         val registerCallId = generateCallId()
         val registerFromTag = registerCallId["call-id"]!!.first().take(12)
@@ -2279,11 +2285,47 @@ fun onWfcDisabled(reason: String) {
         if (plainSocket is SipConnectionTcp) return plainSocket.gReader().parseMessage()
 
         // In some IMS servers, in UDP send mode, message might come back to plainSocket or to serverSocketUdp
-        val channels = listOf(serverSocketUdp.getChannel(), plainSocket.getChannel())
-        return when (selectUntilClosed(channels, SipNonInviteRetransmitTimer.TIMER_F_MS, closeCheckMs = 2_000L)) {
-            0 -> serverSocketUdp.gReader().parseMessage()
-            1 -> plainSocket.gReader().parseMessage()
-            else -> null
+        return readUdpRegisterReply(
+            label = "initial REGISTER",
+            channels = listOf(serverSocketUdp.getChannel(), plainSocket.getChannel()),
+            readers = listOf({ serverSocketUdp.gReader().parseMessage() }, { plainSocket.gReader().parseMessage() }),
+            writer = { plainSocket.gWriter() },
+        )
+    }
+
+    /**
+     * Over UDP: the answer to the REGISTER just sent, or null at timer F. The REGISTER is sent
+     * again on [writer] as timer E says (RFC 3261 17.1.2.2), so one lost datagram costs half a
+     * second instead of a failed registration. A late copy of the answer to an earlier REGISTER
+     * is skipped. The P-CSCF may answer on any of [channels]; [readers] read them in that order.
+     */
+    private fun readUdpRegisterReply(
+        label: String,
+        channels: List<java.nio.channels.SelectableChannel>,
+        readers: List<() -> SipMessage?>,
+        writer: () -> OutputStream,
+    ): SipMessage? {
+        val bytes = lastRegisterBytes ?: return null
+        return SipUdpRegisterWait(
+            lastCseq = lastRegisterCseq,
+            selectReady = { waitMs -> selectUntilClosed(channels, waitMs, closeCheckMs = 2_000L) },
+            read = { index -> readers[index]() },
+            resend = {
+                Rlog.d(TAG, "No answer to the $label in time, sending it again")
+                writeSipBytesWithFlush(writer(), "REGISTER retransmission", bytes)
+            },
+            onSkipped = { reply, why ->
+                Rlog.w(
+                    TAG,
+                    "Skipping a $why while waiting for the $label: " +
+                        "${reply.statusCode} cseq=${reply.headers["cseq"]?.firstOrNull()}",
+                )
+            },
+            nowMs = SystemClock::elapsedRealtime,
+        ).await().also { reply ->
+            if (reply == null && !Thread.currentThread().isInterrupted) {
+                Rlog.w(TAG, "No usable answer to the $label within timer F (${SipNonInviteRetransmitTimer.TIMER_F_MS}ms)")
+            }
         }
     }
 
@@ -2539,33 +2581,12 @@ fun onWfcDisabled(reason: String) {
             socket.gReader().parseMessage()
         } else if (socket is SipConnectionUdp) {
             // The P-CSCF answers on port-s (Via) or port-c (rport; TS 33.203 over UDP): wait on both.
-            val channels = listOf(serverSocketUdp.getChannel(), socket.getChannel())
-            val timer = SipNonInviteRetransmitTimer()
-            val sentElapsedMs = SystemClock.elapsedRealtime()
-            var waitMs = timer.nextWaitMs(0L) ?: return null
-            var ready = select(channels, waitMs)
-            while (ready == -1) {
-                if (Thread.currentThread().isInterrupted) return null
-                val waitedMs = waitMs
-                waitMs = timer.nextWaitMs(SystemClock.elapsedRealtime() - sentElapsedMs) ?: run {
-                    Rlog.w(
-                        TAG,
-                        "No answer to the authenticated REGISTER within timer F " +
-                            "(${SipNonInviteRetransmitTimer.TIMER_F_MS}ms)",
-                    )
-                    return null
-                }
-                val bytes = lastRegisterBytes
-                if (bytes != null) {
-                    Rlog.d(TAG, "No answer to the authenticated REGISTER in ${waitedMs}ms, sending it again")
-                    writeSipBytesWithFlush(socket.gWriter(), "REGISTER retransmission", bytes)
-                }
-                ready = select(channels, waitMs)
-            }
-            if (ready == 0)
-                serverSocketUdp.gReader().parseMessage()
-            else
-                socket.gReader().parseMessage()
+            readUdpRegisterReply(
+                label = "authenticated REGISTER",
+                channels = listOf(serverSocketUdp.getChannel(), socket.getChannel()),
+                readers = listOf({ serverSocketUdp.gReader().parseMessage() }, { socket.gReader().parseMessage() }),
+                writer = { socket.gWriter() },
+            )
         } else {
             socket.gReader().parseMessage()
         }
@@ -3596,11 +3617,20 @@ fun onWfcDisabled(reason: String) {
             logRegisterHeaders("REGISTER out cseq=$registerCounter", msg.headers)
         }
         lastRegisterBytes = registerBytesWithNetworkHeaders
+        lastRegisterCseq = registerCounter
+        // Counted also when the write fails: a REGISTER with this CSeq may still go out as a
+        // retransmission, and the next one must not reuse its number.
+        registerCounter += 1
         if (!writeSipBytesWithFlush(writer, "REGISTER", registerBytesWithNetworkHeaders)) {
+            // The REGISTER on the plain socket during a registration is sent again while its
+            // answer is awaited (readUdpRegisterReply); a reconnect would only cut that short.
+            if (_writer != null && plainSocket !is SipConnectionTcp) {
+                Rlog.w(TAG, "Initial REGISTER write failed; it is sent again while the answer is awaited")
+                return
+            }
             reconnectIms("REGISTER write failed")
             return
         }
-        registerCounter += 1
     }
 
     // A REGISTER of the current binding; a de-REGISTER with expiresSeconds = 0.
@@ -3658,6 +3688,17 @@ fun onWfcDisabled(reason: String) {
     }
 
     fun registerCallback(response: SipResponse): Boolean {
+        if (SipRegisterAnswerFilter.answersEarlierRegister(response, lastRegisterCseq, answeredRegisterCseq)) {
+            Rlog.w(
+                TAG,
+                "Ignoring a late copy of a REGISTER answer: ${response.statusCode} " +
+                    "cseq=${response.headers["cseq"]?.firstOrNull()} last=$lastRegisterCseq answered=$answeredRegisterCseq",
+            )
+            return false
+        }
+        if (response.statusCode >= 200) {
+            SipRegisterAnswerFilter.registerCseq(response)?.let { answeredRegisterCseq = maxOf(answeredRegisterCseq, it) }
+        }
         if (SipIpsecDebug.isEnabled() && response.statusCode >= 300) {
             logRegisterHeaders("REGISTER answer ${response.statusCode}", response.headers)
         }
