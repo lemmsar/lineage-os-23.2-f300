@@ -1080,7 +1080,7 @@ class PhhMmTelFeature(
             localHangup -> ImsReasonInfo(ImsReasonInfo.CODE_USER_TERMINATED, 0, statusMessage)
 
             remoteNoMediaRelease -> {
-                Rlog.w(TAG, "No-media outgoing release; reporting as remote termination for Dialer UX: $statusMessage")
+                Rlog.w(TAG, "No-media release; reporting as remote termination for Dialer UX: $statusMessage")
                 ImsReasonInfo(ImsReasonInfo.CODE_USER_TERMINATED_BY_REMOTE, 0, statusMessage)
             }
 

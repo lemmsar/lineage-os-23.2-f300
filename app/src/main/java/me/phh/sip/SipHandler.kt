@@ -44,6 +44,7 @@ class SipHandler(
         private const val DEREGISTER_SEND_GRACE_MS = 300L
         // A reconnect reason, recognised by its text once it has gone through the reconnect queue.
         private const val LOCAL_BYE_ANSWER_TIMEOUT_MS = 4_000L
+        private const val DOWNLINK_RTP_CHECK_INTERVAL_MS = 500L
         private const val PERIODIC_IPSEC_REREGISTRATION = "periodic re-registration on new IPsec SAs"
     }
 
@@ -4233,7 +4234,9 @@ fun onWfcDisabled(reason: String) {
             return 0
         }
 
-        currentCall = updateSdpAnswerState.updatedCall
+        currentCall = updateSdpAnswerState.updatedCall.copy(
+            remoteOfferDirection = SipDownlinkRtpInactivity.direction(request.body),
+        )
         sessionRefresher.updateFromIncomingRequest(
             callId = requestCallId,
             requestHeaders = request.headers,
@@ -4660,6 +4663,9 @@ fun onWfcDisabled(reason: String) {
         // timer. callHeaders cannot carry it: they also make the 180, 183, 603 and BYE.
         val sessionTimerHeaders: SipHeadersMap = emptyMap(),
         val acceptedSessionTimerStarted: AtomicBoolean = AtomicBoolean(false),
+        // Direction of the last SDP offer of the other side in the dialog (re-INVITE or UPDATE), or
+        // null for none. Without sendrecv the downlink RTP watch stays off.
+        val remoteOfferDirection: String? = null,
     )
 
     private data class PendingWaitingInvite(
@@ -5767,7 +5773,10 @@ fun onWfcDisabled(reason: String) {
         }
     }
 
-    fun terminateCall(callId: String? = null) {
+    fun terminateCall(
+        callId: String? = null,
+        cancelExtras: Map<String, String> = SipRemoteDialogTermination.localHangupCancellationExtras(),
+    ) {
         val call = currentCall
         val pendingOutgoing = pendingOutgoingInvite
         val waiting = pendingWaitingInvite
@@ -5906,8 +5915,7 @@ fun onWfcDisabled(reason: String) {
         onCancelledCall?.invoke(
             Object(),
             "",
-            SipRemoteDialogTermination.localHangupCancellationExtras() +
-                mapOf("call-id" to call.callIdOrEmpty()),
+            cancelExtras + mapOf("call-id" to call.callIdOrEmpty()),
         )
         if (endedOnHold) restoreAudioModeAfterHeldCallEnded(call.callIdOrEmpty())
         runDeferredImsReconnectAfterBye()
@@ -7390,6 +7398,15 @@ fun onWfcDisabled(reason: String) {
             } else {
                 false
             }
+        } catch (e: PortUnreachableException) {
+            // An ICMP answer to uplink RTP on a connected socket. It does not end the call; the
+            // downlink RTP watch does when no packet comes.
+            if (callStopped.get() || callGeneration.get() != generation || receiveCall.rtpSocket.isClosed) {
+                null
+            } else {
+                Rlog.d(TAG, "RTP receive: ICMP port unreachable from ${receiveCall.rtpRemoteAddr}:${receiveCall.rtpRemotePort}")
+                false
+            }
         } catch (e: SocketException) {
             if (callStopped.get() || callGeneration.get() != generation || receiveCall.rtpSocket.isClosed) {
                 Rlog.d(
@@ -7566,14 +7583,26 @@ fun onWfcDisabled(reason: String) {
         generation: Int,
     ): Int {
         var receivedCount = 0
+        val inactivity = SipDownlinkRtpInactivity()
+        var nextInactivityCheckMs = 0L
         while (true) {
             if (callStopped.get() || callGeneration.get() != generation) break
             val dgramBuf = ByteArray(2048)
             val dgram = DatagramPacket(dgramBuf, dgramBuf.size)
             val receiveCall = currentCall ?: break
             when (receiveDownlinkRtpPacket(receiveCall, dgram, generation)) {
-                true -> Unit
-                false -> continue
+                true -> inactivity.onPacket(SystemClock.elapsedRealtime())
+                false -> {
+                    // The receive window is 20 ms; the state of the call is looked at twice a second.
+                    val nowMs = SystemClock.elapsedRealtime()
+                    if (nowMs >= nextInactivityCheckMs) {
+                        nextInactivityCheckMs = nowMs + DOWNLINK_RTP_CHECK_INTERVAL_MS
+                        if (inactivity.onIdle(nowMs, downlinkRtpWatchKey(receiveCall))) {
+                            endCallWithoutDownlinkRtp(receiveCall, generation, inactivity.silentSeconds(nowMs))
+                        }
+                    }
+                    continue
+                }
                 null -> break
             }
             if (callStopped.get() || callGeneration.get() != generation) break
@@ -7588,6 +7617,59 @@ fun onWfcDisabled(reason: String) {
             )
         }
         return receivedCount
+    }
+
+    /** What the downlink RTP watch follows for [call], or null while no downlink RTP is expected. */
+    private fun downlinkRtpWatchKey(call: Call): String? {
+        if (!callStarted.get() || callStopped.get()) return null
+        val callId = call.callIdOrEmpty()
+        if (callId.isEmpty() || locallyHeldCallId == callId) return null
+        if (synchronized(remoteHeldCallIdsLock) { callId in remoteHeldCallIds }) return null
+        if (call.remoteOfferDirection.let { it != null && it != "sendrecv" }) return null
+        if (!SipDownlinkRtpInactivity.isSendRecv(call.sdp)) return null
+        // The old way to put a call on hold: no address or no port, with no direction attribute.
+        if (call.rtpRemoteAddr.isAnyLocalAddress || call.rtpRemotePort <= 0) return null
+        return "$callId ${call.rtpRemoteAddr.hostAddress}:${call.rtpRemotePort}"
+    }
+
+    /**
+     * The network released the call without a BYE that reached the phone. End it as a hangup would,
+     * so that the phone does not stay in a call without audio.
+     */
+    private fun endCallWithoutDownlinkRtp(call: Call, generation: Int, silentSeconds: Long) {
+        val callId = call.callIdOrEmpty()
+        Rlog.w(
+            TAG,
+            "No downlink RTP for ${silentSeconds}s on an answered call; ending it: " +
+                "callId=$callId outgoing=${call.outgoing} remoteRtp=${call.rtpRemoteAddr}:${call.rtpRemotePort}",
+        )
+        myHandler.post {
+            val current = currentCall
+            if (current?.callIdOrEmpty() != callId ||
+                callGeneration.get() != generation ||
+                downlinkRtpWatchKey(current) == null
+            ) {
+                Rlog.d(TAG, "Not ending the call without downlink RTP; its state changed: callId=$callId")
+                return@post
+            }
+            // Reported as a release by the other side, so telephony does not resume a held call
+            // itself; the end of the call by a BYE of the network resumes it too.
+            val heldToResume = heldForegroundCall
+            terminateCall(
+                callId,
+                cancelExtras = mapOf(
+                    "statusString" to "No downlink RTP",
+                    "remoteNoMediaRelease" to "true",
+                ),
+            )
+            if (heldToResume != null && heldForegroundCall === heldToResume) {
+                resumeHeldForegroundAfterCurrentCallEnded(
+                    held = heldToResume,
+                    endedCallId = callId,
+                    reason = "no downlink RTP",
+                )
+            }
+        }
     }
 
     fun callDecodeThread() {
@@ -7783,6 +7865,7 @@ fun onWfcDisabled(reason: String) {
             remoteContact = updateState.remoteContact,
             amrFraming = call.amrFraming.renegotiated(amrOctetAligned),
             sessionTimerHeaders = sessionTimerHeaders,
+            remoteOfferDirection = SipDownlinkRtpInactivity.direction(request.body),
         )
         val updatedCallId = updatedCall.callIdOrEmpty()
         when {
@@ -7882,6 +7965,16 @@ fun onWfcDisabled(reason: String) {
         ) {
             reconnectIms("in-dialog INVITE 200 response write failed")
             return 0
+        }
+
+        if (!rtpRemoteAddr.isAnyLocalAddress && rtpRemotePort > 0) {
+            SipUpdateRtpEndpointConnector.connectIfNeeded(
+                call = call,
+                rtpRemoteAddr = rtpRemoteAddr,
+                rtpRemotePort = rtpRemotePort,
+                requestCallId = callId,
+                logTag = TAG,
+            )
         }
 
         updateDialogCallFromInDialogInviteSdp(
@@ -8330,6 +8423,7 @@ fun onWfcDisabled(reason: String) {
             remoteContact = pending.remoteContact,
             incomingResponseWriter = pending.responseWriter,
             sessionTimerHeaders = pending.sessionTimerHeaders,
+            remoteOfferDirection = remoteAudioDirection(incomingOffer.attributes),
         )
     }
 
@@ -9302,6 +9396,7 @@ fun onWfcDisabled(reason: String) {
             remoteContact = extractDestinationFromContact(request.headers["contact"]!![0]),
             incomingResponseWriter = incomingResponseWriter,
             sessionTimerHeaders = SipSessionTimerNegotiation.responseHeadersForIncomingRequest(request.headers, TAG),
+            remoteOfferDirection = SipDownlinkRtpInactivity.direction(request.body),
         )
         val installedIncomingCall = currentCall
         val installedIncomingCallId = installedIncomingCall?.callIdOrEmpty().orEmpty()
