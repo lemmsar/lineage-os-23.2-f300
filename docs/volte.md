@@ -56,6 +56,10 @@ The f300 commits on `phhims`:
   acknowledged, unanswered REGISTERs and INVITEs resent over UDP (RFC 3261 timers A, B, E and F) and
   late copies of their answers skipped, stale reconnect retries dropped;
 - a call on hold resumes by itself when the second call fails or the other side ends it;
+- an answered call ends after 20 seconds without downlink RTP, while the call is not on hold and
+  both sides offered sendrecv, as when the network releases it without a BYE that reaches the
+  phone (the other side sends comfort noise in silence, every 160 ms on SKT); telephony gets it as
+  a release by the other side;
 - AMR in both RFC 4867 payload formats (bandwidth-efficient and octet-aligned), offered,
   received and sent;
 - a P-CSCF from the carrier policy (`pcscf_address`) when the network gives none in PCO;
@@ -113,6 +117,9 @@ the CarrierConfig values in `rro_overlays/CarrierConfigOverlay` of the device tr
   calls. PhhIms answers it in the 200 OK (`refresher=uac` when the caller supports the timer), and
   the network then refreshes with an UPDATE every 450 seconds. Without that answer nobody refreshed
   and the network released incoming calls at 15 minutes, without a BYE to the phone.
+- **Releases without a BYE.** When the network drops a call and no BYE reaches the phone, the
+  downlink RTP stops; PhhIms ends the call 20 seconds later. A far end that sends no RTP at all for
+  20 seconds during a live call (no comfort noise in silence) would also be cut; none was seen.
 - **Registration of one hour** (`Expires: 3600`). PhhIms refreshes on a 50 minute alarm; the stock
   client's 600 s would lapse in between.
 - **SMS over CS.** SKT answers a SIP MESSAGE with 500 and delivers incoming SMS over SGs:
