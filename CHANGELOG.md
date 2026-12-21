@@ -1,5 +1,18 @@
 # Changelog
 
+## 23.2-20261221 (security patch 2026-12-01)
+
+The F300 changes below on the LineageOS 23.2 tree of 23.2-20261220.
+
+- VoLTE: when the first packet of a registration or its answer gets lost, it is sent again after
+  half a second. Until now VoLTE was off for about a minute, and calls went over 3G meanwhile. The
+  phone registers again every 50 minutes (#62).
+- VoLTE: a registration often goes out twice, as the network answers just after the half second at
+  which it is sent again. The second answer could be handled as a new registration and subscribe to
+  the registration state a second time (#62).
+- Wi-Fi: after one failed start of the hotspot or of Wi-Fi (for example when the driver could not
+  load its firmware), Wi-Fi stayed off until a reboot. Now the next start works (#63).
+
 ## 23.2-20261220 (security patch 2026-12-01)
 
 The F300 changes below on the LineageOS 23.2 tree of 23.2-20261217.
