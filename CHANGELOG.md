@@ -1,5 +1,15 @@
 # Changelog
 
+## 23.2-20261222 (security patch 2026-12-01)
+
+The F300 changes below on the LineageOS 23.2 tree of 23.2-20261221.
+
+- VoLTE: a call that the network ends without telling the phone now ends on the phone too, 20
+  seconds after its audio stopped. Until now the phone stayed in a silent call until it was hung up
+  (#65).
+- VoLTE: after the other side moved the audio of an outgoing call to a new address, the phone could
+  stop hearing it; and one undeliverable audio packet could silence the rest of a call (#65).
+
 ## 23.2-20261221 (security patch 2026-12-01)
 
 The F300 changes below on the LineageOS 23.2 tree of 23.2-20261220.
