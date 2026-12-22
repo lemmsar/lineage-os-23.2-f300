@@ -25,9 +25,14 @@
 - Release title: `LineageOS 23.2 YYYY-MM-DD (security patch YYYY-MM-01)`.
 - Assets: the zip and its `.sha256`, as `./f300 build` writes them to `$WORK_DIR/dist`. The TWRP
   recovery images stay in the `originals` release.
-- `CHANGELOG.md` gets a section per release, newest first, headed
-  `## 23.2-YYYYMMDD (security patch YYYY-MM-01)`. Changes merged between releases go under
-  `## Unreleased`, which becomes the next release's section.
+- `CHANGELOG.md` has a section per release, newest first, headed
+  `## 23.2-YYYYMMDD (security patch YYYY-MM-01)`, with the changes since the release before it by
+  area. Changes merged between releases go under `## Unreleased`, which becomes the next release's
+  section.
+- A pre-release that never became the latest release has no section of its own. When another one
+  replaces it, its section takes the new tag and the new changes: entries about the same thing become
+  one, and a fault that only the replaced pre-release had is left out. The first lines of the section
+  name the pre-releases it includes.
 - Release notes: the security patch level, the LineageOS range merged, the device changes, the
   known issues that changed and the test results.
 
@@ -57,8 +62,8 @@
    ```
 
    A project that gains or loses its last patch is added to or removed from the list by hand.
-5. Turn `## Unreleased` in `CHANGELOG.md` into the release's section, commit on a branch of `main`
-   and push it.
+5. Turn `## Unreleased` in `CHANGELOG.md` into the release's section, together with the section of a
+   pre-release that this one replaces, commit on a branch of `main` and push it.
 6. Build from a fresh clone with that branch checked out (`./f300 build` needs a branch, and it
    builds the branch's own pins).
 7. Run the test checklist.
